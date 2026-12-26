@@ -2,6 +2,7 @@
 use crate::scene::{ccw_tri_2d, order, ProjectedTri2D};
 use crate::tolerance::ScreenTolerancePt;
 use crate::types::ColorRgba;
+use crate::RenderError;
 use glam::DVec2;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -16,16 +17,17 @@ pub struct ClipContour2D {
     pub points: Vec<DVec2>,
 }
 
-/// The clip is the exact coverage. The shading extends past its edges so
-/// samples just outside the clip still have a colour at partial coverage.
+/// Ordered affine colour fields and their boundary colours. Off-clip
+/// support is generated only while writing a PDF, never in a scene.
 pub struct GouraudMesh {
     pub clip: Vec<ClipContour2D>,
     pub tris: Vec<ProjectedTri2D>,
+    pub rim: Vec<Rim>,
 }
 
-/// One opacity application. The base clip stays active for all its regions.
+/// One opacity application. The entire visible domain is clipped once.
 pub struct GouraudLayer {
-    pub base: GouraudMesh,
+    pub clip: Vec<ClipContour2D>,
     pub regions: Vec<GouraudMesh>,
 }
 
@@ -52,9 +54,9 @@ fn mix(a: ColorRgba, b: ColorRgba, t: f32) -> ColorRgba {
 
 // Match the entire segment, not two independent vertices. At a junction
 // several unrelated surfaces may meet at exactly the same point.
-fn edge_colors(tris: &[ProjectedTri2D], ids: &[usize], a: DVec2, b: DVec2) -> [ColorRgba; 2] {
+fn edge_colors(tris: &[ProjectedTri2D], ids: &[usize], a: DVec2, b: DVec2) -> Result<[ColorRgba; 2], RenderError> {
     let mut best = f64::INFINITY;
-    let mut colors = [tris[0].color; 2];
+    let mut colors = None;
     for &idx in ids.iter().rev() {
         let tri = &tris[idx];
         for k in 0..3 {
@@ -68,115 +70,188 @@ fn edge_colors(tris: &[ProjectedTri2D], ids: &[usize], a: DVec2, b: DVec2) -> [C
                 continue;
             }
             best = err;
-            colors = t.map(|u| mix(tri.vertex_colors[k], tri.vertex_colors[j], u as f32));
+            let pair = t.map(|u| mix(tri.vertex_colors[k], tri.vertex_colors[j], u as f32));
+            colors = Some(pair);
             if err < ScreenTolerancePt::CONTOUR_SNAP_PT.powi(2) {
-                return colors;
+                return Ok(pair);
             }
         }
     }
-    colors
+    colors.ok_or(RenderError::InvalidVisibilityRegion)
 }
 
-struct Rim {
+/// One directed boundary segment with real ink on its left.
+#[derive(Clone, Copy)]
+struct Segment {
     a: DVec2,
     b: DVec2,
-    tangent: DVec2,
+    normal: DVec2,
+}
+
+impl Segment {
+    fn new(a: DVec2, b: DVec2) -> Self {
+        Self { a, b, normal: (a - b).perp().normalize_or_zero() }
+    }
+
+    fn faces(self, other: Self) -> bool {
+        self.normal.dot(other.a - self.a).max(self.normal.dot(other.b - self.a)) > ScreenTolerancePt::CONTOUR_SNAP_PT
+    }
+
+    fn distance(self, p: DVec2) -> f64 {
+        let ab = self.b - self.a;
+        let t = ((p - self.a).dot(ab) / ab.length_squared()).clamp(0., 1.);
+        p.distance(self.a + t * ab)
+    }
+
+    fn support(self, edges: &[Self], ids: &[usize], colors: [ColorRgba; 2]) -> Rim {
+        let d = self.normal.perp();
+        let mut directions = [self.normal - d, self.normal + d];
+        let mut angle = [1., 1.];
+        let mut width = ScreenTolerancePt::GOURAUD_BLEED_PT;
+        let mid = self.a.midpoint(self.b);
+        for &i in ids {
+            let other = edges[i];
+            if !self.faces(other) || !other.faces(self) {
+                continue;
+            }
+            // At a contact, the two incident edges divide their exterior
+            // wedge along its bisector, independent of loop traversal.
+            let contact = if self.a == other.b {
+                Some(0)
+            } else if self.b == other.a {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(k) = contact {
+                let cos = self.normal.dot(other.normal);
+                if cos < angle[k] {
+                    angle[k] = cos;
+                    directions[k] = self.normal + other.normal;
+                }
+                continue;
+            }
+            // Choose the largest dyadic displacement short of the facing rim.
+            // Width is a geometric attribute of this edge, never a layer count.
+            let clearance = other.distance(mid);
+            while width >= clearance && width > ScreenTolerancePt::GOURAUD_MIN_BLEED_PT {
+                width *= 0.5;
+            }
+        }
+        let directions = directions.map(|v| (v / v.abs().max_element()).round());
+        Rim { ends: [self.a, self.b], directions, width, colors }
+    }
+}
+
+pub struct Rim {
+    ends: [DVec2; 2],
+    directions: [DVec2; 2],
+    pub width: f64,
     colors: [ColorRgba; 2],
 }
 
-fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Vec<Rim> {
+fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Result<Vec<Rim>, RenderError> {
     let index = order::Index::projected(tris);
-    let mut ids = Vec::new();
     let mut edges = Vec::new();
     for c in clip {
         for (&a, &b) in c.points.iter().zip(c.points.iter().cycle().skip(1)) {
-            let mid = (a + b) * 0.5;
-            index.touching(mid, mid, &mut ids);
-            let colors = edge_colors(tris, &ids, a, b);
-            edges.push(Rim { a, b, tangent: (b - a).normalize_or_zero(), colors });
-        }
-    }
-    edges
-}
-
-impl Rim {
-    fn strip(&self, side: f64, inner: f64, outer: f64, out: &mut Vec<ProjectedTri2D>) {
-        let d = self.tangent;
-        let normal = DVec2::new(d.y, -d.x) * side;
-        let (u, v) = (normal - d, normal + d);
-        let (a, b) = (self.a, self.b);
-        let [ca, cb] = self.colors;
-        let tri = |p, colors| ProjectedTri2D { source_face: u32::MAX, ..ProjectedTri2D::from_display(p, colors) };
-        out.push(tri([a + u * inner, b + v * inner, b + v * outer], [ca, cb, cb]));
-        out.push(tri([a + u * inner, b + v * outer, a + u * outer], [ca, cb, ca]));
-    }
-}
-
-// Emit wider bands first across ALL loops. At a narrow gap, the colour
-// nearest the sample wins regardless of the polygon traversal order.
-// The base supplies both sides of a shared edge. A region only needs
-// outward support, underneath its unmodified interior triangles.
-fn bleed(rims: &[Vec<Rim>], two_sided: bool, out: &mut Vec<ProjectedTri2D>) {
-    let bands = ScreenTolerancePt::GOURAUD_BLEED_BANDS;
-    for k in 0..bands {
-        let outer = ScreenTolerancePt::GOURAUD_BLEED_PT / (1 << k) as f64;
-        let inner = if k + 1 == bands { 0. } else { 0.5 * outer };
-        for edge in rims.iter().rev().flatten() {
-            edge.strip(1., inner, outer, out);
-            if two_sided {
-                edge.strip(-1., inner, outer, out);
+            if a != b {
+                edges.push(Segment::new(a, b));
             }
         }
     }
-}
-
-fn pad(tris: &mut Vec<ProjectedTri2D>, edges: &[Vec<Rim>]) {
-    let mut padded = Vec::new();
-    bleed(edges, false, &mut padded);
-    padded.append(tris);
-    *tris = padded;
-}
-
-/// Attach colour support to a single continuous sheet. Geometry consumers
-/// can distinguish this padding using `ProjectedTri2D::is_skirt`.
-pub fn build_smooth_clip_and_skirt(tris: &mut Vec<ProjectedTri2D>) -> Vec<ClipContour2D> {
-    let clip = outline(tris);
-    let edges = rims(tris, &clip);
-    pad(tris, &[edges]);
-    clip
-}
-
-fn prepare(tris: Vec<ProjectedTri2D>, outer: Option<&[ProjectedTri2D]>) -> GouraudLayer {
-    let mut groups = shading_regions::partition(tris);
-    if groups.len() == 1 {
-        let mut tris = groups.pop().unwrap();
-        let clip = build_smooth_clip_and_skirt(&mut tris);
-        return GouraudLayer { base: GouraudMesh { clip, tris }, regions: Vec::new() };
+    let nearby = order::BvhIndex::build((0..edges.len()).collect(), |i| {
+        let Segment { a, b, .. } = edges[i];
+        (a.min(b), a.max(b))
+    });
+    let pad = DVec2::splat(ScreenTolerancePt::GOURAUD_BLEED_PT);
+    let mut ids = Vec::new();
+    let mut rim = Vec::with_capacity(edges.len());
+    for &edge in &edges {
+        let (lo, hi) = (edge.a.min(edge.b), edge.a.max(edge.b));
+        index.touching(lo, hi, &mut ids);
+        let colors = edge_colors(tris, &ids, edge.a, edge.b)?;
+        nearby.query(lo - pad, hi + pad, &mut ids);
+        rim.push(edge.support(&edges, &ids, colors));
     }
+    Ok(rim)
+}
 
-    let mut regions = Vec::new();
-    let mut edges = Vec::new();
-    let mut base = Vec::new();
-    for mut tris in groups {
+impl Rim {
+    /// A single outward trapezoid. Both copies of an endpoint carry
+    /// exactly the same RGB, including at a multi-surface junction.
+    pub fn strip(&self, width: DVec2) -> [ProjectedTri2D; 2] {
+        let [a, b] = self.ends;
+        let u = a + self.directions[0] * width;
+        let v = b + self.directions[1] * width;
+        let [ca, cb] = self.colors;
+        [ProjectedTri2D::from_display([a, u, b], [ca, ca, cb]), ProjectedTri2D::from_display([u, b, v], [ca, cb, cb])]
+    }
+}
+
+impl GouraudMesh {
+    pub fn new(tris: Vec<ProjectedTri2D>) -> Result<Self, RenderError> {
         let clip = outline(&tris);
-        edges.push(rims(&tris, &clip));
-        base.extend_from_slice(&tris);
-        pad(&mut tris, &edges[edges.len() - 1..]);
-        regions.push(GouraudMesh { clip, tris });
+        let rim = rims(&tris, &clip)?;
+        Ok(Self { tris, clip, rim })
     }
-    // Use the coverage before local polygon differences. Tiny round-off
-    // gaps between complementary fragments must not perforate the base.
-    let clip = outline(outer.unwrap_or(&base));
-    bleed(&edges, true, &mut base);
-    GouraudLayer { base: GouraudMesh { clip, tris: base }, regions }
 }
 
-/// Resolve opacity first. Each layer then uses the same colour-continuity
-/// partition for silhouettes, holes, depth changes and shared creases.
-pub fn gouraud_layers(tris: &[ProjectedTri2D], per_facet: bool) -> impl Iterator<Item = GouraudLayer> + '_ {
-    order::coverage_layers(tris, !per_facet)
+// Opaque coverage can split one affine colour field into disconnected
+// islands. All the pieces of a source are consecutive in its coverage layer.
+// With per-facet alpha, crossing into another rank cuts the field itself.
+fn colour_fields<'a>(
+    coverage: &'a [ProjectedTri2D],
+    owners: &mut [usize],
+    outer: Option<&'a [ProjectedTri2D]>,
+) -> Vec<&'a ProjectedTri2D> {
+    let mut fields = Vec::new();
+    let mut previous = None;
+    for (i, owner) in owners.iter_mut().enumerate() {
+        let id = if outer.is_some() { *owner } else { i };
+        if previous != Some(id) {
+            fields.push(&outer.unwrap_or(coverage)[id]);
+            previous = Some(id);
+        }
+        *owner = fields.len() - 1;
+    }
+    fields
+}
+
+fn prepare(mut layer: order::CoverageLayer, outer: Option<&[ProjectedTri2D]>) -> Result<GouraudLayer, RenderError> {
+    let clip = outline(outer.unwrap_or(&layer.tris));
+    let fields = colour_fields(&layer.tris, &mut layer.sources, outer);
+    let slots = shading_regions::partition(&layer.tris, &layer.sources, &fields);
+    let count = slots.iter().max().copied().unwrap_or(0) + 1;
+    let mut ink = vec![Vec::new(); count];
+    for (field, &slot) in fields.into_iter().zip(&slots).rev() {
+        ink[slot].push(field.clone());
+    }
+    // The first region is painted under the shared clip. Only subsequent
+    // regions need a separate path for their visible fragments.
+    let mut masks = vec![Vec::new(); count];
+    for (tri, owner) in layer.tris.into_iter().zip(layer.sources) {
+        let slot = slots[owner];
+        if slot != 0 {
+            masks[slot].push(tri);
+        }
+    }
+    let mut regions = Vec::with_capacity(count);
+    for (tris, mask) in ink.into_iter().zip(masks) {
+        let boundary = if count == 1 { clip.clone() } else { outline(&tris) };
+        let rim = rims(&tris, &boundary)?;
+        let clip = if mask.is_empty() { boundary } else { outline(&mask) };
+        regions.push(GouraudMesh { tris, clip, rim });
+    }
+    Ok(GouraudLayer { clip, regions })
+}
+
+/// Resolve opacity before partitioning along discontinuities in the RGB field.
+pub fn gouraud_layers(tris: &[ProjectedTri2D], per_facet: bool) -> Result<Vec<GouraudLayer>, RenderError> {
+    order::coverage_layers(tris, !per_facet)?
         .into_iter()
-        .map(move |visible| prepare(visible, (!per_facet).then_some(tris)))
+        .map(|visible| prepare(visible, (!per_facet).then_some(tris)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -203,10 +278,12 @@ mod tests {
             });
         }
         let orig_len = tris.len();
-        let contours = build_smooth_clip_and_skirt(&mut tris);
+        let mesh = GouraudMesh::new(tris).unwrap();
+        let contours = mesh.clip;
         assert_eq!(contours.len(), 1);
         assert_eq!(contours[0].points.len(), n);
-        assert_eq!(tris.len(), orig_len + 2 * n * ScreenTolerancePt::GOURAUD_BLEED_BANDS);
+        assert_eq!(mesh.tris.len(), orig_len);
+        assert_eq!(mesh.rim.len(), n);
         for p in &contours[0].points {
             assert!((p.length() - r).abs() < 1e-6);
         }
@@ -215,7 +292,7 @@ mod tests {
     #[test]
     fn hexagon_cube_silhouette_stays_strictly_polygonal() {
         let c = ColorRgba::new(0.2, 0.4, 0.8, 1.0);
-        let mut tris = vec![
+        let tris = vec![
             ProjectedTri2D {
                 source_face: u32::MAX,
                 p: [DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0), DVec2::new(10.0, 10.0)],
@@ -235,7 +312,8 @@ mod tests {
                 front_facing: true,
             },
         ];
-        let contours = build_smooth_clip_and_skirt(&mut tris);
+        let mesh = GouraudMesh::new(tris).unwrap();
+        let contours = mesh.clip;
         assert_eq!(contours.len(), 1);
         assert_eq!(contours[0].points.len(), 4);
     }
@@ -266,7 +344,7 @@ mod tests {
                 front_facing: true,
             },
         ];
-        let sampled = edge_colors(&tris, &[0, 1], DVec2::ZERO, DVec2::new(10., 0.))[0];
+        let sampled = edge_colors(&tris, &[0, 1], DVec2::ZERO, DVec2::new(10., 0.)).unwrap()[0];
         assert!(
             sampled.r > 0.8 && sampled.g > 0.7,
             "bleed skirt must sample frontmost lit triangle color, got {sampled:?}"

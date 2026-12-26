@@ -3,7 +3,7 @@ module ChainedBoolDemo (buildScene) where
 import Data.List (nub, sortBy)
 import Data.Ord (comparing)
 import MathDraw.Core
-import MathDraw.Plain (assetText, defaultTextSpec)
+import MathDraw.Plain (assetText, defaultTextSpec, defaultTuning)
 import MathDraw.Core.Tuning
 
 mm :: Double -> Double
@@ -89,7 +89,7 @@ vNorm (x, y, z) =
   in if l <= 1.0e-12 then (0.0, 0.0, 1.0) else (x / l, y / l, z / l)
 
 baseTuning :: TuningSpec
-baseTuning = TuningSpec
+baseTuning = defaultTuning
   { tunHlrRayBias         = 0.0022
   , tunHlrRayBiasMin      = 0.010
   , tunHlrPierceEps       = 1.0e-4

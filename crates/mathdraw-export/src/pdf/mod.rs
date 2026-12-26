@@ -6,16 +6,15 @@ mod text;
 pub use mesh_shading::CoordBits;
 pub use text::{PdfError, PdfFont, PdfOccurrence, PdfReport, PdfTextMode};
 
-/// Internal PDF encoding controls for shading precision and outline strategy.
+/// Internal PDF encoding controls for shading precision.
 #[derive(Clone, Copy, Debug)]
 pub struct PdfExportOptions {
     pub coord_bits: CoordBits,
-    pub direct_opaque_l0: bool,
 }
 
 impl Default for PdfExportOptions {
     fn default() -> Self {
-        Self { coord_bits: CoordBits::DEFAULT, direct_opaque_l0: false }
+        Self { coord_bits: CoordBits::DEFAULT }
     }
 }
 
@@ -31,7 +30,7 @@ use self::drawing::{
 use self::resources::{compress_zlib, write_page_resources, write_pdf_indirect_objects, PdfRenderCtx};
 
 struct OpaqueSheet<'a> {
-    mesh: &'a mathdraw_core::scene::ProjectedMesh2D,
+    flat: Option<&'a mathdraw_core::scene::ProjectedMesh2D>,
     tris: &'a [mathdraw_core::scene::ProjectedTri2D],
 }
 
@@ -49,13 +48,9 @@ fn collect_real_opaque_tris(sheets: &[OpaqueSheet<'_>]) -> Vec<mathdraw_core::sc
     let total: usize = sheets.iter().map(|s| s.tris.len()).sum();
     let mut out = Vec::with_capacity(total);
     for s in sheets {
-        let flat = s.mesh.material.shading != mathdraw_core::ShadingMode::Gouraud;
         for tri in s.tris {
-            if tri.is_skirt() {
-                continue;
-            }
             let mut t = tri.clone();
-            if flat {
+            if s.flat.is_some() {
                 t.vertex_colors = [t.color; 3];
             }
             out.push(t);
@@ -65,20 +60,21 @@ fn collect_real_opaque_tris(sheets: &[OpaqueSheet<'_>]) -> Vec<mathdraw_core::sc
 }
 
 fn flush_opaque_run(run: &mut OpaqueRun<'_>, content: &mut Content, frame: PdfPanelFrame, ctx: &mut PdfRenderCtx) {
-    if run.sheets.len() == 1
-        && !ctx.direct_opaque_l0
-        && run.sheets[0].mesh.material.shading != mathdraw_core::ShadingMode::Gouraud
-    {
-        let s = &run.sheets[0];
-        emit_sheet_tris(content, s.mesh, s.tris, frame, ctx);
-        run.sheets.clear();
-    } else if !run.sheets.is_empty() {
-        let merged = collect_real_opaque_tris(&run.sheets);
-        run.sheets.clear();
-        if !merged.is_empty() {
-            drawing::emit_gouraud(content, &merged, 1., TransparencyMode::PerFacet, frame, ctx);
+    match run.sheets.as_slice() {
+        [] => {}
+        [OpaqueSheet { flat: Some(mesh), tris }] => emit_sheet_tris(content, mesh, tris, frame, ctx),
+        sheets => {
+            let merged;
+            let tris = if let [one] = sheets {
+                one.tris
+            } else {
+                merged = collect_real_opaque_tris(sheets);
+                &merged
+            };
+            drawing::emit_gouraud(content, tris, 1., TransparencyMode::PerFacet, frame, ctx);
         }
     }
+    run.sheets.clear();
     for (beziers, style) in run.sils.drain(..) {
         draw_beziers_stream(content, beziers, style, frame.ox, frame.oy, ctx);
     }
@@ -96,7 +92,8 @@ fn push_or_emit_sheet<'a>(
         return;
     }
     if mesh.material.base_color.a >= 1.0 {
-        run.sheets.push(OpaqueSheet { mesh, tris });
+        let flat = (mesh.material.shading != mathdraw_core::ShadingMode::Gouraud).then_some(mesh);
+        run.sheets.push(OpaqueSheet { flat, tris });
         return;
     }
     flush_opaque_run(run, content, frame, ctx);
@@ -354,7 +351,6 @@ pub fn write_vector_pdf_with_options(
     let (catalog_id, pages_id, page_id, content_id) = (Ref::new(1), Ref::new(2), Ref::new(3), Ref::new(4));
     let mut ctx = PdfRenderCtx::new(5);
     ctx.coord_bits = options.coord_bits;
-    ctx.direct_opaque_l0 = options.direct_opaque_l0;
     ctx.text = text::TextPlan::prepare(panels, mode, &mut pdf, &mut ctx)?;
     let mut page_content = Content::new();
 
@@ -395,9 +391,9 @@ pub fn write_vector_pdf_with_options(
     pdf.catalog(catalog_id).pages(pages_id);
     pdf.pages(pages_id).kids([page_id]).count(1);
     write_page_resources(&mut pdf, page_id, pages_id, content_id, Rect::new(0.0, 0.0, page_w_pt, page_h_pt), &ctx);
-    write_pdf_indirect_objects(&mut pdf, &ctx);
+    write_pdf_indirect_objects(&mut pdf, &ctx)?;
 
-    let page_bytes = compress_zlib(&page_content.finish());
+    let page_bytes = compress_zlib(&page_content.finish())?;
     pdf.stream(content_id, &page_bytes).filter(Filter::FlateDecode);
     let out = pdf.finish();
     if let Some(t) = export_t {

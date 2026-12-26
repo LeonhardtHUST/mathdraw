@@ -150,7 +150,10 @@ fn opaque_occlusion_reprojects_to_chart_for_both_cameras() {
     assert!(unwrap_items(host, &items, VP, Some(view(&s))).unwrap().paint.is_empty());
     assert!(!unwrap_items(host, &items, VP, None).unwrap().paint.is_empty());
     let other = sheet(0., 1., 11);
-    assert_eq!(unwrap_items(other.mesh.primary_chart().unwrap(), &items, VP, None).unwrap_err(), "HOST_MISMATCH");
+    assert_eq!(
+        unwrap_items(other.mesh.primary_chart().unwrap(), &items, VP, None).unwrap_err(),
+        mathdraw_core::RenderError::Uv("HOST_MISMATCH")
+    );
 }
 
 #[test]
@@ -229,7 +232,7 @@ fn outline_policy_is_independent_of_hidden_style_in_both_shading_modes() {
 fn ambiguous_curve_uv_reports_poles_and_folded_cells() {
     let sphere = SurfaceInstance::sphere(P::ZERO, 1.);
     let curve = [UVItem::Curve(line(vec![P::Z, P::X]))];
-    assert_eq!(unwrap_items(&sphere, &curve, VP, None).unwrap_err(), "AMBIGUOUS_UV");
+    assert_eq!(unwrap_items(&sphere, &curve, VP, None).unwrap_err(), mathdraw_core::RenderError::Uv("AMBIGUOUS_UV"));
     let host = TriMesh3D::from_param_grid(ParamSurfaceGrid {
         u_count: 3,
         v_count: 2,
@@ -245,7 +248,7 @@ fn ambiguous_curve_uv_reports_poles_and_folded_cells() {
     .clone();
     for lift in [0., 0.015] {
         let curve = [UVItem::Curve(line(vec![P::X * 0.8 + P::Z * lift, P::X * 0.9 + P::Z * lift]))];
-        assert_eq!(unwrap_items(&host, &curve, VP, None).unwrap_err(), "AMBIGUOUS_UV");
+        assert_eq!(unwrap_items(&host, &curve, VP, None).unwrap_err(), mathdraw_core::RenderError::Uv("AMBIGUOUS_UV"));
     }
 }
 
@@ -343,10 +346,13 @@ fn chart_rejects_wrong_transform_and_untraceable_decal() {
     let mut d = decal(host, &vector(), RECT);
     let shifted = host.with_transform(glam::DMat4::from_translation(P::X)).unwrap();
     let result = unwrap_items(&shifted, &[UVItem::Decal(d.clone())], VP, None);
-    assert_eq!(result.unwrap_err(), "HOST_MISMATCH");
+    assert_eq!(result.unwrap_err(), mathdraw_core::RenderError::Uv("HOST_MISMATCH"));
     let WrappedAsset3D::Polys(shapes) = &mut Arc::make_mut(&mut d).asset else { panic!() };
     shapes[0].uv_vertices.clear();
-    assert_eq!(unwrap_items(host, &[UVItem::Decal(d)], VP, None).unwrap_err(), "MISSING_UV");
+    assert_eq!(
+        unwrap_items(host, &[UVItem::Decal(d)], VP, None).unwrap_err(),
+        mathdraw_core::RenderError::Uv("MISSING_UV")
+    );
 }
 
 fn assert_pole_outline(m: SceneMesh, tip: P) {

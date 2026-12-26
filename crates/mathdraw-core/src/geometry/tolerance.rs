@@ -1,5 +1,8 @@
 use crate::types::TuningSpec;
 
+/// Per-view workspace for projected surface visibility (512 MiB).
+pub(crate) const VISIBILITY_MEMORY_DEFAULT_BYTES: usize = 536870912;
+
 /// Scale-aware tolerances derived from scene/mesh characteristic length `scale`.
 #[derive(Debug, Clone, Copy)]
 pub struct WorldTolerance {
@@ -68,7 +71,6 @@ impl WorldTolerance {
     pub(crate) const CLIP_DEPTH_DELTA_MIN: f64 = 1e-12;
     pub const PROJECTION_W_MIN: f64 = 1e-12;
     pub(crate) const PERSPECTIVE_DEPTH_MIN: f64 = 1e-12;
-    pub(crate) const NEWELL_PLANE_EPS: f64 = 1e-5;
     pub(crate) const RASTER_DEPTH_EPS: f64 = 1e-8;
     pub(crate) const DEPTH_TIE_REL_EPS: f64 = 1e-10;
     pub(crate) const DEPTH_OCCLUDE_REL_EPS: f64 = 1e-8;
@@ -121,7 +123,6 @@ pub(crate) mod angular {
     pub(crate) const PARALLEL_DOT_EPS: f64 = 1e-9;
     pub(crate) const SAFE_UP_COS_MAX: f64 = 0.995;
     pub(crate) const NORMAL_DIFF_SQ_EPS: f64 = 1e-20;
-    pub(crate) const VIEW_DOT_EPS: f64 = 1e-6;
     pub(crate) const FULL_TURN_SNAP_RAD: f64 = 1e-4;
     pub(crate) const TWIST_ZERO_RAD: f64 = 1e-6;
     pub(crate) const SIL_VIEW_BIAS: f64 = 1e-7;
@@ -195,9 +196,11 @@ pub struct ScreenTolerancePt;
 impl ScreenTolerancePt {
     /// Bound explicitly expanded colored intervals per panel. Native dashes stay compact.
     pub const MAX_COLOR_DASH_INTERVALS: usize = 2_000_000;
-    /// Halve the support width from 0.5 pt down to 1/32 pt.
-    pub(crate) const GOURAUD_BLEED_BANDS: usize = 5;
-    pub(crate) const GOURAUD_BLEED_PT: f64 = 0.50;
+    /// Bounds on off-clip colour support, in physical PostScript points.
+    pub const GOURAUD_BLEED_PT: f64 = 0.5;
+    pub const GOURAUD_MIN_BLEED_PT: f64 = 1.0 / 16.0;
+    /// Integer grid for vector clips. Powers of two round-trip through PDF matrices.
+    pub const PDF_CLIP_GRID_PER_PT: f64 = 2048.0;
     pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;
     pub(crate) const SPIKE_PRUNE_PT: f64 = 1e-4;
     pub(crate) const OVERLAP_AREA_PT2: f64 = 1e-10;
@@ -212,7 +215,6 @@ impl ScreenTolerancePt {
     pub(crate) const ARC_DENOMINATOR_MIN_PT4: f64 = 1e-12;
     pub(crate) const WRAPPED_DOUBLE_AREA_MIN_PT2: f64 = 1e-10;
     pub(crate) const INTERSECTION_DET_MIN_PT2: f64 = 1e-10;
-    pub(crate) const NEWELL_SEPARATION_PT: f64 = 1e-4;
     pub(crate) const CREASE_FIT_ERR_PT: f64 = 0.1;
     pub(crate) const CREASE_FIT_HANDLE_MIN_RATIO: f64 = 1e-4;
     pub(crate) const CREASE_FIT_HANDLE_MAX_RATIO: f64 = 0.75;

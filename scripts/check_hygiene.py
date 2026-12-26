@@ -80,6 +80,7 @@ def cas_protocol_errors(root: Path = ROOT) -> list[str]:
 def shared_tolerance_errors() -> list[str]:
     # Only values with identical physical meaning and defaults are shared.
     pairs = {
+        "visibilityMemoryDefaultBytes": "VISIBILITY_MEMORY_DEFAULT_BYTES",
         "strokeMiterDefault": "STROKE_MITER_DEFAULT",
         "cutPlaneDefault": "LIGHTCUT_PLANE_EPS",
         "sweepClosureDefault": "SWEEP_CLOSURE_EPS",
@@ -92,7 +93,7 @@ def shared_tolerance_errors() -> list[str]:
     }
     rs = (ROOT / RUST_TOLERANCE).read_text(encoding="utf-8")
     hs = (ROOT / HS_TOLERANCE).read_text(encoding="utf-8")
-    rust = dict(re.findall(r"const (\w+): f64 = ([\d.eE+-]+);", rs))
+    rust = dict(re.findall(r"const (\w+): (?:f64|usize) = ([\d.eE+-]+);", rs))
     haskell = dict(re.findall(r"(?m)^(\w+) = ([\d.eE+-]+)$", hs))
     return [f"Missing or inconsistent tolerance: {key} / {name}"
             for key, name in pairs.items()

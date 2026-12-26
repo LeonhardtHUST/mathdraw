@@ -47,18 +47,34 @@ fn read_be_uint(bytes: &[u8]) -> u64 {
     v
 }
 
-fn unpack_vertices(raw: &[u8], bits: u8) -> Vec<(u64, u64, [u8; 3])> {
-    let cb = (bits as usize) / 8;
-    let rec = 1 + 2 * cb + 3;
-    assert_eq!(raw.len() % rec, 0, "Type 4 stream byte length must be a multiple of record size");
-    let mut out = Vec::with_capacity(raw.len() / rec);
-    for chunk in raw.chunks_exact(rec) {
-        assert_eq!(chunk[0], 0, "expected free-form triangle edge flag 0");
-        let qx = read_be_uint(&chunk[1..1 + cb]);
-        let qy = read_be_uint(&chunk[1 + cb..1 + 2 * cb]);
-        let rgb = [chunk[1 + 2 * cb], chunk[2 + 2 * cb], chunk[3 + 2 * cb]];
-        out.push((qx, qy, rgb));
+type Vertex = (u64, u64, [u8; 3]);
+
+fn unpack_vertices(raw: &[u8], bits: u8) -> Vec<Vertex> {
+    let cb = usize::from(bits) / 8;
+    let rec = 4 + cb * 2;
+    let mut prev = vec![0u8; rec];
+    let mut out = Vec::new();
+    assert_eq!(raw.len() % (rec + 1), 0);
+    for row in raw.chunks_exact(rec + 1) {
+        match row[0] {
+            0 => prev.copy_from_slice(&row[1..]),
+            2 => prev.iter_mut().zip(&row[1..]).for_each(|(a, b)| *a = a.wrapping_add(*b)),
+            other => panic!("unexpected predictor {other}"),
+        }
+        match prev[0] {
+            0 => {}
+            flag @ (1 | 2) => {
+                let n = out.len();
+                assert!(n >= 3 && n % 3 == 0);
+                out.extend([out[n - 1 - usize::from(flag)], out[n - 1]]);
+            }
+            flag => panic!("unexpected mesh flag {flag}"),
+        }
+        let x = read_be_uint(&prev[1..=cb]);
+        let y = read_be_uint(&prev[1 + cb..=2 * cb]);
+        out.push((x, y, prev[1 + 2 * cb..].try_into().unwrap()));
     }
+    assert_eq!(out.len() % 3, 0);
     out
 }
 
@@ -73,6 +89,8 @@ fn extract_type4_shadings(pdf: &[u8]) -> Vec<DecodedShading> {
         let dict_str = String::from_utf8_lossy(&pdf[dict_start..stream_kw]);
         let bits = parse_number_after(&dict_str, "/BitsPerCoordinate").expect("BitsPerCoordinate") as u8;
         let decode = parse_decode_xy(&dict_str).expect("Decode array");
+        assert!(dict_str.contains("/Predictor 15"));
+        assert_eq!(parse_number_after(&dict_str, "/Columns"), Some(f64::from(4 + bits / 4)));
         let mut s_start = stream_kw + b"stream".len();
         if pdf.get(s_start) == Some(&b'\r') {
             s_start += 1;
@@ -163,27 +181,42 @@ fn check_quad_readback(pts: [DVec2; 4], bits: CoordBits, corrupt_decode_dx: f64)
     let t1 = ProjectedTri2D::from_display([pts[0], pts[2], pts[3]], [c[0], c[2], c[3]]);
     let scene = make_scene(vec![base_projected_mesh(vec![t0, t1], ShadingMode::Gouraud, 1.0)], 600.0, 600.0);
     let panels = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &scene }];
-    let opts = PdfExportOptions { coord_bits: bits, direct_opaque_l0: true };
+    let opts = PdfExportOptions { coord_bits: bits };
     let (pdf, _) =
         write_vector_pdf_with_options(600.0, 600.0, &panels, PdfTextMode::PdfOutlines, opts).expect("pdf export");
     let mut shadings = extract_type4_shadings(&pdf);
     assert_eq!(shadings.len(), 1, "expected 1 Type 4 shading");
     let sh = &mut shadings[0];
     assert_eq!(sh.bits, bits.bits());
-    assert_eq!(sh.verts.len(), 6, "expected 2 triangles = 6 vertices");
+    // The two real facets have three distinct colours. A boundary
+    // trapezoid repeats an endpoint colour in each of its triangles.
+    let mut facets: Vec<_> = sh
+        .verts
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| t[0].2 != t[1].2 && t[1].2 != t[2].2 && t[2].2 != t[0].2)
+        .collect();
+    assert_eq!(facets.len(), 2);
+    // Strip encoding can start each triangle at any of its three corners.
+    // Identify every vertex by its distinct encoded colour.
+    let rgb = c.map(|v| [v.r, v.g, v.b].map(|x| (255. * x).round() as u8));
+    facets.sort_by_key(|t| !t.iter().any(|v| v.2 == rgb[1]));
+    let mut vertices = Vec::new();
+    for (tri, ids) in facets.iter().zip([[0, 1, 2], [0, 2, 3]]) {
+        for k in ids {
+            vertices.push(*tri.iter().find(|v| v.2 == rgb[k]).expect("corner colour"));
+        }
+    }
     sh.decode[1] += corrupt_decode_dx;
-
-    let shared_ok = sh.verts[0].0 == sh.verts[3].0
-        && sh.verts[0].1 == sh.verts[3].1
-        && sh.verts[2].0 == sh.verts[4].0
-        && sh.verts[2].1 == sh.verts[4].1;
+    let shared_ok = vertices[0] == vertices[3] && vertices[2] == vertices[4];
 
     let expected = [pts[0], pts[1], pts[2], pts[0], pts[2], pts[3]];
     let max_q = bits.max_quant() as f64;
     let tol_x = 0.5 * (sh.decode[1] - sh.decode[0]).abs() / max_q + 1e-9;
     let tol_y = 0.5 * (sh.decode[3] - sh.decode[2]).abs() / max_q + 1e-9;
     let mut max_err = 0.0_f64;
-    for (v, e) in sh.verts.iter().zip(expected.iter()) {
+    for (v, e) in vertices.iter().zip(expected.iter()) {
         let (rx, ry) = reconstruct_xy(sh, v.0, v.1);
         let dx = (rx - e.x).abs();
         let dy = (ry - e.y).abs();
@@ -322,17 +355,43 @@ fn b0_b2_contiguous_opaque_merging_and_barrier_isolation() {
     );
 }
 
+#[test]
+fn stacking_a_background_preserves_opaque_runs_and_paint_barriers() {
+    let color = ColorRgba::rgb(0.25, 0.5, 0.75);
+    let p = DVec2::new;
+    let [a, b, c, d] = [p(5., 5.), p(90., 5.), p(90., 90.), p(5., 90.)];
+    let mesh =
+        |points| base_projected_mesh(vec![ProjectedTri2D::from_display(points, [color; 3])], ShadingMode::Gouraud, 1.);
+    let mut drawing = make_scene(vec![mesh([a, b, c]), mesh([a, c, d])], 100., 100.);
+    let mut background = make_scene(Vec::new(), 100., 100.);
+    background.background = Some(ColorRgba::rgb(0.5, 0.5, 0.5));
+    for n in [1, 2] {
+        let stack = mathdraw_export::stack_scenes(&[&background, &drawing]).unwrap();
+        let mut reference = None;
+        for scene in [&drawing, &stack] {
+            let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene }];
+            let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &panels, PdfTextMode::PdfOutlines).unwrap();
+            let streams = extract_type4_shadings(&pdf);
+            assert_eq!(streams.len(), n);
+            let data: Vec<_> = streams.into_iter().map(|s| (s.decode, s.verts)).collect();
+            if let Some(raw) = reference.take() {
+                assert_eq!(data, raw);
+            } else {
+                reference = Some(data);
+            }
+        }
+        let first = &mut drawing.meshes[0];
+        first.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(color, 1.)));
+        first.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a, b: c, depth: 0. });
+    }
+}
+
 fn write_pdf_file(path: &std::path::Path, scene: &RenderedScene2D, opts: PdfExportOptions) {
     let (w, h) = scene.viewport_pt;
     let panels = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene }];
     let (pdf, _) =
         write_vector_pdf_with_options(w as f32, h as f32, &panels, PdfTextMode::PdfOutlines, opts).expect("pdf export");
     std::fs::write(path, pdf).expect("write pdf");
-}
-
-fn with_clip_and_skirt(mut m: ProjectedMesh2D) -> ProjectedMesh2D {
-    m.front_clip_contours = mathdraw_core::clip_contour::build_smooth_clip_and_skirt(&mut m.front_tris);
-    m
 }
 
 fn make_disc_tris(cx: f64, cy: f64, r: f64, n: usize, col: ColorRgba) -> Vec<ProjectedTri2D> {
@@ -366,7 +425,7 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
 
     for (bg_name, bg) in [("white", ColorRgba::rgb(1.0, 1.0, 1.0)), ("black", ColorRgba::rgb(0.0, 0.0, 0.0))] {
         let mut intact = make_scene(
-            vec![with_clip_and_skirt(base_projected_mesh(vec![t0.clone(), t1.clone()], ShadingMode::Gouraud, 1.0))],
+            vec![base_projected_mesh(vec![t0.clone(), t1.clone()], ShadingMode::Gouraud, 1.0)],
             300.0,
             300.0,
         );
@@ -375,8 +434,8 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
 
         let mut split = make_scene(
             vec![
-                with_clip_and_skirt(base_projected_mesh(vec![t0.clone()], ShadingMode::Gouraud, 1.0)),
-                with_clip_and_skirt(base_projected_mesh(vec![t1.clone()], ShadingMode::Gouraud, 1.0)),
+                base_projected_mesh(vec![t0.clone()], ShadingMode::Gouraud, 1.0),
+                base_projected_mesh(vec![t1.clone()], ShadingMode::Gouraud, 1.0),
             ],
             300.0,
             300.0,
@@ -404,31 +463,13 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
     ba.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
     write_pdf_file(&out.join("overlap_ba.pdf"), &ba, opts);
 
-    // Unstroked circle: Clipped+Skirt (production default) vs Direct L0.
+    // Unstroked circle at each supported coordinate precision.
     let disc = make_disc_tris(150.0, 150.0, 100.0, 64, ColorRgba::rgb(0.15, 0.35, 0.70));
-    let mut disc_scene =
-        make_scene(vec![with_clip_and_skirt(base_projected_mesh(disc, ShadingMode::Gouraud, 1.0))], 300.0, 300.0);
+    let mut disc_scene = make_scene(vec![base_projected_mesh(disc, ShadingMode::Gouraud, 1.0)], 300.0, 300.0);
     disc_scene.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
-    write_pdf_file(
-        &out.join("disc_clipped.pdf"),
-        &disc_scene,
-        PdfExportOptions { coord_bits: CoordBits::Bits24, direct_opaque_l0: false },
-    );
-    write_pdf_file(
-        &out.join("disc_l0.pdf"),
-        &disc_scene,
-        PdfExportOptions { coord_bits: CoordBits::Bits24, direct_opaque_l0: true },
-    );
-    write_pdf_file(
-        &out.join("disc_bits16.pdf"),
-        &disc_scene,
-        PdfExportOptions { coord_bits: CoordBits::Bits16, direct_opaque_l0: false },
-    );
-    write_pdf_file(
-        &out.join("disc_bits32.pdf"),
-        &disc_scene,
-        PdfExportOptions { coord_bits: CoordBits::Bits32, direct_opaque_l0: false },
-    );
+    write_pdf_file(&out.join("disc_clipped.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits24 });
+    write_pdf_file(&out.join("disc_bits16.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits16 });
+    write_pdf_file(&out.join("disc_bits32.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits32 });
 }
 
 fn page_ops(pdf: &[u8]) -> String {
@@ -450,7 +491,7 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         ProjectedTri2D::from_display([points[0], points[2], points[3]], [back; 3]),
     ];
     let lip = ProjectedTri2D::from_display([plane(25., 37.), plane(158., 45.), plane(90., 135.)], [near; 3]);
-    let sheet = |tris| with_clip_and_skirt(base_projected_mesh(tris, ShadingMode::Gouraud, 1.0));
+    let sheet = |tris| base_projected_mesh(tris, ShadingMode::Gouraud, 1.0);
     // A fold within one front-facing sheet and two overlapping objects have the same coverage.
     for meshes in
         [vec![sheet([base.to_vec(), vec![lip.clone()]].concat())], vec![sheet(base.to_vec()), sheet(vec![lip])]]
@@ -459,16 +500,21 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(200., 200., &[panel], PdfTextMode::PdfOutlines).unwrap();
         let ops = page_ops(&pdf);
-        assert_eq!(ops.matches("W*\nn\n").count(), 3, "base, visible plane and lip each need a clip: {ops}");
+        assert_eq!(ops.matches("W*\nn\n").count(), 2, "one outer clip and one internal boundary: {ops}");
         let (background, foreground) = ops.split_once("/SH0 sh").unwrap();
-        assert!(background.contains("180 180 "));
-        assert!(foreground.contains("25 37 ") && foreground.contains("158 45 ") && foreground.contains("90 135 "));
+        let grid = mathdraw_core::ScreenTolerancePt::PDF_CLIP_GRID_PER_PT as i64;
+        let point = |x: i64, y: i64| format!("{} {} ", x * grid, y * grid);
+        assert!(background.contains(&point(180, 180)));
+        for (x, y) in [(25, 37), (158, 45), (90, 135)] {
+            assert!(foreground.contains(&point(x, y)));
+        }
         let meshes = extract_type4_shadings(&pdf);
-        assert_eq!(meshes.len(), 3);
-        let lip_id = (1..=2).find(|&i| meshes[i].verts.iter().all(|(_, _, rgb)| rgb[0] > rgb[2])).unwrap();
-        assert!(foreground.contains(&format!("W*\nn\n/SH{lip_id} sh")));
-        assert!(meshes[lip_id].verts.len() > 3, "bleed must cover partial pixels outside the lip");
-        assert!(meshes[3 - lip_id].verts.iter().all(|(_, _, rgb)| rgb[2] > rgb[0]));
+        assert_eq!(meshes.len(), 1);
+        let mesh = &meshes[0];
+        let reds: Vec<_> = mesh.verts.iter().filter(|v| v.2[0] > v.2[2]).collect();
+        assert_eq!(reds.len(), 3 * (1 + 2 * 3), "one real lip plus one trapezoid per edge");
+        assert!(mesh.verts.iter().any(|v| v.2[2] > v.2[0]));
+        assert!(foreground.contains("/SH0 sh"));
     }
 }
 
@@ -491,14 +537,22 @@ fn creases_split_even_without_area_overlap_in_meshes_and_raw_overlays() {
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
         let ops = page_ops(&pdf);
-        assert_eq!(ops.matches("W*\nn\n").count(), 3, "missing cap or wall clip");
+        assert_eq!(ops.matches("W*\nn\n").count(), 2, "missing cap or wall clip");
         let data = extract_type4_shadings(&pdf);
-        assert_eq!(data.len(), 3);
-        assert!(data[0].verts.iter().any(|v| v.2[0] > 200) && data[0].verts.iter().any(|v| v.2[0] < 80));
-        for stream in &data[1..] {
-            assert!(stream.verts.iter().all(|v| v.2 == stream.verts[0].2), "two sides of a crease share a stream");
+        assert_eq!(data.len(), 1);
+        let mesh = &data[0];
+        let mut spans = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+        for tri in mesh.verts.as_chunks::<3>().0 {
+            assert!(tri.iter().all(|v| v.2 == tri[0].2), "crease colours interpolated across shared edge");
+            let (lo, hi) = &mut spans[usize::from(tri[0].2[0] > 200)];
+            for &(x, y, _) in tri {
+                let (a, _) = reconstruct_xy(mesh, x, y);
+                *lo = lo.min(a);
+                *hi = hi.max(a);
+            }
         }
-        assert_ne!(data[1].verts[0].2, data[2].verts[0].2);
+        assert!(spans.iter().all(|(lo, hi)| hi > lo));
+        assert!(spans[0].1 < spans[1].0 || spans[1].1 < spans[0].0, "colour regions overlap in shared resource");
     }
 }
 
@@ -509,7 +563,7 @@ fn partial_shared_edge_compares_both_interpolated_endpoint_colours() {
     let top = ProjectedTri2D::from_display([p(10., 35.), p(90., 35.), p(50., 80.)], [grey(0.), grey(1.), grey(0.5)]);
     // The visible edge meets the middle half of a longer edge. Both colour
     // fields agree at the midpoint, even when they run in opposite directions.
-    for (a, b, clips) in [(0.25, 0.75, 1), (0.75, 0.25, 3)] {
+    for (a, b, clips) in [(0.25, 0.75, 1), (0.75, 0.25, 2)] {
         let bottom =
             ProjectedTri2D::from_display([p(30., 35.), p(70., 35.), p(50., 10.)], [grey(a), grey(b), grey(0.5)]);
         let mesh = base_projected_mesh(vec![top.clone(), bottom], ShadingMode::Gouraud, 1.);

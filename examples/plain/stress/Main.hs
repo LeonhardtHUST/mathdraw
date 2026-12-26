@@ -31,6 +31,7 @@ import qualified BorromeanSeifertDemo
 import qualified GyroidHeatExchangerDemo
 import qualified SixHundredCellDemo
 import qualified GothicRoseWindowDemo
+import qualified HalvorsenAttractorDemo
 
 data Profile = Smoke | Full | Selected
   deriving (Show)
@@ -143,6 +144,7 @@ catalog =
   , makeCase 20 ["20-gyroid-heat-exchanger"] [Full, Selected] (panel GyroidHeatExchangerDemo.buildScene)
   , makeCase 21 ["21-six-hundred-cell"] [Full, Selected] (panel SixHundredCellDemo.buildScene)
   , makeCase 22 ["22-gothic-rose-window"] [Full, Selected] (panel GothicRoseWindowDemo.buildScene)
+  , makeCase 23 ["23-halvorsen-attractor"] [Full, Selected] (panel HalvorsenAttractorDemo.buildScene)
   ]
 
 extraCase :: [String] -> Maybe Case

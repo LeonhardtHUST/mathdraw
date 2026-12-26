@@ -100,6 +100,7 @@ baseTuning = TuningSpec
   , tunRasterMaxPx        = 420
   , tunAntiSeamBevelPt    = 0.16
   , tunPanelBorderWidthPt = 0.40
+  , tunMaxVisibilityMemoryBytes = 512 * 1024 * 1024
   }
 
 -- | Undulating 3-lobe wavy closed torus ring (Boolean Operation 1: Union).

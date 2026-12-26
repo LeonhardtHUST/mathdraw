@@ -52,9 +52,7 @@ pub(super) fn render_2d(
     };
     let rendered = match scene.render_with((viewport_pt[0], viewport_pt[1]), options) {
         Ok(scene) => scene,
-        Err(e) => {
-            return RpcResponse::Err { error: crate::protocol::EngineError::new("INVALID_TRANSFORM", e.to_string()) }
-        }
+        Err(e) => return RpcResponse::Err { error: e.into() },
     };
     let handle = match cache.insert_panel(rendered, params_hash, pins) {
         Ok(h) => h,
@@ -313,9 +311,7 @@ pub(super) fn render_2d_concurrent(
     };
     let rendered = match scene.render_with((viewport_pt[0], viewport_pt[1]), options) {
         Ok(scene) => scene,
-        Err(e) => {
-            return RpcResponse::Err { error: crate::protocol::EngineError::new("INVALID_TRANSFORM", e.to_string()) }
-        }
+        Err(e) => return RpcResponse::Err { error: e.into() },
     };
     let mut guard = cache.lock().unwrap();
     let handle = match guard.insert_panel(rendered, params_hash, pins) {

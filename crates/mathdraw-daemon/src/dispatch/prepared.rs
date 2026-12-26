@@ -216,9 +216,7 @@ fn render_frame(
     }
     let (prepared, nodes) = frame(h, updates, cache)?;
     let scene = build_scene_from_nodes(&prepared.scene, &nodes, Some(view), cache, &prepared.meshes)?;
-    let panel = scene
-        .render_with((vp[0], vp[1]), view.render)
-        .map_err(|e| EngineError::new("INVALID_TRANSFORM", e.to_string()))?;
+    let panel = scene.render_with((vp[0], vp[1]), view.render)?;
     let h = cache.insert_frame_panel(panel, pins)?;
     Ok(Diagram2DRef::Panel { id: h.0, width_pt: vp[0], height_pt: vp[1] })
 }

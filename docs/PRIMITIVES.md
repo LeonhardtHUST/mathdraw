@@ -1,8 +1,8 @@
-# MathDraw Core Primitives Reference (Core / Protocol v11)
+# MathDraw Core Primitives Reference (Core / Protocol v12)
 
 > 中文版：[`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)
 
-`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v11).
+`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v12).
 
 ## 1. Architecture & Module Surface
 
@@ -93,7 +93,7 @@ wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
 
-- `runMathDraw` connects to the Unix socket and performs the Protocol v11 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
+- `runMathDraw` connects to the Unix socket and performs the Protocol v12 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
 - `withScope` brackets a lexical resource scope. `ReleaseAll` releases its references. `TransferToParent` selects references from the successful result and atomically transfers them one level outward. Invalid or expired references fail with `INVALID_HANDLE` even if the payload still resides in the LRU.
 - `boxResources` extracts panel references from a layout tree. For example, `withScope (TransferToParent boxResources) buildFigure` lets the caller export the resulting box. `meshResource`, `regionResource`, `assetResource`, `pdfDocResource`, `glyphRunResource` (Section 2.5), `wrappedResource`, and `preparedResource` are pure reference accessors.
 - `drawError`: Short-circuits `Draw` locally with a structured `DrawError`.
@@ -338,9 +338,9 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 
 - **Known boundary**: The only uncovered combination is interior continuous `colorFunction` shading on an **arbitrary holed `Region2`** under a strict **"zero `/Subtype /Image` objects in PDF" (mandatory Type 4)** constraint. In practice, `Region2` vector clipping paired with `assetPixels` (`pixelInterpolate = True`) preserves the outer and hole boundaries as vectors. The interior remains a raster image, and gradient quality depends on image resolution and viewer interpolation.
 
-## 3. Daemon Protocol v11 (`RpcRequest`)
+## 3. Daemon Protocol v12 (`RpcRequest`)
 
-- **Session & Scope**: `RequireProtocol` (`version: 11`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
+- **Session & Scope**: `RequireProtocol` (`version: 12`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
 - **3D Mesh Construction**: `RegisterPrimitive` (`Cylinder` / `Sphere` / `Cone`), `RegisterParamSurface`, `RegisterPolyhedron`, `RegisterRevolve`, `RegisterLoft`, `RegisterRegion`, `RegisterExtrude`, `Sweep`, `ImportMesh3D`, `BuildInstancedMesh`, `MeshFromField3D`, `MeshFromImplicit`
 - **2D Regularized Regions**: `RegionFromPath`, `RegionFromAsset`, `RegionFromField`, `RegionBool`, `RegionComponents`, `RegionSign`, `RegionSignedDistance`
 - **3D Mesh Ops & Queries**: `TransformMesh`, `UpdateMeshVertices`, `MeshSignedDistance3D` (`query.kind = Points` for `meshSignedDistance3D`, `Grid` for `meshSignedField3D`), `SetVertexColors`, `Split`, `BoolOp`, `ProjectMesh`, `IntersectSurfaces`, `IntersectCurveSurface`, `BoundingBox`, `ProjectPoint`, `MeasureScene`
@@ -457,12 +457,18 @@ data TuningSpec = TuningSpec
   { tunHlrRayBias :: Double, tunHlrRayBiasMin :: Double, tunHlrPierceEps :: Double
   , tunSilOpenRayBias :: Double, tunSilSmoothNormBias :: Double, tunSilSmoothViewBias :: Double
   , tunSilCornerSplitDeg :: Double, tunSilSimplifyPt :: Double
-  , tunRasterMaxPx :: Int, tunAntiSeamBevelPt :: Double, tunPanelBorderWidthPt :: Double }
+  , tunRasterMaxPx :: Int, tunAntiSeamBevelPt :: Double, tunPanelBorderWidthPt :: Double
+  , tunMaxVisibilityMemoryBytes :: Word64 }
 ```
+
+`TuningSpec` [Core/Tuning.hs](../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs)
+
+The projected surface visibility workspace defaults to 512 MiB per view. The wire field `max_visibility_memory_bytes` counts bytes. Zero grants no workspace. Budget exhaustion or allocation failure returns `VISIBILITY_BUDGET_EXCEEDED` without rendering an approximation. Example with MathDraw.Plain `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`
+
 
 #### Stroke geometry
 
-See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v11 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. Upgrade the CLI, client and daemon together. CAS stays at v2.
+See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v12 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. Upgrade the CLI, client and daemon together. CAS stays at v2.
 
 - For sharp corners and flat ends use `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20`. Core requires every field.
 - Width and dash lengths are finite, nonnegative pt values representable in single precision. An empty list gives a solid stroke. A nonempty list needs a finite positive period. Odd lists repeat twice per period. Zero width gives a native hairline and leaves no stroke ink in path assets.

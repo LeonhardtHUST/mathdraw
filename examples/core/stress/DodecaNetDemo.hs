@@ -400,7 +400,7 @@ renderAnimFrames tmpDir fmt = do
                     (preparedMeshNodes prepared) (sceneMeshes sc)
       changes = map updates frames
   fittedCam <- fitOrthoFrames 12.0 vp baseCam (\cam -> mapM (measurePreparedFrame prepared cam vp) changes)
-  let tun = TuningSpec 0.0025 0.012 1.0e-4 0.004 0.0015 0.0004 41.4 0.35 420 0.18 0.0
+  let tun = TuningSpec 0.0025 0.012 1.0e-4 0.004 0.0015 0.0004 41.4 0.35 420 0.18 0.0 (512 * 1024 * 1024)
       view = ViewSpec fittedCam (LightingSpec (0.7, -0.6, 1.4) 0.42 0.58)
                       (RenderSpec HiddenLine OpaqueOnly Nothing Nothing) (Just tun)
       exportFrame (k, update) = withScope ReleaseAll $ do

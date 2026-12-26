@@ -5,13 +5,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def run(cmd, env=None):
     res = subprocess.run(cmd, env=env, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"Command failed: {' '.join(cmd)}\n{res.stderr}")
+        raise RuntimeError(f"Command failed: {' '.join(map(str, cmd))}\n{res.stderr}")
 
 
 def render_pdf(pdf: Path, out_png: Path, engine: str, dpi: int, aa: bool):
@@ -23,7 +23,8 @@ def render_pdf(pdf: Path, out_png: Path, engine: str, dpi: int, aa: bool):
         cmd += [str(pdf), prefix]
         run(cmd)
     elif engine == "mupdf":
-        cmd = ["mutool", "draw", "-q", "-r", str(dpi), "-A", "8" if aa else "0", "-o", str(out_png), str(pdf)]
+        # Every fixture has a 300 pt square viewport.
+        cmd = [pdf.parent / "render", pdf, out_png, str(dpi // 72), "0", "0", "300", "300", "8" if aa else "0"]
         run(cmd)
     elif engine == "ghostscript":
         bits = "4" if aa else "1"
@@ -44,19 +45,10 @@ def max_interior_diff(img_a: Path, img_b: Path, margin_frac: float = 0.2):
     w, h = a.size
     x0, x1 = int(w * margin_frac), int(w * (1.0 - margin_frac))
     y0, y1 = int(h * margin_frac), int(h * (1.0 - margin_frac))
-    pa, pb = a.load(), b.load()
-    max_d = 0
-    diff_px = 0
-    for y in range(y0, y1):
-        for x in range(x0, x1):
-            ra, ga, ba = pa[x, y]
-            rb, gb, bb = pb[x, y]
-            d = max(abs(ra - rb), abs(ga - gb), abs(ba - bb))
-            if d > 0:
-                diff_px += 1
-            if d > max_d:
-                max_d = d
-    return max_d, diff_px
+    area = (x0, y0, x1, y1)
+    r, g, b = ImageChops.difference(a.crop(area), b.crop(area)).split()
+    error = ImageChops.lighter(r, ImageChops.lighter(g, b))
+    return error.getextrema()[1], sum(error.histogram()[1:])
 
 
 def center_rgb(img_path: Path):
@@ -84,7 +76,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
-    env["CARGO_INCREMENTAL"] = "0"
+    run(["cc", "-std=c11", "-O2", root / "smooth_Type4_outline/render.c", "-o", out_dir / "render", "-lmupdf"])
     env["MATHDRAW_STAGE_B_OUT"] = str(out_dir)
     run(["cargo", "test", "-p", "mathdraw-export", "--test", "pdf_shading_b", "b0_b1_b2_dump_audit_pdfs_when_requested", "--locked"], env=env)
 
@@ -92,7 +84,7 @@ def main():
     dpis = [144, 288, 864]
     report = {"quad_seam": [], "overlap_order": [], "disc_outline": [], "bit_depth_sizes": {}}
 
-    for name in ["disc_bits16.pdf", "disc_clipped.pdf", "disc_bits32.pdf", "disc_l0.pdf"]:
+    for name in ["disc_bits16.pdf", "disc_clipped.pdf", "disc_bits32.pdf"]:
         report["bit_depth_sizes"][name] = (out_dir / name).stat().st_size
 
     # 1. Batch-invariance seam check: intact vs split across white/black, 3 engines, 3 dpis, AA on/off
@@ -128,16 +120,16 @@ def main():
                 "engine": eng, "aa": aa, "center_ab": c_ab, "center_ba": c_ba, "pass": ok,
             })
 
-    # 3. Unstroked smooth disc: clipped+skirt vs direct L0 partial edge pixels at 288 dpi AA=on
+    # 3. Unstroked smooth disc: compare identical production geometry with AA on and off
     for eng in engines:
         img_clip = out_dir / f"disc_clipped_{eng}_288.png"
-        img_l0 = out_dir / f"disc_l0_{eng}_288.png"
+        img_noaa = out_dir / f"disc_noaa_{eng}_288.png"
         render_pdf(out_dir / "disc_clipped.pdf", img_clip, eng, 288, True)
-        render_pdf(out_dir / "disc_l0.pdf", img_l0, eng, 288, True)
+        render_pdf(out_dir / "disc_clipped.pdf", img_noaa, eng, 288, False)
         report["disc_outline"].append({
             "engine": eng,
             "clipped_partial_px": count_partial_edge_pixels(img_clip),
-            "l0_partial_px": count_partial_edge_pixels(img_l0),
+            "noaa_partial_px": count_partial_edge_pixels(img_noaa),
         })
 
     rep_path = out_dir / "report.json"

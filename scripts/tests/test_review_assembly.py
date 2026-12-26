@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from assemble_review import merge
 from lib.animations import selected
 from lib.review_pdf import ReviewDocument
-from lib.review_sources import GROUPS, entries
+from lib.review_sources import GROUPS, _build_source_maps, bookmark_title, entries
 
 
 class SourceTests(unittest.TestCase):
@@ -30,7 +30,13 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(haskell.full[:2], (1200, 60))
         self.assertEqual(haskell.full_args, ("full",))
         self.assertEqual({job.name for job in selected(SimpleNamespace(filter="Anim.hs"), False)},
-                         {"sphere-eversion", "genus-morph"})
+                         {"sphere-eversion", "genus-morph", "mandelbrot-mdva-stress", "mandelbrot-ffmpeg-stress"})
+
+    def test_stress_bookmarks_follow_registered_panels(self):
+        maps = _build_source_maps()
+        for stem, module in [("18-cylinder-geodesics", "CylinderGeodesicsDemo"),
+                             ("23-halvorsen-attractor", "HalvorsenAttractorDemo")]:
+            self.assertEqual(bookmark_title("stress", Path(stem + ".pdf"), maps), f"stress.{module}.hs")
 
     def test_cached_sources_exclude_books_and_order_animation_stages(self):
         args = SimpleNamespace(run=False, filter="", strict=True, stress_dir=None,
@@ -47,8 +53,8 @@ class SourceTests(unittest.TestCase):
             for stage in ("s5", "s35", "s2", "s375"):
                 (keyframes / f"frame_{stage}.pdf").write_bytes(b"input")
             result = entries(args, {"demo", "animation"}, folder / "book.pdf")
-            self.assertEqual(result[0], (GROUPS["demo"], source))
-            self.assertEqual([p.stem for _, p in result[1:]],
+            self.assertEqual(result[0], (GROUPS["demo"], source, "plain.one"))
+            self.assertEqual([p.stem for _, p, _ in result[1:]],
                              ["frame_s2", "frame_s35", "frame_s375", "frame_s5"])
             with self.assertRaisesRegex(ValueError, "overwrite a source"):
                 entries(args, {"demo"}, source)
@@ -90,7 +96,7 @@ class ReviewTests(unittest.TestCase):
         pair = self.first.with_name("pair.pdf")
         subprocess.run(["qpdf", "--empty", "--pages", self.first, self.second, "--", pair], check=True)
         with self.output:
-            merge([("A", pair), ("A", self.first), ("B", self.second)], self.book, 200, "qpdf")
+            merge([("A", pair, "pair"), ("A", self.first, "样例"), ("B", self.second, "second")], self.book, 200, "qpdf")
         doc = ReviewDocument(self.book)
         boxes = [doc.get(page["object"])["/CropBox"] for page in doc.pages]
         self.assertEqual(boxes, [[0, 0, 200, 100], [0, 0, 200, 400]] * 2)
@@ -113,10 +119,10 @@ class ReviewTests(unittest.TestCase):
         fixture(self.first, annot=True)
         self.book.write_bytes(b"previous")
         with self.assertRaisesRegex(ValueError, "annotations"):
-            merge([("A", self.first)], self.book, 600, "qpdf")
+            merge([("A", self.first, "样例")], self.book, 600, "qpdf")
         self.assertEqual(self.book.read_bytes(), b"previous")
         with self.output:
-            merge([("A", self.first)], self.book, None, "qpdf")
+            merge([("A", self.first, "样例")], self.book, None, "qpdf")
         doc = ReviewDocument(self.book)
         self.assertEqual(doc.get(doc.pages[0]["object"])["/CropBox"], [20, 40, 120, 90])
 

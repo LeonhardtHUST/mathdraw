@@ -46,7 +46,6 @@ pub(super) struct PdfRenderCtx {
     shadings: Vec<ShadingEntry>,
     pub(super) anti_seam_bevel_pt: f32,
     pub(super) coord_bits: CoordBits,
-    pub(super) direct_opaque_l0: bool,
 }
 
 impl PdfRenderCtx {
@@ -63,7 +62,6 @@ impl PdfRenderCtx {
             shadings: Vec::new(),
             anti_seam_bevel_pt: 0.18,
             coord_bits: CoordBits::DEFAULT,
-            direct_opaque_l0: false,
         }
     }
 
@@ -229,18 +227,18 @@ pub(super) fn write_page_resources(
     }
 }
 
-pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &PdfRenderCtx) {
+pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &PdfRenderCtx) -> Result<(), super::PdfError> {
     for (&(fill, stroke), (_, gs_ref)) in &ctx.alpha_map {
         let mut gs = pdf.ext_graphics(*gs_ref);
         gs.non_stroking_alpha(f32::from_bits(fill));
         gs.stroking_alpha(f32::from_bits(stroke));
     }
     for sh in &ctx.shadings {
-        write_mesh_shading(pdf, sh.obj_ref, &sh.data);
+        write_mesh_shading(pdf, sh.obj_ref, &sh.data)?;
     }
     for im in &ctx.images {
         if let Some((id, alpha)) = &im.mask {
-            let bytes = compress_zlib(alpha);
+            let bytes = compress_zlib(alpha)?;
             let mut mask = pdf.image_xobject(*id, &bytes);
             mask.interpolate(im.interpolate);
             mask.filter(Filter::FlateDecode);
@@ -249,7 +247,7 @@ pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &PdfRenderCtx) {
             mask.color_space().device_gray();
             mask.bits_per_component(8);
         }
-        let img_z = compress_zlib(&im.rgb);
+        let img_z = compress_zlib(&im.rgb)?;
         let mut img = pdf.image_xobject(im.obj_ref, &img_z);
         if let Some((id, _)) = &im.mask {
             img.s_mask(*id);
@@ -262,7 +260,7 @@ pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &PdfRenderCtx) {
         img.bits_per_component(8);
     }
     for xo in &ctx.xobjects {
-        let xo_z = compress_zlib(&xo.stream);
+        let xo_z = compress_zlib(&xo.stream)?;
         let mut form = pdf.form_xobject(xo.obj_ref, &xo_z);
         form.filter(Filter::FlateDecode);
         form.bbox(xo.bbox);
@@ -294,17 +292,19 @@ pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &PdfRenderCtx) {
             }
         }
     }
+    Ok(())
 }
 
-pub(super) fn compress_zlib(raw: &[u8]) -> Vec<u8> {
-    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
-    let _ = enc.write_all(raw);
-    enc.finish().unwrap_or_else(|_| raw.to_vec())
+pub(super) fn compress_zlib(raw: &[u8]) -> Result<Vec<u8>, super::PdfError> {
+    let err = |e: std::io::Error| super::PdfError("PDF_COMPRESSION", e.to_string());
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
+    enc.write_all(raw).map_err(err)?;
+    enc.finish().map_err(err)
 }
 
 /// Writes a compressed Type 4 shading dictionary and its mesh data.
-fn write_mesh_shading(pdf: &mut Pdf, shading_ref: Ref, data: &MeshShadingStream) {
-    let compressed = compress_zlib(&data.bytes);
+fn write_mesh_shading(pdf: &mut Pdf, shading_ref: Ref, data: &MeshShadingStream) -> Result<(), super::PdfError> {
+    let compressed = compress_zlib(&data.bytes)?;
     let mut stream = pdf.stream(shading_ref, &compressed);
     stream.filter(Filter::FlateDecode);
     stream.pair(Name(b"ShadingType"), 4i32);
@@ -319,4 +319,9 @@ fn write_mesh_shading(pdf: &mut Pdf, shading_ref: Ref, data: &MeshShadingStream)
     for v in decode_vals {
         decode.item(v);
     }
+    drop(decode);
+    let mut params = stream.insert(Name(b"DecodeParms")).dict();
+    params.pair(Name(b"Predictor"), 15);
+    params.pair(Name(b"Columns"), 4 + i32::from(data.bits_per_coord) / 4);
+    Ok(())
 }

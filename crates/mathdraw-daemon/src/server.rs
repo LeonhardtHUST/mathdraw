@@ -380,17 +380,22 @@ mod tests {
     }
 
     #[test]
-    fn require_protocol_v11_accepts_and_v10_rejects() {
+    fn require_protocol_accepts_current_and_rejects_previous() {
         let shared = test_shared(DaemonCacheConfig::default());
         let mut pins = PinStack::new();
         let mut anim = AnimOwnership::default();
 
         assert!(matches!(
-            dispatch_scoped(RpcRequest::RequireProtocol { version: 10 }, &shared, &mut pins, &mut anim),
+            dispatch_scoped(RpcRequest::RequireProtocol { version: crate::protocol::CORE_RPC_VERSION - 1 }, &shared, &mut pins, &mut anim),
             RpcResponse::Err { error } if error.code == "PROTOCOL_MISMATCH"
         ));
         assert!(matches!(
-            dispatch_scoped(RpcRequest::RequireProtocol { version: 11 }, &shared, &mut pins, &mut anim),
+            dispatch_scoped(
+                RpcRequest::RequireProtocol { version: crate::protocol::CORE_RPC_VERSION },
+                &shared,
+                &mut pins,
+                &mut anim
+            ),
             RpcResponse::Ok
         ));
     }

@@ -602,11 +602,13 @@ fn intra_mesh_overlap_sort_paints_occluding_cap_after_closer_centroid_wall() {
         tuning: Default::default(),
     };
     let proj = scene.render_2d((220.0, 220.0)).unwrap();
-    let tris = &proj.meshes[0].front_tris;
+    // A single source may occupy multiple paint slots. Check every pair in
+    // actual paint order, including a wall and cap emitted in different slots.
+    let tris: Vec<_> = proj.meshes.iter().flat_map(|m| &m.front_tris).collect();
     let mut checked_overlaps = 0usize;
     for i in 0..tris.len() {
         for j in (i + 1)..tris.len() {
-            checked_overlaps += check_pair_draw_order(i, j, &tris[i], &tris[j]);
+            checked_overlaps += check_pair_draw_order(i, j, tris[i], tris[j]);
         }
     }
     assert!(checked_overlaps > 0, "expected overlapping front triangles to verify draw order");
@@ -640,13 +642,15 @@ fn hidden_vertical_crease_behind_top_cap_does_not_leak_visible_stub() {
     front_corners.retain(|p| (p[1] - min_y).abs() < 1e-3);
     assert!(!front_corners.is_empty());
 
+    let strokes: Vec<_> = proj.meshes.iter().flat_map(|m| &m.smooth_silhouettes).collect();
+    assert!(!strokes.is_empty(), "visible outlines must not disappear");
     let mut leaked = 0usize;
     for [cx, cy] in front_corners {
         let top_2d = cam.project_point(DVec3::new(cx, cy, 0.65), vp).unwrap().0;
         let bot_2d = cam.project_point(DVec3::new(cx, cy, 0.0), vp).unwrap().0;
         let edge_dir = (bot_2d - top_2d).normalize();
         let edge_len = top_2d.distance(bot_2d);
-        for seg in &proj.meshes[0].smooth_silhouettes {
+        for seg in &strokes {
             let d = seg.p3 - seg.p0;
             let mid = (seg.p0 + seg.p3) * 0.5;
             let rel = mid - top_2d;

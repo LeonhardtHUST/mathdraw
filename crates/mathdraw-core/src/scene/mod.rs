@@ -5,8 +5,12 @@ mod mesh;
 pub(crate) mod order;
 mod profile;
 mod stroke;
+mod workspace;
 
-use mesh::{classify_mesh_vs_plane, detect_mesh_plane, project_mesh_2d};
+pub use workspace::RenderError;
+use workspace::Workspace;
+
+use mesh::project_mesh_2d;
 
 use glam::{DVec2, DVec3};
 
@@ -18,7 +22,6 @@ use crate::markers::{
     CurveMarker, Marker3D, MarkerKind, ScreenMarkerSpec,
 };
 use crate::mesh::TriMesh3D;
-use crate::newell::tarjan_scc;
 use crate::path2d::{Overlay2DLayer, OverlayNode};
 use crate::raster_proj::{project_label_3d, Label3D, ProjectedRaster2D};
 use crate::silhouette::SilhouettePaths;
@@ -102,10 +105,6 @@ pub struct ProjectedTri2D {
 }
 
 impl ProjectedTri2D {
-    pub fn is_skirt(&self) -> bool {
-        self.source_face == u32::MAX
-    }
-
     /// Builds a 2D overlay triangle directly from screen-space coordinates and vertex colors.
     pub fn from_display(p: [DVec2; 3], vertex_colors: [ColorRgba; 3]) -> Self {
         Self {
@@ -122,7 +121,7 @@ impl ProjectedTri2D {
 
 /// Groups projected facets for compositing. Each group has disjoint interiors,
 /// and facets with overlapping interiors retain their original paint order.
-pub fn facet_layers(tris: &[ProjectedTri2D]) -> Vec<Vec<ProjectedTri2D>> {
+pub fn facet_layers(tris: &[ProjectedTri2D]) -> Result<Vec<Vec<ProjectedTri2D>>, RenderError> {
     order::facet_layers(tris)
 }
 
@@ -136,7 +135,8 @@ pub struct ProjectedEdge2D {
 
 #[derive(Clone, Debug)]
 pub struct ProjectedMesh2D {
-    pub surface_ids: Vec<crate::surface::SurfaceId>,
+    /// Shared across all paint batches of this source mesh.
+    pub surface_ids: std::sync::Arc<Vec<crate::surface::SurfaceId>>,
     pub(crate) source_mesh: usize,
     pub material: MaterialSpec,
     pub back_tris: Vec<ProjectedTri2D>,
@@ -327,7 +327,7 @@ impl Scene3D {
         options: RenderSpec,
         all: &[&SceneMesh],
         vp: (f64, f64),
-    ) -> Vec<ProjectedMesh2D> {
+    ) -> Result<Vec<ProjectedMesh2D>, RenderError> {
         self.project_meshes_profiled(options, all, vp, &mut None)
     }
 
@@ -337,43 +337,46 @@ impl Scene3D {
         all: &[&SceneMesh],
         vp: (f64, f64),
         prof: &mut Option<profile::VisibilityProfile>,
-    ) -> Vec<ProjectedMesh2D> {
+    ) -> Result<Vec<ProjectedMesh2D>, RenderError> {
         let mut lap = profiler();
+        let faces = all.iter().map(|s| s.mesh.indices.len()).sum();
+        let work = Workspace::new(self.tuning.max_visibility_memory_bytes, faces);
+        let mut meshes = work.vec("projected meshes", all.len())?;
         let needs_sil = all.iter().any(|m| m.silhouette_stroke.is_some() || m.hidden_silhouette_stroke.is_some());
         let bvhs: Vec<_> = all
             .iter()
             .map(|s| needs_sil.then(|| crate::VisibilityContext::build(&[&s.mesh], self.camera, vp, self.tuning)))
             .collect();
         lap("outline_index");
-        let meshes: Vec<ProjectedMesh2D> = all
-            .iter()
-            .enumerate()
-            .map(|(i, sm)| {
-                let refs: Vec<_> = bvhs
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| {
-                        *j == i || Opacity::of(all[*j].material.base_color.a).blocks(options.outline_visibility)
-                    })
-                    .filter_map(|(j, b)| b.as_ref().map(|ctx| (ctx, i == j)))
-                    .collect();
-                let mut projected = project_mesh_2d(i, sm, &refs, &self.camera, self.lighting, vp, &self.tuning);
-                if let Some(fog) = options.fog.filter(|f| f.valid()) {
-                    mesh::apply_fog(&mut projected, fog, self.camera.is_orthographic());
-                }
-                projected
-            })
-            .collect();
+        for (i, sm) in all.iter().enumerate() {
+            let refs: Vec<_> = bvhs
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| {
+                    *j == i || Opacity::of(all[*j].material.base_color.a).blocks(options.outline_visibility)
+                })
+                .filter_map(|(j, b)| b.as_ref().map(|ctx| (ctx, i == j)))
+                .collect();
+            let mut projected = project_mesh_2d(i, sm, &refs, self, vp, &work)?;
+            if let Some(fog) = options.fog.filter(|f| f.valid()) {
+                mesh::apply_fog(&mut projected, fog, self.camera.is_orthographic());
+            }
+            meshes.push(projected);
+        }
         lap("projection_outlines");
         if let Some(pr) = prof.as_mut() {
             pr.raw_projected_tris = meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
         }
-        let result = order::order(meshes, all, &self.camera, prof);
+        let result = order::order(meshes, &work, prof);
+        if let Some(pr) = prof.as_mut() {
+            pr.temp_mem_bytes = work.peak.get();
+            pr.fragments = work.fragments.get();
+        }
         lap("order");
         result
     }
 
-    pub fn render_2d(&self, viewport_pt: (f64, f64)) -> Result<RenderedScene2D, crate::surface::TransformError> {
+    pub fn render_2d(&self, viewport_pt: (f64, f64)) -> Result<RenderedScene2D, RenderError> {
         self.render_with(viewport_pt, RenderSpec::default())
     }
     pub(crate) fn heads(&self) -> Result<Vec<SceneMesh>, crate::surface::TransformError> {
@@ -391,11 +394,7 @@ impl Scene3D {
         }
         Ok(cone_meshes)
     }
-    pub fn render_with(
-        &self,
-        viewport_pt: (f64, f64),
-        options: RenderSpec,
-    ) -> Result<RenderedScene2D, crate::surface::TransformError> {
+    pub fn render_with(&self, viewport_pt: (f64, f64), options: RenderSpec) -> Result<RenderedScene2D, RenderError> {
         let cone_meshes = self.heads()?;
         let clipped: Vec<_> =
             self.meshes.iter().chain(&cone_meshes).map(|sm| clip::clipped(sm, &self.camera)).collect();
@@ -403,7 +402,7 @@ impl Scene3D {
         let occluders: Vec<_> =
             all_meshes.iter().filter(|sm| sm.material.base_color.a > 0.).map(|sm| &sm.mesh).collect();
         let mut vis_prof = profile::VisibilityProfile::from_env();
-        let mut meshes = self.project_meshes_profiled(options, &all_meshes, viewport_pt, &mut vis_prof);
+        let mut meshes = self.project_meshes_profiled(options, &all_meshes, viewport_pt, &mut vis_prof)?;
         let mut lap = profiler();
         let vis_ctx = crate::VisibilityContext::for_scene(self, &occluders, viewport_pt);
         lap("curve_index");
@@ -627,7 +626,7 @@ mod scene_ordering_tests {
     }
 
     #[test]
-    fn face_order_preserves_whole_object_group_and_falls_back_on_crossing() {
+    fn crossing_translucent_quads_split_at_the_depth_exchange() {
         let cam = CameraSpec::orthographic(DVec3::new(0.0, 0.0, 10.0), DVec3::ZERO, 6.0);
         let quad = |pts: [DVec3; 4]| {
             let mut m = TriMesh3D::new();
@@ -636,7 +635,7 @@ mod scene_ordering_tests {
             m.indices = vec![[0, 1, 2], [0, 2, 3]];
             m
         };
-        // Two genuinely crossing translucent quads must fall back to 2D splitting.
+        // Neither ordering of the two whole quads is valid over the entire overlap.
         let q1 = quad([
             DVec3::new(-1.5, -1.0, -1.0),
             DVec3::new(1.5, -1.0, 1.0),
@@ -676,6 +675,6 @@ mod scene_ordering_tests {
         };
         let rendered = scene.render_2d((240.0, 240.0)).unwrap();
         let total_tris: usize = rendered.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
-        assert!(total_tris > 4, "crossing quads must fall back to 2D splitting, got {total_tris}");
+        assert!(total_tris > 4, "crossing quads require local splitting, got {total_tris}");
     }
 }

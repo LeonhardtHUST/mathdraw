@@ -1,55 +1,35 @@
-//! Shared projected face pool, BVH spatial candidate index,
-//! and unified exact pair-relation graph.
-use super::{profile, Face, ProjectedMesh2D, ProjectedTri2D};
-use crate::tolerance::WorldTolerance;
+//! A single projected face graph, independent of object or material boundaries.
+use super::{profile, Face, ProjectedMesh2D, ProjectedTri2D, RenderError, Workspace, WorldTolerance};
 use glam::{DVec2, DVec3};
 
-pub(super) const MAX_LOCAL_POOL_PAIRS: usize = 16_000_000;
-
-#[derive(Clone)]
-pub(super) struct PoolFace {
-    pub(super) mesh_local: usize,
-    pub(super) is_front: bool,
-    pub(super) orig_id: usize,
-    pub(super) alive: bool,
-    pub(super) tri: ProjectedTri2D,
-    pub(super) face: Face,
+pub(super) struct Node {
+    pub mesh: usize,
+    pub front: bool,
+    pub slot: usize,
+    pub glass: bool,
+    // A linked cycle represents the scope that receives opacity once.
+    pub peer: Option<usize>,
+    // Edges point towards the eye. A crossing gives both directions.
+    pub nearer: Vec<usize>,
 }
 
-impl PoolFace {
-    pub(super) fn new(mesh_local: usize, is_front: bool, orig_id: usize, tri: ProjectedTri2D) -> Self {
-        let face = Face::new(tri.p, tri.depth_key);
-        Self { mesh_local, is_front, orig_id, alive: true, tri, face }
+impl Node {
+    fn bounds(&self, meshes: &[ProjectedMesh2D]) -> (DVec2, DVec2) {
+        super::tri_bbox_2d(&self.triangle(meshes).p)
     }
 
-    pub(super) fn tie_key(&self) -> (usize, bool, usize) {
-        (self.mesh_local, !self.is_front, self.orig_id)
+    pub fn face(&self, meshes: &[ProjectedMesh2D]) -> Face {
+        let t = self.triangle(meshes);
+        Face::new(t.p, t.depth_key)
     }
-}
 
-pub(super) struct FacePool {
-    pub(super) faces: Vec<PoolFace>,
-}
-
-impl FacePool {
-    pub(super) fn from_scc(group: &[usize], slots: &[Option<ProjectedMesh2D>]) -> Option<Self> {
-        let mut faces = Vec::new();
-        for (local_i, &slot_i) in group.iter().enumerate() {
-            let m = slots[slot_i].as_ref()?;
-            for tri in &m.front_tris {
-                let id = faces.len();
-                faces.push(PoolFace::new(local_i, true, id, tri.clone()));
-            }
-            for tri in &m.back_tris {
-                let id = faces.len();
-                faces.push(PoolFace::new(local_i, false, id, tri.clone()));
-            }
+    pub fn triangle<'a>(&self, meshes: &'a [ProjectedMesh2D]) -> &'a ProjectedTri2D {
+        let mesh = &meshes[self.mesh];
+        if self.front {
+            &mesh.front_tris[self.slot]
+        } else {
+            &mesh.back_tris[self.slot]
         }
-        Some(Self { faces })
-    }
-
-    pub(super) fn alive_indices(&self) -> Vec<usize> {
-        self.faces.iter().enumerate().filter_map(|(i, f)| f.alive.then_some(i)).collect()
     }
 }
 
@@ -57,14 +37,13 @@ impl FacePool {
 struct BvhNode {
     lo: DVec2,
     hi: DVec2,
-    left: usize,
-    right: usize,
+    skip: usize,
     start: usize,
     count: usize,
 }
 
-/// Screen-space BVH for ordered triangle queries and projected face subsets.
-pub(super) struct BvhIndex {
+/// Preorder layout. A rejected subtree costs one jump, with no query stack.
+pub(crate) struct BvhIndex {
     nodes: Vec<BvhNode>,
     order: Vec<usize>,
 }
@@ -72,274 +51,190 @@ pub(super) struct BvhIndex {
 impl BvhIndex {
     const LEAF_CAP: usize = 8;
 
-    pub(super) fn build<'a>(order: Vec<usize>, face: impl Fn(usize) -> &'a Face) -> Self {
-        let mut bvh = Self { nodes: Vec::new(), order };
-        if !bvh.order.is_empty() {
-            bvh.nodes.reserve(2 * bvh.order.len().div_ceil(Self::LEAF_CAP).next_power_of_two());
-            let n = bvh.order.len();
-            bvh.build_node(&face, 0, n);
-        }
-        bvh
+    fn capacity(n: usize) -> usize {
+        2 * n.div_ceil(Self::LEAF_CAP).next_power_of_two() - 1
     }
 
-    fn bounds<'a>(&self, face: &impl Fn(usize) -> &'a Face, start: usize, end: usize) -> (DVec2, DVec2) {
+    pub(crate) fn build(order: Vec<usize>, bounds: impl Fn(usize) -> (DVec2, DVec2)) -> Self {
+        Self::with_nodes(Vec::with_capacity(Self::capacity(order.len())), order, bounds)
+    }
+
+    pub(super) fn checked(
+        n: usize,
+        bounds: impl Fn(usize) -> (DVec2, DVec2),
+        work: &Workspace,
+    ) -> Result<Self, RenderError> {
+        let mut ids = work.vec("spatial index", n)?;
+        ids.extend(0..n);
+        Ok(Self::with_nodes(work.vec("spatial index", Self::capacity(n))?, ids, bounds))
+    }
+
+    pub(super) fn release(self, work: &Workspace) {
+        work.release(self.nodes);
+        work.release(self.order);
+    }
+
+    fn with_nodes(nodes: Vec<BvhNode>, order: Vec<usize>, bounds: impl Fn(usize) -> (DVec2, DVec2)) -> Self {
+        let mut tree = Self { nodes, order };
+        if !tree.order.is_empty() {
+            tree.build_node(&bounds, 0, tree.order.len());
+        }
+        tree
+    }
+
+    fn build_node(&mut self, bounds: &impl Fn(usize) -> (DVec2, DVec2), start: usize, end: usize) {
         let mut lo = DVec2::splat(f64::INFINITY);
-        let mut hi = -DVec2::splat(f64::INFINITY);
+        let mut hi = DVec2::splat(f64::NEG_INFINITY);
         for &id in &self.order[start..end] {
-            lo = lo.min(face(id).lo);
-            hi = hi.max(face(id).hi);
+            let (a, b) = bounds(id);
+            lo = lo.min(a);
+            hi = hi.max(b);
         }
-        (lo, hi)
-    }
-
-    fn build_node<'a>(&mut self, face: &impl Fn(usize) -> &'a Face, start: usize, end: usize) -> usize {
-        let (lo, hi) = self.bounds(face, start, end);
         let idx = self.nodes.len();
-        let count = end - start;
-        if count <= Self::LEAF_CAP {
-            self.nodes.push(BvhNode { lo, hi, left: 0, right: 0, start, count });
-            return idx;
-        }
-        let axis_x = (hi.x - lo.x) >= (hi.y - lo.y);
-        let mid = start + count / 2;
-        self.order[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
-            let ca = face(a).lo + face(a).hi;
-            let cb = face(b).lo + face(b).hi;
-            let va = if axis_x { ca.x } else { ca.y };
-            let vb = if axis_x { cb.x } else { cb.y };
-            va.total_cmp(&vb).then_with(|| a.cmp(&b))
-        });
-        self.nodes.push(BvhNode { lo, hi, left: 0, right: 0, start: 0, count: 0 });
-        let left = self.build_node(face, start, mid);
-        let right = self.build_node(face, mid, end);
-        self.nodes[idx].left = left;
-        self.nodes[idx].right = right;
-        idx
-    }
-
-    pub(super) fn query(&self, lo: DVec2, hi: DVec2, out: &mut Vec<usize>) {
-        out.clear();
-        if self.nodes.is_empty() {
+        let len = end - start;
+        let count = if len <= Self::LEAF_CAP { len } else { 0 };
+        self.nodes.push(BvhNode { lo, hi, skip: idx + 1, start, count });
+        if count > 0 {
             return;
         }
-        let mut stack = [0usize; 64];
-        let mut sp = 1usize;
-        stack[0] = 0;
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp]];
+        let axis = usize::from(hi.y - lo.y > hi.x - lo.x);
+        let mid = start + len / 2;
+        let center = |i| {
+            let (a, b) = bounds(i);
+            a[axis] + b[axis]
+        };
+        self.order[start..end]
+            .select_nth_unstable_by(mid - start, |&a, &b| center(a).total_cmp(&center(b)).then_with(|| a.cmp(&b)));
+        self.build_node(bounds, start, mid);
+        self.build_node(bounds, mid, end);
+        self.nodes[idx].skip = self.nodes.len();
+    }
+
+    pub(crate) fn query(&self, lo: DVec2, hi: DVec2, out: &mut Vec<usize>) {
+        out.clear();
+        let mut i = 0;
+        while let Some(node) = self.nodes.get(i) {
             if lo.cmpgt(node.hi).any() || node.lo.cmpgt(hi).any() {
+                i = node.skip;
                 continue;
             }
-            if node.count > 0 {
-                out.extend_from_slice(&self.order[node.start..node.start + node.count]);
-            } else if sp + 2 <= stack.len() {
-                stack[sp] = node.right;
-                stack[sp + 1] = node.left;
-                sp += 2;
-            }
+            out.extend_from_slice(&self.order[node.start..node.start + node.count]);
+            i += 1;
         }
         out.sort_unstable();
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PenetratingPair {
-    pub(super) a: usize,
-    pub(super) b: usize,
-    /// `delta_a` on face `a`: `w.dot(delta_a) = z_b(w) - z_a(w)`.
-    pub(super) delta_a: DVec3,
-    /// `delta_b` on face `b`: `w.dot(delta_b) = z_a(w) - z_b(w)`.
-    pub(super) delta_b: DVec3,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PairRelation {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Relation {
     Disjoint,
     Behind,
     Ahead,
     Coplanar,
-    Penetrating(bool),
+    Crossing,
 }
 
-pub(super) fn classify_pair(a: &Face, b: &Face, poly: &mut Vec<DVec3>) -> (PairRelation, Option<DVec3>) {
-    let Some(delta) = a.overlap(b, poly) else {
-        return (PairRelation::Disjoint, None);
-    };
-    let scale = a.z.abs().max_element().max(b.z.abs().max_element());
-    let eps = WorldTolerance::depth_order_eps(scale);
+pub(super) fn classify(a: &Face, b: &Face, poly: &mut Vec<DVec3>) -> Relation {
+    let Some(delta) = a.overlap(b, poly) else { return Relation::Disjoint };
+    let eps = WorldTolerance::depth_order_eps(a.z.abs().max_element().max(b.z.abs().max_element()));
     let behind = poly.iter().any(|w| w.dot(delta) > eps);
     let ahead = poly.iter().any(|w| w.dot(delta) < -eps);
     match (behind, ahead) {
-        (true, true) => (PairRelation::Penetrating(true), Some(delta)),
-        (true, false) => (PairRelation::Behind, Some(delta)),
-        (false, true) => (PairRelation::Ahead, Some(delta)),
-        (false, false) => (PairRelation::Coplanar, Some(delta)),
+        (true, true) => Relation::Crossing,
+        (true, false) => Relation::Behind,
+        (false, true) => Relation::Ahead,
+        (false, false) => Relation::Coplanar,
     }
 }
 
-pub(super) struct FaceGraph {
-    pub(super) adj: Vec<Vec<usize>>,
-    pub(super) penetrating: Vec<PenetratingPair>,
-    pub(super) hit_limit: bool,
-}
-
-fn record_exact_pair(
-    pool: &FacePool,
+fn connect(
+    nodes: &mut [Node],
+    meshes: &[ProjectedMesh2D],
     i: usize,
     j: usize,
     poly: &mut Vec<DVec3>,
-    graph: &mut FaceGraph,
+    work: &Workspace,
     prof: &mut Option<profile::VisibilityProfile>,
-) {
-    let fa = &pool.faces[i].face;
-    let fb = &pool.faces[j].face;
-    if fa.lo.cmpge(fb.hi).any() || fb.lo.cmpge(fa.hi).any() {
-        return;
+) -> Result<(), RenderError> {
+    let (a, b) = (nodes[i].face(meshes), nodes[j].face(meshes));
+    if a.lo.cmpge(b.hi).any() || b.lo.cmpge(a.hi).any() {
+        return Ok(());
     }
-    let (rel, delta_a) = classify_pair(fa, fb, poly);
-    if rel == PairRelation::Disjoint {
-        return;
+    let relation = classify(&a, &b, poly);
+    if let Some(p) = prof {
+        p.unique_exact_pairs += 1;
+        p.true_overlap_pairs += usize::from(relation != Relation::Disjoint);
+        p.coplanar_pairs += usize::from(relation == Relation::Coplanar);
+        p.penetrating_pairs += usize::from(relation == Relation::Crossing);
     }
-    if let Some(pr) = prof.as_mut() {
-        pr.true_overlap_pairs += 1;
+    // Source order breaks a true depth tie; each pair is visited once, i < j.
+    if matches!(relation, Relation::Behind | Relation::Crossing | Relation::Coplanar) {
+        work.push("depth dependencies", &mut nodes[i].nearer, j)?;
     }
-    match rel {
-        PairRelation::Behind => graph.adj[i].push(j),
-        PairRelation::Ahead => graph.adj[j].push(i),
-        PairRelation::Coplanar => {
-            if let Some(pr) = prof.as_mut() {
-                pr.coplanar_pairs += 1;
-            }
+    if matches!(relation, Relation::Ahead | Relation::Crossing) {
+        work.push("depth dependencies", &mut nodes[j].nearer, i)?;
+    }
+    Ok(())
+}
+
+fn link_scope(nodes: &mut [Node], first: usize) {
+    let len = nodes.len() - first;
+    if len > 1 {
+        for (k, n) in nodes[first..].iter_mut().enumerate() {
+            n.peer = Some(first + (k + 1) % len);
         }
-        PairRelation::Penetrating(_) => {
-            if let Some(pr) = prof.as_mut() {
-                pr.penetrating_pairs += 1;
-            }
-            if let Some(da) = delta_a {
-                let db = fb.overlap(fa, poly).unwrap_or(DVec3::ZERO);
-                graph.penetrating.push(PenetratingPair { a: i, b: j, delta_a: da, delta_b: db });
-            }
-        }
-        PairRelation::Disjoint => {}
     }
 }
 
-fn note_pool_limit(prof: &mut Option<profile::VisibilityProfile>, checked: usize) {
-    if let Some(pr) = prof.as_mut() {
-        pr.candidate_pairs += checked;
-        pr.set_fallback("candidate_limit");
-    }
-}
-
-pub(super) fn build_face_graph(
-    pool: &FacePool,
-    active: &[usize],
+pub(super) fn graph(
+    meshes: &[ProjectedMesh2D],
+    work: &Workspace,
     prof: &mut Option<profile::VisibilityProfile>,
-) -> FaceGraph {
-    let n = pool.faces.len();
-    let mut graph = FaceGraph { adj: vec![Vec::new(); n], penetrating: Vec::new(), hit_limit: false };
-    let bvh = BvhIndex::build(active.to_vec(), |i| &pool.faces[i].face);
-    let mut ids = Vec::new();
-    let mut poly = Vec::new();
-    let mut checked = 0usize;
-    for &i in active {
-        let fi = &pool.faces[i].face;
-        bvh.query(fi.lo, fi.hi, &mut ids);
-        for &j in ids.iter().filter(|&&j| j > i) {
-            checked += 1;
-            if checked > MAX_LOCAL_POOL_PAIRS {
-                graph.hit_limit = true;
-                note_pool_limit(prof, checked);
-                return graph;
-            }
-            record_exact_pair(pool, i, j, &mut poly, &mut graph, prof);
-        }
-    }
-    if let Some(pr) = prof.as_mut() {
-        pr.candidate_pairs += checked;
-        pr.unique_exact_pairs += checked;
-    }
-    graph
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ColorRgba;
-
-    type PairSets = (Vec<(usize, usize)>, Vec<(usize, usize)>);
-
-    fn make_pool(tris: &[([DVec2; 3], [f64; 3])]) -> FacePool {
-        let c = ColorRgba::rgb(0.5, 0.5, 0.5);
-        let faces = tris
-            .iter()
-            .enumerate()
-            .map(|(i, &(p, z))| {
-                let mut t = ProjectedTri2D::from_display(p, [c; 3]);
-                t.depth_key = DVec3::from_array(z);
-                PoolFace::new(i, true, i, t)
-            })
-            .collect();
-        FacePool { faces }
-    }
-
-    fn brute_edges(pool: &FacePool) -> PairSets {
-        let mut edges = Vec::new();
-        let mut pens = Vec::new();
-        let mut poly = Vec::new();
-        for i in 0..pool.faces.len() {
-            for j in (i + 1)..pool.faces.len() {
-                let (rel, _) = classify_pair(&pool.faces[i].face, &pool.faces[j].face, &mut poly);
-                match rel {
-                    PairRelation::Behind => edges.push((i, j)),
-                    PairRelation::Ahead => edges.push((j, i)),
-                    PairRelation::Penetrating(_) => pens.push((i, j)),
-                    _ => {}
-                }
+) -> Result<Vec<Node>, RenderError> {
+    let index_time = profile::start_timer(prof);
+    let count = meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
+    let mut nodes = work.vec("face pool", count)?;
+    for (mesh, m) in meshes.iter().enumerate() {
+        let glass = m.material.base_color.a < 1.;
+        let start = nodes.len();
+        for (front, tris) in [(false, &m.back_tris), (true, &m.front_tris)] {
+            let first = nodes.len();
+            nodes.extend((0..tris.len()).map(|slot| Node { mesh, front, slot, glass, peer: None, nearer: Vec::new() }));
+            if glass && m.material.transparency == crate::TransparencyMode::PerSheetGroup {
+                link_scope(&mut nodes, first);
             }
         }
-        edges.sort_unstable();
-        pens.sort_unstable();
-        (edges, pens)
-    }
-
-    fn graph_edges(g: &FaceGraph) -> PairSets {
-        let mut edges = Vec::new();
-        for (u, nbrs) in g.adj.iter().enumerate() {
-            for &v in nbrs {
-                edges.push((u, v));
-            }
+        if glass && m.material.transparency == crate::TransparencyMode::WholeObjectGroup {
+            link_scope(&mut nodes, start);
         }
-        let mut pens: Vec<(usize, usize)> = g.penetrating.iter().map(|p| (p.a, p.b)).collect();
-        edges.sort_unstable();
-        pens.sort_unstable();
-        (edges, pens)
     }
-
-    #[test]
-    fn bvh_matches_bruteforce_exactly() {
-        let mut seed = 0x1234_5678_9abc_def0_u64;
-        let mut next = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            ((seed >> 33) as f64) / ((1u64 << 31) as f64)
-        };
-        let mut tris = Vec::new();
-        for _ in 0..80 {
-            let cx = next() * 100.0 - 50.0;
-            let cy = next() * 100.0 - 50.0;
-            let p = [
-                DVec2::new(cx, cy),
-                DVec2::new(cx + 1.0 + next() * 18.0, cy + next() * 6.0),
-                DVec2::new(cx + next() * 8.0, cy + 1.0 + next() * 18.0),
-            ];
-            let z = [next() * 10.0 - 5.0, next() * 10.0 - 5.0, next() * 10.0 - 5.0];
-            tris.push((p, z));
+    if count == 0 {
+        return Ok(nodes);
+    }
+    let tree = BvhIndex::checked(count, |i| nodes[i].bounds(meshes), work)?;
+    if let Some(p) = prof {
+        p.index_us = index_time.unwrap().elapsed().as_micros();
+    }
+    let graph_time = profile::start_timer(prof);
+    let mut ids = work.vec("spatial candidates", count)?;
+    // Both the input and output of an overlap step have at most six vertices.
+    let mut poly = work.vec("triangle intersection", 2 * 6)?;
+    for i in 0..count {
+        let (lo, hi) = nodes[i].bounds(meshes);
+        tree.query(lo, hi, &mut ids);
+        let candidates = &ids[ids.partition_point(|&j| j <= i)..];
+        if let Some(p) = prof {
+            p.candidate_pairs += candidates.len();
         }
-        let pool = make_pool(&tris);
-        let active = pool.alive_indices();
-        let expected = brute_edges(&pool);
-        let g_bvh = build_face_graph(&pool, &active, &mut None);
-        assert_eq!(graph_edges(&g_bvh), expected, "BVH must match brute-force exactly");
+        for &j in candidates {
+            connect(&mut nodes, meshes, i, j, &mut poly, work, prof)?;
+        }
     }
+    work.release(poly);
+    work.release(ids);
+    tree.release(work);
+    if let Some(p) = prof {
+        p.graph_us = graph_time.unwrap().elapsed().as_micros();
+    }
+    Ok(nodes)
 }

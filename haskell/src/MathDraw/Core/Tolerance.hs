@@ -1,5 +1,11 @@
 module MathDraw.Core.Tolerance where
 
+import Data.Word (Word64)
+
+-- Per-view workspace for projected surface visibility (512 MiB).
+visibilityMemoryDefaultBytes :: Word64
+visibilityMemoryDefaultBytes = 536870912
+
 strokeMiterDefault :: Double
 strokeMiterDefault = 4
 

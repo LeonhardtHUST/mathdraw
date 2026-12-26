@@ -11,7 +11,7 @@ pub use geometry::{mesh, mesh_io, surface, tolerance, types};
 pub use mapping::{asset, formula, raster_proj, text, wrap};
 pub use operations::{boolean, lightcut, project, region2, sdf3, split, ssi};
 pub use primitives::{expr, field3, markers, path2d, solids, sweep};
-pub use visibility::{camera, clip_contour, context, hlr, newell, silhouette};
+pub use visibility::{camera, clip_contour, context, hlr, silhouette};
 
 pub use asset::{
     extract_pdf_page, group_rings_with_holes, load_asset_auto, load_pdf_doc, load_raster_image, load_svg_bytes,
@@ -41,7 +41,6 @@ pub use markers::{
 };
 pub use mesh::{intersect_curve_surface, CylinderSpec, MeshVertex, ParamSurfaceGrid, SphereSpec, TriMesh3D};
 pub use mesh_io::{load_mesh_file, parse_obj_bytes, parse_stl_bytes, MeshImportSpec};
-pub use newell::{sort_newell_scc, tarjan_scc, NewellTri};
 pub use operations::unwrap::{unwrap_items, UVItem, UVView};
 pub use path2d::{
     build_path2d_asset, flatten_cmd_to_pdf_ops, parse_svg_path_asset, parse_svg_path_asset_with, path_cmds_to_svg_d,
@@ -55,8 +54,8 @@ pub use region2::{
     region_signed_distance, Field2Spec, FillRule, PointClass, Region2Data, RegionOp,
 };
 pub use scene::{
-    Curve3D, Ink, LightingSpec, Paint, ProjectedCurve2D, ProjectedPoly2D, ProjectedTri2D, RenderedScene2D, Scene3D,
-    SceneMesh,
+    Curve3D, Ink, LightingSpec, Paint, ProjectedCurve2D, ProjectedPoly2D, ProjectedTri2D, RenderError, RenderedScene2D,
+    Scene3D, SceneMesh,
 };
 pub use sdf3::{
     mesh_signed_distance3_grid_par, mesh_signed_distance3_points_par, MeshSdfAccel, SdfError, SdfSignMode,

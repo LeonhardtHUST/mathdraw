@@ -1,5 +1,5 @@
 use super::drawing::PdfPanelFrame;
-use super::PdfRenderCtx;
+use super::{flush_opaque_run, OpaqueRun, OpaqueSheet, PdfRenderCtx};
 use mathdraw_core::{
     flatten_cmd_to_pdf_ops, FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, ProjectedTri2D, StampContent,
     StampedAsset2D,
@@ -83,30 +83,24 @@ fn emit_layer_body(
             apply_clip(content, clip_cmds, layer.clip_rule, ox, oy);
         }
     }
+    let frame = PdfPanelFrame { ox, oy, vp };
+    let mut run = OpaqueRun::default();
     for node in &layer.nodes {
-        emit_node(content, node, layer.clip_cmds.as_deref(), ox, oy, vp, ctx);
+        if !matches!(node, OverlayNode::TriBatch(_)) {
+            flush_opaque_run(&mut run, content, frame, ctx);
+        }
+        match node {
+            OverlayNode::Path(item) => emit_path_item(content, item, ox, oy, ctx),
+            OverlayNode::Stamp(stamp) => emit_stamp(content, stamp, layer.clip_cmds.as_deref(), ox, oy, ctx),
+            OverlayNode::TriBatch(tris) => emit_tri_batch(&mut run, content, tris, frame, ctx),
+            OverlayNode::Group(child) => emit_layer(content, child, ox, oy, vp, ctx),
+        }
         if ctx.failure.is_some() {
             break;
         }
     }
+    flush_opaque_run(&mut run, content, frame, ctx);
     content.restore_state();
-}
-
-fn emit_node(
-    content: &mut Content,
-    node: &OverlayNode,
-    parent_clip: Option<&[PathCmd]>,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    match node {
-        OverlayNode::Path(item) => emit_path_item(content, item, ox, oy, ctx),
-        OverlayNode::Stamp(stamp) => emit_stamp(content, stamp, parent_clip, ox, oy, ctx),
-        OverlayNode::TriBatch(tris) => emit_tri_batch(content, tris, ox, oy, vp, ctx),
-        OverlayNode::Group(child) => emit_layer(content, child, ox, oy, vp, ctx),
-    }
 }
 
 fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, oy: f32, ctx: &mut PdfRenderCtx) {
@@ -176,21 +170,21 @@ fn emit_stamp(
     }
 }
 
-fn emit_tri_batch(
+fn emit_tri_batch<'a>(
+    run: &mut OpaqueRun<'a>,
     content: &mut Content,
-    tris: &[ProjectedTri2D],
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
+    tris: &'a [ProjectedTri2D],
+    frame: PdfPanelFrame,
     ctx: &mut PdfRenderCtx,
 ) {
-    if tris.is_empty() {
-        return;
-    }
-    let frame = PdfPanelFrame { ox, oy, vp };
     for batch in tris.chunk_by(|a, b| a.vertex_colors[0].a == b.vertex_colors[0].a) {
         let alpha = batch[0].vertex_colors[0].a;
-        super::drawing::emit_gouraud(content, batch, alpha, mathdraw_core::TransparencyMode::PerFacet, frame, ctx);
+        if alpha >= 1. {
+            run.sheets.push(OpaqueSheet { flat: None, tris: batch });
+        } else {
+            flush_opaque_run(run, content, frame, ctx);
+            super::drawing::emit_gouraud(content, batch, alpha, mathdraw_core::TransparencyMode::PerFacet, frame, ctx);
+        }
     }
 }
 

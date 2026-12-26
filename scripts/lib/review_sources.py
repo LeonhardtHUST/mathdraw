@@ -82,22 +82,10 @@ def _build_source_maps():
         txt = stress_main.read_text(encoding="utf-8")
         for num, mod in re.findall(r'figureCase\s+(\d+)\s+"[^"]+"\s+\((\w+)\.', txt):
             stress_map[int(num)] = f"stress.{mod}.hs"
-        for num, mod in [
-            (9, "MandelbrotDemo"),
-            (10, "DodecaNetDemo"),
-            (11, "Region2Demo"),
-            (12, "ChainedBoolDemo"),
-            (13, "ObservatoryBuildDemo"),
-            (14, "StrokeExtremesDemo"),
-            (15, "PantheonStage1Demo"),
-            (16, "PantheonStage2Demo"),
-            (17, "GridOccludersDemo"),
-            (18, "CylinderGeodesicsDemo"),
-            (19, "BorromeanSeifertDemo"),
-            (20, "GyroidHeatExchangerDemo"),
-            (21, "SixHundredCellDemo"),
-            (22, "GothicRoseWindowDemo"),
-        ]:
+        for num, mod in re.findall(r'makeCase\s+(\d+).*?\(panel (\w+)\.', txt):
+            stress_map[int(num)] = f"stress.{mod}.hs"
+        for num, mod in [(9, "MandelbrotDemo"), (10, "DodecaNetDemo"), (13, "ObservatoryBuildDemo"),
+                         (14, "StrokeExtremesDemo")]:
             stress_map.setdefault(num, f"stress.{mod}.hs")
 
     anim_map = {job.name: f"anim.{Path(job.source).name}" for job in ANIMATIONS}

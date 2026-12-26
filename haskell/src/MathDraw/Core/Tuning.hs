@@ -3,6 +3,8 @@ module MathDraw.Core.Tuning
   ( TuningSpec (..)
   ) where
 
+import Data.Word (Word64)
+
 data TuningSpec = TuningSpec
   { tunHlrRayBias         :: Double
   , tunHlrRayBiasMin      :: Double
@@ -15,4 +17,5 @@ data TuningSpec = TuningSpec
   , tunRasterMaxPx        :: Int
   , tunAntiSeamBevelPt    :: Double
   , tunPanelBorderWidthPt :: Double
+  , tunMaxVisibilityMemoryBytes :: Word64
   } deriving (Show, Eq)

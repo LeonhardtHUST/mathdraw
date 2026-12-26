@@ -32,26 +32,31 @@ pub(crate) fn interval(a: DVec3, b: DVec3, planes: &[[f64; 4]]) -> Option<(f64, 
     (lo < hi).then_some((lo, hi))
 }
 
-/// Clip a convex polygon, keeping barycentric weights for every interpolated attribute.
+/// Emit the intersection followed by the retained endpoint. The same
+/// weights interpolate depth, position and every varying vertex attribute.
+pub(crate) fn clipped_edge(prev: DVec3, curr: DVec3, a: f64, b: f64) -> impl Iterator<Item = DVec3> {
+    let crosses = (a < 0. && b > 0.) || (a > 0. && b < 0.);
+    let cut = crosses.then(|| prev.lerp(curr, a / (a - b)));
+    cut.into_iter().chain((b >= 0.).then_some(curr))
+}
+
+/// Keep scratch space in the same allocation across clipping planes.
 pub(crate) fn clip_weights(poly: &mut Vec<DVec3>, d: DVec3) {
-    let Some(&last) = poly.last() else { return };
-    let mut prev = last;
-    let mut a = prev.dot(d);
+    let Some(mut prev) = poly.last().copied() else { return };
     if poly.iter().all(|p| p.dot(d) >= 0.) {
         return;
     }
-    let src = std::mem::take(poly);
-    for cur in src {
+    let mut a = prev.dot(d);
+    let n = poly.len();
+    for i in 0..n {
+        let cur = poly[i];
         let b = cur.dot(d);
-        if (a < 0. && b > 0.) || (a > 0. && b < 0.) {
-            poly.push(prev.lerp(cur, a / (a - b)));
+        for point in clipped_edge(prev, cur, a, b) {
+            poly.push(point);
         }
-        if b >= 0. {
-            poly.push(cur);
-        }
-        prev = cur;
-        a = b;
+        (prev, a) = (cur, b);
     }
+    poly.drain(..n);
 }
 
 pub(crate) fn mix(p: [DVec3; 3], w: DVec3) -> DVec3 {

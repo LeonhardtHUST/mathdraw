@@ -2,7 +2,7 @@ module CylinderGeodesicsDemo (buildScene) where
 
 import MathDraw.Plain
 
--- Rounded rectangle path (CCW) for even-odd framing mask.
+-- Rounded grey card behind the scene.
 roundedRectCCW :: Double -> Double -> Double -> Double -> Double -> [PathCmd]
 roundedRectCCW x0 y0 w h r =
   let x1 = x0 + w
@@ -19,20 +19,6 @@ roundedRectCCW x0 y0 w h r =
      , CubicTo (x0, y0 + r - k) (x0 + r - k, y0) (x0 + r, y0)
      , ClosePath
      ]
-
--- Outer viewport rectangle (CW) + inner rounded card (CCW) using FillEvenOdd.
-frameMaskOverlay :: Double -> Double -> Double -> Double -> Overlay2DLayer
-frameMaskOverlay w h pad rad =
-  let outerCW =
-        [ MoveTo (0, 0)
-        , LineTo (0, h)
-        , LineTo (w, h)
-        , LineTo (w, 0)
-        , ClosePath
-        ]
-      innerCCW = roundedRectCCW pad pad (w - 2 * pad) (h - 2 * pad) rad
-      item = Path2DItem (outerCW ++ innerCCW) (Just (rgb 0.06 0.06 0.07)) FillEvenOdd Nothing
-  in overlayFromPaths [item]
 
 circleProfile :: Double -> Int -> Profile2D
 circleProfile r n = ClosedProfile
@@ -150,14 +136,21 @@ buildScene = do
         , camFovDeg = 27.0
         }
       lit = LightingSpec (0.68, -0.70, 0.20) 0.40 0.60
-      ren = defaultRender { bgColor = Just (rgb 0.545 0.545 0.55) }
-      vw  = defaultView { viewCamera = cam, viewLighting = lit, viewRender = ren }
+      vw  = defaultView
+        { viewCamera = cam
+        , viewLighting = lit
+        , viewTuning = Just defaultTuning { tunPanelBorderWidthPt = 0.0 }
+        }
+      vp  = Viewport 360.0 360.0
+      card = Path2DItem (roundedRectCCW 16.0 16.0 328.0 328.0 22.0)
+               (Just (rgb 0.545 0.545 0.55)) FillNonZero Nothing
       scene = mconcat
         ( [ meshNode cyl glassMat noSilhouette
           , meshNode rodMesh rodMat noSilhouette
           , meshNode sphP pMat noSilhouette
           , meshNode sphQ qMat noSilhouette
-          , overlayNode (frameMaskOverlay 360.0 360.0 16.0 22.0)
           ] ++ helixNodes
         )
-  renderScene vw (Viewport 360.0 360.0) scene
+  background <- renderOverlay vp (overlayFromPaths [card])
+  drawing <- renderScene vw vp scene
+  stackBoxes [background, drawing]

@@ -4,7 +4,6 @@ pub mod context;
 pub(crate) mod crease_fit;
 mod grid_hit;
 pub mod hlr;
-pub mod newell;
 pub mod silhouette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

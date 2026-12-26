@@ -31,13 +31,13 @@ struct View {
 }
 
 impl View {
-    fn new(view: UVView<'_>, has_curves: bool) -> Result<Self, &'static str> {
+    fn new(view: UVView<'_>, has_curves: bool) -> Result<Self, RenderError> {
         let UVView { scene, viewport: vp, options } = view;
-        let heads = scene.heads().map_err(|_| "invalid marker placement")?;
+        let heads = scene.heads()?;
         let clipped: Vec<_> =
             scene.meshes.iter().chain(&heads).map(|m| scene::clip::clipped(m, &scene.camera)).collect();
         let all: Vec<_> = clipped.iter().map(|m| m.as_ref()).collect();
-        let surfaces = scene.project_meshes(options, &all, vp);
+        let surfaces = scene.project_meshes(options, &all, vp)?;
         let active: Vec<_> = all.iter().filter(|m| m.material.base_color.a > 0.).map(|m| &m.mesh).collect();
         Ok(Self {
             cover: Cover::new(&surfaces, &all, scene, true),
@@ -380,15 +380,15 @@ pub fn unwrap_items(
     items: &[UVItem],
     vp: (f64, f64),
     view: Option<UVView<'_>>,
-) -> Result<RenderedScene2D, &'static str> {
+) -> Result<RenderedScene2D, RenderError> {
     let ((u, v), (s, t)) = host.uv_bounds().ok_or("MISSING_UV")?;
     let extent = V::new(v - u, t - s);
     if !extent.is_finite() || extent.abs().min_element() < parametric::CHART_SPAN_MIN {
-        return Err("MISSING_UV");
+        return Err(RenderError::Uv("MISSING_UV"));
     }
     let padding = 16f64.min(vp.0.min(vp.1) * 0.1);
     if matches!(host.retained_domain(), crate::surface::RetainedDomain::UnresolvedTrim) {
-        return Err("UNRESOLVED_TRIM_DOMAIN: host surface has an unresolved non-planar trim domain");
+        return Err(RenderError::Uv("UNRESOLVED_TRIM_DOMAIN: host surface has an unresolved non-planar trim domain"));
     }
     let chart = Chart {
         host,
@@ -403,7 +403,7 @@ pub fn unwrap_items(
         match item {
             UVItem::Curve(c) => {
                 if c.points.iter().any(|p| !p.is_finite()) {
-                    return Err("MISSING_UV");
+                    return Err(RenderError::Uv("MISSING_UV"));
                 }
                 chart.curve(&mut panel, c)?;
             }
@@ -411,11 +411,11 @@ pub fn unwrap_items(
                 if (d.surface_id() != Some(host.id) && d.surface_id() != Some(host.support_id))
                     || d.transform != host.placement.mat.to_cols_array()
                 {
-                    return Err("HOST_MISMATCH");
+                    return Err(RenderError::Uv("HOST_MISMATCH"));
                 }
                 if matches!(&d.asset,WrappedAsset3D::Polys(ps) if ps.iter().any(|p|p.uv_vertices.len()!=p.vertices_3d.len()))
                 {
-                    return Err("MISSING_UV");
+                    return Err(RenderError::Uv("MISSING_UV"));
                 }
                 if d.opacity > 0. {
                     chart.draw(d, &mut panel);

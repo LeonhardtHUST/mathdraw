@@ -43,6 +43,19 @@ pub struct EngineError {
     pub message: String,
 }
 
+impl From<mathdraw_core::RenderError> for EngineError {
+    fn from(error: mathdraw_core::RenderError) -> Self {
+        use mathdraw_core::RenderError;
+        let code = match &error {
+            RenderError::Transform(_) => "INVALID_TRANSFORM",
+            RenderError::Uv(code) => return Self::new(code, "unable to recover target UV on this host"),
+            RenderError::VisibilityBudgetExceeded { .. } => "VISIBILITY_BUDGET_EXCEEDED",
+            RenderError::InvalidVisibilityRegion => "INVALID_VISIBILITY_REGION",
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
 impl EngineError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self { code: code.to_string(), message: message.into() }

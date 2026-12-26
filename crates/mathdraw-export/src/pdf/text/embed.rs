@@ -78,11 +78,18 @@ fn descriptor(pdf: &mut Pdf, id: Ref, file: Ref, name: Name, face: &Face<'_>, cf
     }
 }
 
-fn descendant(pdf: &mut Pdf, ctx: &mut PdfRenderCtx, name: Name, face: &Face<'_>, data: &[u8], widths: &[f32]) -> Ref {
+fn descendant(
+    pdf: &mut Pdf,
+    ctx: &mut PdfRenderCtx,
+    name: Name,
+    face: &Face<'_>,
+    data: &[u8],
+    widths: &[f32],
+) -> Result<Ref, String> {
     let cff = face.tables().cff.is_some();
     let (cid, desc, file) = (ctx.alloc_ref(), ctx.alloc_ref(), ctx.alloc_ref());
     descriptor(pdf, desc, file, name, face, cff);
-    let compressed = super::super::resources::compress_zlib(data);
+    let compressed = super::super::resources::compress_zlib(data).map_err(|e| e.to_string())?;
     let mut stream = pdf.stream(file, &compressed);
     stream.filter(Filter::FlateDecode);
     if cff {
@@ -99,7 +106,7 @@ fn descendant(pdf: &mut Pdf, ctx: &mut PdfRenderCtx, name: Name, face: &Face<'_>
         child.subtype(CidFontType::Type2).cid_to_gid_map_predefined(Name(b"Identity"));
     }
     child.widths().consecutive(0, widths.iter().copied());
-    cid
+    Ok(cid)
 }
 
 fn alias(pdf: &mut Pdf, ctx: &mut PdfRenderCtx, base: Name, child: Ref, pairs: &[(u16, &str)]) -> Ref {
@@ -171,7 +178,7 @@ pub(super) fn write(
     }
     let name = name(index);
     let base = Name(name.as_bytes());
-    let child = descendant(pdf, ctx, base, &face, data, &widths);
+    let child = descendant(pdf, ctx, base, &face, data, &widths)?;
     let aliases = lists
         .iter()
         .enumerate()

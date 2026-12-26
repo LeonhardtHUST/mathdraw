@@ -1,6 +1,3 @@
-use crate::tolerance::angular;
-use std::collections::HashSet;
-
 use glam::{DVec2, DVec3};
 
 use crate::camera::CameraSpec;
@@ -8,9 +5,9 @@ use crate::mesh::{MeshVertex, TriMesh3D};
 use crate::silhouette::{
     extract_crease_edges_hlr_with_tuning_cached, extract_smooth_silhouettes_hlr_with_tuning_cached,
 };
-use crate::types::{ColorRgba, MaterialSpec, ShadingMode, TuningSpec};
+use crate::types::{ColorRgba, MaterialSpec, ShadingMode};
 
-use super::{order, LightingSpec, ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D, SceneMesh};
+use super::{order, LightingSpec, ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D, RenderError, SceneMesh, Workspace};
 
 use crate::geometry::edge::EdgeKey;
 
@@ -18,10 +15,8 @@ struct MeshProjectionAcc {
     record_edges: bool,
     back_tris: Vec<ProjectedTri2D>,
     front_tris: Vec<ProjectedTri2D>,
-    back_edge_set: HashSet<EdgeKey>,
-    front_edge_set: HashSet<EdgeKey>,
-    back_mesh_edges: Vec<ProjectedEdge2D>,
-    front_mesh_edges: Vec<ProjectedEdge2D>,
+    back_mesh_edges: Vec<(EdgeKey, ProjectedEdge2D)>,
+    front_mesh_edges: Vec<(EdgeKey, ProjectedEdge2D)>,
     depth_sum: f64,
     depth_cnt: usize,
 }
@@ -32,8 +27,6 @@ impl MeshProjectionAcc {
             record_edges: sm.material.mesh_edge.is_some(),
             back_tris: Vec::new(),
             front_tris: Vec::new(),
-            back_edge_set: HashSet::new(),
-            front_edge_set: HashSet::new(),
             back_mesh_edges: Vec::new(),
             front_mesh_edges: Vec::new(),
             depth_sum: 0.0,
@@ -41,23 +34,46 @@ impl MeshProjectionAcc {
         }
     }
 
-    fn record_edge(&mut self, mesh: &TriMesh3D, ia: usize, ib: usize, edge: ProjectedEdge2D, front: bool) {
-        if !self.record_edges {
-            return;
+    fn record_face(&mut self, tri: ProjectedTri2D, count: usize, work: &Workspace) -> Result<(), RenderError> {
+        // A one-sided mesh must not reserve another half-mesh on the empty side.
+        let side = if tri.front_facing { &mut self.front_tris } else { &mut self.back_tris };
+        if side.is_empty() {
+            work.reserve("projected faces", side, count.div_ceil(2))?;
         }
-        let key = EdgeKey::new(mesh.topology_id(ia), mesh.topology_id(ib));
-        if mesh.edges.as_ref().is_some_and(|t| t.is_view_artifact(key)) {
-            return;
-        }
-        let (set, list) = if front {
-            (&mut self.front_edge_set, &mut self.front_mesh_edges)
-        } else {
-            (&mut self.back_edge_set, &mut self.back_mesh_edges)
-        };
-        if set.insert(key) {
-            list.push(edge);
-        }
+        self.depth_sum += tri.depth;
+        self.depth_cnt += 1;
+        work.push("projected faces", side, tri)
     }
+
+    fn record_edge(
+        &mut self,
+        mesh: &TriMesh3D,
+        key: EdgeKey,
+        edge: ProjectedEdge2D,
+        front: bool,
+        work: &Workspace,
+    ) -> Result<(), RenderError> {
+        if mesh.edges.as_ref().is_some_and(|t| t.is_view_artifact(key)) {
+            return Ok(());
+        }
+        let list = if front { &mut self.front_mesh_edges } else { &mut self.back_mesh_edges };
+        work.push("grid edge candidates", list, (key, edge))
+    }
+}
+
+fn unique_edges(
+    mut edges: Vec<(EdgeKey, ProjectedEdge2D)>,
+    work: &Workspace,
+) -> Result<Vec<ProjectedEdge2D>, RenderError> {
+    // One source face owns each physical edge on a sheet. Sorting avoids
+    // an unbudgeted hash table, including its transient rehash allocation.
+    edges.sort_unstable_by_key(|(key, e)| (*key, e.source_face));
+    edges.dedup_by_key(|(key, _)| *key);
+    let mut out = work.vec("projected edges", edges.len())?;
+    out.extend(edges.drain(..).map(|(_, edge)| edge));
+    work.release(edges);
+    out.sort_unstable_by_key(|e| e.source_face);
+    Ok(out)
 }
 
 fn shade_color(
@@ -125,16 +141,17 @@ fn process_mesh_triangle(
     lighting: LightingSpec,
     screen: &[Option<(DVec2, f64)>],
     acc: &mut MeshProjectionAcc,
-) {
+    work: &Workspace,
+) -> Result<(), RenderError> {
     let [i0, i1, i2] = sm.mesh.indices[source_face];
     let (v0, v1, v2) = (sm.mesh.vertices[i0], sm.mesh.vertices[i1], sm.mesh.vertices[i2]);
     let (Some((s0, z0)), Some((s1, z1)), Some((s2, z2))) = (screen[i0], screen[i1], screen[i2]) else {
-        return;
+        return Ok(());
     };
 
     let geo_normal = (v1.pos - v0.pos).cross(v2.pos - v0.pos).normalize_or_zero();
     if geo_normal.length_squared() < 0.25 {
-        return;
+        return Ok(());
     }
 
     let centroid = (v0.pos + v1.pos + v2.pos) / 3.0;
@@ -148,8 +165,6 @@ fn process_mesh_triangle(
     };
 
     let depth = (z0 + z1 + z2) / 3.0;
-    acc.depth_sum += depth;
-    acc.depth_cnt += 1;
 
     let vbase = |idx: usize| -> ColorRgba {
         if let Some(mut color) = sm.material.back_color.filter(|_| !front_facing) {
@@ -191,14 +206,10 @@ fn process_mesh_triangle(
         vertex_colors,
         front_facing,
     };
-    if front_facing {
-        acc.front_tris.push(tri);
-    } else {
-        acc.back_tris.push(tri);
-    }
+    acc.record_face(tri, sm.mesh.indices.len(), work)?;
 
     if !acc.record_edges {
-        return;
+        return Ok(());
     }
     let edges =
         [(i0, i1, s0, s1, 0.5 * (z0 + z1)), (i1, i2, s1, s2, 0.5 * (z1 + z2)), (i2, i0, s2, s0, 0.5 * (z2 + z0))];
@@ -209,12 +220,13 @@ fn process_mesh_triangle(
         }
         acc.record_edge(
             &sm.mesh,
-            ia,
-            ib,
+            EdgeKey::new(sm.mesh.topology_id(ia), sm.mesh.topology_id(ib)),
             ProjectedEdge2D { source_face: source_face as u32, a: sa, b: sb, depth: ez },
             front_facing,
-        );
+            work,
+        )?;
     }
+    Ok(())
 }
 
 pub(super) fn apply_fog(mesh: &mut ProjectedMesh2D, fog: crate::FogSpec, ortho: bool) {
@@ -234,17 +246,19 @@ pub(super) fn project_mesh_2d(
     source_mesh: usize,
     sm: &SceneMesh,
     occluders: &[crate::silhouette::Blocker<'_>],
-    camera: &CameraSpec,
-    lighting: LightingSpec,
+    scene: &super::Scene3D,
     viewport_pt: (f64, f64),
-    tuning: &TuningSpec,
-) -> ProjectedMesh2D {
+    work: &Workspace,
+) -> Result<ProjectedMesh2D, RenderError> {
+    let (camera, lighting, tuning) = (&scene.camera, scene.lighting, &scene.tuning);
     let mut acc = MeshProjectionAcc::new(sm);
     // A ring vertex belongs to several faces. Project once per indexed vertex.
-    let screen: Vec<_> = sm.mesh.vertices.iter().map(|v| camera.project_point(v.pos, viewport_pt)).collect();
+    let mut screen = work.vec("projected vertices", sm.mesh.vertices.len())?;
+    screen.extend(sm.mesh.vertices.iter().map(|v| camera.project_point(v.pos, viewport_pt)));
     for tri_idx in 0..sm.mesh.indices.len() {
-        process_mesh_triangle(sm, tri_idx, camera, lighting, &screen, &mut acc);
+        process_mesh_triangle(sm, tri_idx, camera, lighting, &screen, &mut acc, work)?;
     }
+    work.release(screen);
 
     let use_smooth =
         sm.material.shading == ShadingMode::Gouraud && !crate::geometry::rotation::straight_generators(&sm.mesh);
@@ -274,101 +288,25 @@ pub(super) fn project_mesh_2d(
     };
     let avg_depth = if acc.depth_cnt > 0 { acc.depth_sum / acc.depth_cnt as f64 } else { 0.0 };
 
-    ProjectedMesh2D {
+    let mut surfaces = work.vec("projected surface identities", sm.mesh.surfaces.len())?;
+    surfaces.extend(sm.mesh.surfaces.iter().map(|s| s.id));
+    Ok(ProjectedMesh2D {
         source_mesh,
-        surface_ids: sm.mesh.surface_ids(),
+        surface_ids: std::sync::Arc::new(surfaces),
 
         material: sm.material.clone(),
         back_tris: acc.back_tris,
         front_tris: acc.front_tris,
         back_clip_contours: vec![],
         front_clip_contours: vec![],
-        back_mesh_edges: acc.back_mesh_edges,
-        front_mesh_edges: acc.front_mesh_edges,
+        back_mesh_edges: unique_edges(acc.back_mesh_edges, work)?,
+        front_mesh_edges: unique_edges(acc.front_mesh_edges, work)?,
         smooth_silhouettes,
         hidden_smooth_silhouettes,
         silhouette_stroke: sm.silhouette_stroke.clone(),
         hidden_silhouette_stroke: sm.hidden_silhouette_stroke.clone(),
         avg_depth,
-    }
-}
-
-/// Detects if a 3D mesh is planar within mesh position tolerance and returns `(point_on_plane, normal_toward_camera)`.
-pub(super) fn detect_mesh_plane(mesh: &TriMesh3D, camera: &CameraSpec) -> Option<(DVec3, DVec3)> {
-    if mesh.indices.is_empty() || mesh.vertices.len() < 3 {
-        return None;
-    }
-    let mut best_n = DVec3::ZERO;
-    let mut best_area2 = 0.0;
-    let mut p0 = DVec3::ZERO;
-    for &[i0, i1, i2] in &mesh.indices {
-        let a = mesh.vertices[i0].pos;
-        let b = mesh.vertices[i1].pos;
-        let c = mesh.vertices[i2].pos;
-        let cross = (b - a).cross(c - a);
-        let a2 = cross.length_squared();
-        if a2 > best_area2 {
-            best_area2 = a2;
-            best_n = cross;
-            p0 = a;
-        }
-    }
-    let tol = crate::WorldTolerance::for_mesh(mesh);
-    if best_area2 <= tol.degen_area_eps.powi(2) {
-        return None;
-    }
-    let mut n = best_n.normalize();
-    let mut max_dev = 0.0_f64;
-    for v in &mesh.vertices {
-        let d = (v.pos - p0).dot(n).abs();
-        if d > max_dev {
-            max_dev = d;
-            if max_dev > tol.position_eps {
-                return None;
-            }
-        }
-    }
-    // Orient normal toward the camera.
-    let to_cam = if matches!(camera.projection, crate::camera::Projection::Orthographic { .. }) {
-        camera.eye - camera.target
-    } else {
-        camera.eye - p0
-    };
-    let dot_cam = n.dot(to_cam);
-    if dot_cam.abs() < angular::VIEW_DOT_EPS {
-        return None;
-    }
-    if dot_cam < 0.0 {
-        n = -n;
-    }
-    Some((p0, n))
-}
-
-/// Tests whether all vertices of `other` lie strictly on one side of the camera-facing plane `(p0, n)`.
-/// Returns `Some(true)` if `other` is behind the plane, `Some(false)` if in front, `None` if straddling.
-pub(super) fn classify_mesh_vs_plane(other: &TriMesh3D, p0: DVec3, n: DVec3) -> Option<bool> {
-    let eps = crate::WorldTolerance::for_mesh(other).position_eps;
-    let mut min_s = f64::INFINITY;
-    let mut max_s = f64::NEG_INFINITY;
-    for v in &other.vertices {
-        let s = (v.pos - p0).dot(n);
-        if s < min_s {
-            min_s = s;
-        }
-        if s > max_s {
-            max_s = s;
-        }
-    }
-    if !min_s.is_finite() || !max_s.is_finite() {
-        return None;
-    }
-    if max_s <= eps && min_s < -eps {
-        Some(true)
-    } else if min_s >= -eps && max_s > eps {
-        Some(false)
-    } else {
-        None
-    }
+    })
 }
 
 #[cfg(test)]

@@ -93,6 +93,7 @@ encTuning t = MpMap
   , ("raster_max_px", MpUInt (fromIntegral (max 16 (tunRasterMaxPx t))))
   , ("anti_seam_bevel_pt", MpFloat (tunAntiSeamBevelPt t))
   , ("panel_border_width_pt", MpFloat (tunPanelBorderWidthPt t))
+  , ("max_visibility_memory_bytes", MpUInt (tunMaxVisibilityMemoryBytes t))
   ]
 
 encFlattenSpec :: AssetFlattenSpec -> MpVal

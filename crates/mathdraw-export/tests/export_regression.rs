@@ -10,7 +10,7 @@ fn page_ops(pdf: &[u8]) -> String {
     content
 }
 
-fn check_sphere_opacity(ops: &str) {
+fn check_sphere_opacity(ops: &str, coverings: usize) {
     let half = format!("/GS{0}_{0} gs", 0.5_f32.to_bits());
     let mut states = Vec::new();
     let mut half_alpha = false;
@@ -27,7 +27,8 @@ fn check_sphere_opacity(ops: &str) {
             _ => assert!(!cmd.ends_with(" sh"), "unisolated shading: {ops}"),
         }
     }
-    assert_eq!(draws, ["/XO0 Do", "/XO1 Do"], "{ops}");
+    let expected: Vec<_> = (0..coverings).map(|k| format!("/XO{k} Do")).collect();
+    assert_eq!(draws, expected, "{ops}");
 }
 
 fn test_sphere_scene() -> Scene3D {
@@ -77,13 +78,9 @@ fn translucent_sphere_keeps_both_coverings_in_direct_and_raw_pdf() {
             // Each side contributes its opacity once, even when a side has multiple colour regions.
             assert_eq!(data.matches("/S /Transparency").count(), 2);
             assert_eq!(data.matches("/I true").count(), 2);
-            check_sphere_opacity(&page_ops(&bytes));
+            check_sphere_opacity(&page_ops(&bytes), 2);
             let count = data.matches("/ShadingType 4").count();
-            if shading == ShadingMode::Gouraud {
-                assert_eq!(count, 2);
-            } else {
-                assert!(count > 2, "flat colours need separate clips on each side");
-            }
+            assert_eq!(count, 2, "one shading per opacity application for {shading:?}");
         }
     }
 }
@@ -170,7 +167,7 @@ fn crossing_visibility_is_local_and_independent_of_input_order() {
 }
 
 #[test]
-fn gouraud_groups_preserve_both_shading_streams() {
+fn gouraud_opacity_is_applied_once_per_visible_group() {
     let mut s = test_sphere_scene();
     s.meshes[0].material.shading = ShadingMode::Gouraud;
     for mode in [TransparencyMode::WholeObjectGroup, TransparencyMode::PerSheetGroup] {
@@ -184,7 +181,18 @@ fn gouraud_groups_preserve_both_shading_streams() {
         )
         .expect("PDF export")
         .0;
-        assert_eq!(String::from_utf8_lossy(&pdf).matches("/ShadingType 4").count(), 2);
+        // On a closed sphere the back is entirely covered within a whole-object
+        // group. Independent sheets both contribute their colour and opacity.
+        let expected = if mode == TransparencyMode::WholeObjectGroup { 1 } else { 2 };
+        let data = String::from_utf8_lossy(&pdf);
+        assert_eq!(data.matches("/ShadingType 4").count(), expected, "{mode:?}");
+        assert_eq!(data.matches("/S /Transparency").count(), expected);
+        assert_eq!(data.matches("/I true").count(), expected);
+        check_sphere_opacity(&page_ops(&pdf), expected);
+        let front = panel.meshes.iter().map(|m| m.front_tris.len()).sum::<usize>();
+        let back = panel.meshes.iter().map(|m| m.back_tris.len()).sum::<usize>();
+        assert!(front > 0);
+        assert_eq!(back > 0, mode == TransparencyMode::PerSheetGroup);
     }
 }
 

@@ -390,6 +390,7 @@ defaultTuning = TuningSpec
   , tunRasterMaxPx        = 420
   , tunAntiSeamBevelPt    = 0.18
   , tunPanelBorderWidthPt = 0.5
+  , tunMaxVisibilityMemoryBytes = Tol.visibilityMemoryDefaultBytes
   }
 
 defaultView :: ViewSpec

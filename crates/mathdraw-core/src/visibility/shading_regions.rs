@@ -69,11 +69,11 @@ struct Adjacency {
 }
 
 impl Adjacency {
-    fn new(tris: &[ProjectedTri2D]) -> Self {
+    fn new(tris: &[ProjectedTri2D], owners: &[usize], count: usize) -> Self {
         let index = Index::projected(tris);
         let mut graph = Self {
-            regions: (0..tris.len()).map(|i| Region { faces: vec![i], ..Default::default() }).collect(),
-            smooth: vec![vec![]; tris.len()],
+            regions: (0..count).map(|i| Region { faces: vec![i], ..Default::default() }).collect(),
+            smooth: vec![vec![]; count],
             links: vec![],
         };
         let mut ids = Vec::new();
@@ -82,10 +82,13 @@ impl Adjacency {
             index.touching(lo, hi, &mut ids);
             let edges = Edge::of(t);
             for &j in ids.iter().take_while(|&&j| j < i) {
+                if owners[i] == owners[j] {
+                    continue;
+                }
                 let neighbour = Edge::of(&tris[j]);
                 let contact = edges.iter().find_map(|a| neighbour.iter().find_map(|b| a.contact(b)));
                 if let Some((continuous, len)) = contact {
-                    graph.connect(j, i, continuous, len);
+                    graph.connect(owners[j], owners[i], continuous, len);
                 }
             }
         }
@@ -145,18 +148,24 @@ impl Adjacency {
         self.regions[a].conflicts.append(&mut src.conflicts);
     }
 
-    fn paint_ids(mut self) -> Vec<usize> {
-        let dist = self.distances();
+    fn merge_continuous(&mut self) -> Vec<usize> {
         let mut ids: Vec<_> = (0..self.regions.len()).collect();
         let mut links = std::mem::take(&mut self.links);
-        links.sort_unstable_by(|&(i, j, l), &(a, b, r)| {
-            let key = |i: usize, j: usize| (dist[i].max(dist[j]), dist[i].min(dist[j]));
-            key(i, j).cmp(&key(a, b)).then_with(|| r.total_cmp(&l)).then((i, j).cmp(&(a, b)))
-        });
+        if self.regions.iter().any(|r| !r.conflicts.is_empty()) {
+            let dist = self.distances();
+            links.sort_unstable_by(|&(i, j, l), &(a, b, r)| {
+                let key = |i: usize, j: usize| (dist[i].max(dist[j]), dist[i].min(dist[j]));
+                key(i, j).cmp(&key(a, b)).then_with(|| r.total_cmp(&l)).then((i, j).cmp(&(a, b)))
+            });
+        }
+        self.smooth.clear();
         for (i, j, _) in links {
             self.merge(&mut ids, i, j);
         }
+        ids
+    }
 
+    fn paint_ids(self, ids: Vec<usize>) -> Vec<usize> {
         // Graph colouring can combine distant regions. Regions on opposite
         // sides of any jump must always belong to different clip paths.
         let mut order: Vec<_> = (0..ids.len()).filter(|&i| !self.regions[i].conflicts.is_empty()).collect();
@@ -176,15 +185,53 @@ impl Adjacency {
     }
 }
 
-pub(super) fn partition(tris: Vec<ProjectedTri2D>) -> Vec<Vec<ProjectedTri2D>> {
-    let graph = Adjacency::new(&tris);
-    if graph.regions.iter().all(|r| r.conflicts.is_empty()) {
-        return vec![tris];
+/// The BVH has already tested the coordinate axes. The three edge normals
+/// of each triangle complete the separating-axis test for square dilation.
+fn separated(a: &ProjectedTri2D, b: &ProjectedTri2D, clearance: f64) -> bool {
+    Edge::of(a).iter().any(|e| {
+        let v = e.end - e.start;
+        let pad = clearance * (v.x.abs() + v.y.abs());
+        b.p.iter().all(|&p| v.perp_dot(p - e.start) < -pad)
+    })
+}
+
+fn neighbours(fields: &[&ProjectedTri2D], index: &Index, width: f64, mut visit: impl FnMut(usize, usize)) {
+    let pad = DVec2::splat(width);
+    let mut hits = Vec::new();
+    for (i, t) in fields.iter().enumerate() {
+        let (lo, hi) = tri_bbox_2d(&t.p);
+        index.touching(lo - pad, hi + pad, &mut hits);
+        for &j in hits.iter().take_while(|&&j| j < i) {
+            visit(i, j);
+        }
     }
-    let slots = graph.paint_ids();
-    let mut groups = vec![Vec::new(); slots.iter().max().copied().unwrap_or_default() + 1];
-    for (tri, slot) in tris.into_iter().zip(slots) {
-        groups[slot].push(tri);
+}
+
+/// The clip describes visible fragments. The shading samples full affine
+/// fields, so a hidden overlap still precludes sharing the same paint slot.
+pub(super) fn partition(tris: &[ProjectedTri2D], owners: &[usize], fields: &[&ProjectedTri2D]) -> Vec<usize> {
+    let mut graph = Adjacency::new(tris, owners, fields.len());
+    let index = Index::projected(fields.iter().copied());
+    let mut polygon = Vec::new();
+    neighbours(fields, &index, 0., |i, j| {
+        if index.overlaps(i, j, &mut polygon) {
+            graph.connect(j, i, false, 0.);
+        }
+    });
+    let ids = graph.merge_continuous();
+    if ids.iter().all(|&v| v == ids[0]) {
+        return vec![0; ids.len()];
     }
-    groups
+    // Each independent colour field can extend by one bleed width on
+    // either axis. Neither rim may enter the other field's support.
+    let gap = 2. * ScreenTolerancePt::GOURAUD_BLEED_PT;
+    neighbours(fields, &index, gap, |i, j| {
+        let (a, b) = (ids[i], ids[j]);
+        if a == b || separated(fields[i], fields[j], gap) || separated(fields[j], fields[i], gap) {
+            return;
+        }
+        graph.regions[a].conflicts.push(j);
+        graph.regions[b].conflicts.push(i);
+    });
+    graph.paint_ids(ids)
 }

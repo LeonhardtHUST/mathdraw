@@ -251,24 +251,52 @@ pub(super) fn draw_filled_poly_stream(
     content.restore_state();
 }
 
+fn clip_vertices(c: &ClipContour2D, offset: DVec2) -> Vec<DVec2> {
+    let grid = ScreenTolerancePt::PDF_CLIP_GRID_PER_PT;
+    let mut pts: Vec<_> = c.points.iter().map(|&p| ((p + offset) * grid).round()).collect();
+    pts.dedup();
+    if pts.first() == pts.last() {
+        pts.pop();
+    }
+    if pts.len() < 3 {
+        return Vec::new();
+    }
+    let n = pts.len();
+    (0..n)
+        .filter_map(|i| {
+            let p = pts[i];
+            let u = p - pts[(i + n - 1) % n];
+            let v = pts[(i + 1) % n] - p;
+            // Remove collinear stops only within the rounding error of the grid.
+            (u.dot(v) <= 0. || u.perp_dot(v).abs() > 0.5 * (u + v).length()).then_some(p)
+        })
+        .collect()
+}
+
 pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) {
+    let offset = DVec2::new(f64::from(ox), f64::from(oy));
+    let scale = ScreenTolerancePt::PDF_CLIP_GRID_PER_PT as f32;
+    content.transform([1. / scale, 0., 0., 1. / scale, 0., 0.]);
     let mut has_path = false;
     for contour in contours {
-        if contour.points.len() < 3 {
+        let pts = clip_vertices(contour, offset);
+        if pts.len() < 3 {
             continue;
         }
-        let first = contour.points[0];
-        content.move_to(ox + first.x as f32, oy + first.y as f32);
-        for &pt in &contour.points[1..] {
-            content.line_to(ox + pt.x as f32, oy + pt.y as f32);
+        content.move_to(pts[0].x as f32, pts[0].y as f32);
+        for p in &pts[1..] {
+            content.line_to(p.x as f32, p.y as f32);
         }
         content.close_path();
         has_path = true;
     }
-    if has_path {
-        content.clip_even_odd();
-        content.end_path();
+    // A collapsed clip must have empty coverage, never expose a neighbouring tile.
+    if !has_path {
+        content.rect(0., 0., 0., 0.);
     }
+    content.clip_even_odd();
+    content.end_path();
+    content.transform([scale, 0., 0., scale, 0., 0.]);
 }
 
 #[derive(Clone, Copy)]
@@ -278,33 +306,51 @@ pub(super) struct PdfPanelFrame {
     pub vp: (f32, f32),
 }
 
+fn paint_region(content: &mut Content, name: Name<'_>, x: f32) {
+    content.save_state();
+    content.transform([1., 0., 0., 1., x, 0.]);
+    content.shading(name);
+    content.restore_state();
+}
+
 fn draw_gouraud_layer(
     content: &mut Content,
     layer: GouraudLayer,
     offset: (f32, f32),
     ctx: &mut PdfRenderCtx,
-    mut form: Option<&mut Vec<(String, Ref)>>,
+    form: Option<&mut Vec<(String, Ref)>>,
 ) {
     let (ox, oy) = offset;
+    let (data, stride) = encode_gouraud_stream_bits(&layer, DVec2::new(f64::from(ox), f64::from(oy)), ctx.coord_bits);
+    let sh = ctx.register_shading(data, form.is_none());
+    let name = Name(sh.0.as_bytes());
     content.save_state();
-    for (index, mesh) in std::iter::once(layer.base).chain(layer.regions).enumerate() {
-        // The base clip bounds every subsequent colour region. Sibling
-        // regions have independent clips, never cumulative intersections.
-        if index != 0 {
-            content.save_state();
-        }
+    emit_clip_contours_pdf(content, &layer.clip, ox, oy);
+    // Replay the regions in reverse to make one continuous undercoat.
+    // Region zero is already on top. Each sibling has its own clip.
+    for k in (0..layer.regions.len()).rev() {
+        paint_region(content, name, -(k as f32) * stride);
+    }
+    for (k, mesh) in layer.regions.iter().enumerate().skip(1) {
+        content.save_state();
         emit_clip_contours_pdf(content, &mesh.clip, ox, oy);
-        let data = encode_gouraud_stream_bits(&mesh.tris, ox as f64, oy as f64, ctx.coord_bits);
-        let sh = ctx.register_shading(data, form.is_none());
-        content.shading(Name(sh.0.as_bytes()));
-        if let Some(refs) = form.as_deref_mut() {
-            refs.push(sh);
-        }
-        if index != 0 {
-            content.restore_state();
-        }
+        paint_region(content, name, -(k as f32) * stride);
+        content.restore_state();
     }
     content.restore_state();
+    if let Some(refs) = form {
+        refs.push(sh);
+    }
+}
+
+fn shading_layers(tris: &[ProjectedTri2D], per_facet: bool, ctx: &mut PdfRenderCtx) -> Vec<GouraudLayer> {
+    match gouraud_layers(tris, per_facet) {
+        Ok(layers) => layers,
+        Err(e) => {
+            ctx.failure.get_or_insert_with(|| super::PdfError("PDF_SHADING", e.to_string()));
+            Vec::new()
+        }
+    }
 }
 
 pub(super) fn emit_gouraud(
@@ -319,19 +365,11 @@ pub(super) fn emit_gouraud(
     let gs = ctx.gs_name_for(alpha);
     content.save_state();
     content.set_parameters(Name(gs.as_bytes()));
-    if ctx.direct_opaque_l0 && alpha >= 1. {
-        // Unclipped encoder reference for the PDF quantisation audit.
-        let data = encode_gouraud_stream_bits(tris, ox as f64, oy as f64, ctx.coord_bits);
-        let (name, _) = ctx.register_shading(data, true);
-        content.shading(Name(name.as_bytes()));
-        content.restore_state();
-        return;
-    }
     let per_facet = mode == TransparencyMode::PerFacet && alpha < 1.;
     if alpha < 1. {
         content.transform([1., 0., 0., 1., ox, oy]);
     }
-    for layer in gouraud_layers(tris, per_facet) {
+    for layer in shading_layers(tris, per_facet, ctx) {
         if alpha >= 1. {
             draw_gouraud_layer(content, layer, (ox, oy), ctx, None);
             continue;
@@ -431,7 +469,7 @@ pub(super) fn whole_object(mesh: &ProjectedMesh2D, vp: (f32, f32), ctx: &mut Pdf
             continue;
         }
         if mesh.material.shading == ShadingMode::Gouraud {
-            for layer in gouraud_layers(tris, false) {
+            for layer in shading_layers(tris, false, ctx) {
                 draw_gouraud_layer(&mut content, layer, (0., 0.), ctx, Some(&mut refs));
             }
         } else {

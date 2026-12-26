@@ -41,11 +41,6 @@ impl SilhouettePaths {
         self.segments.extend(other.segments);
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.segments.clear();
-        self.ends.clear();
-    }
-
     pub fn runs(&self) -> impl Iterator<Item = &[CubicBezier2D]> {
         let mut start = 0;
         self.ends.iter().map(move |&end| {

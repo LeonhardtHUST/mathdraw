@@ -265,7 +265,7 @@ fn emit_svg_tris(
     style: SvgSheetStyle<'_>,
     vp: SvgViewport,
 ) {
-    let real_tris: Vec<&ProjectedTri2D> = tris.iter().filter(|t| !t.is_skirt()).collect();
+    let real_tris: Vec<&ProjectedTri2D> = tris.iter().collect();
     if real_tris.is_empty() && style.edges.is_empty() {
         return;
     }
@@ -615,7 +615,7 @@ fn emit_svg_sheet_side<'a>(
 ) {
     let alpha = mesh.material.base_color.a;
     if alpha >= 1.0 {
-        opaque_buf.extend(tris.iter().filter(|t| !t.is_skirt()));
+        opaque_buf.extend(tris.iter());
         if mesh.material.mesh_edge.is_some() && !edges.is_empty() {
             flush_svg_opaque(out, opaque_buf, bevel_pt, vp);
             emit_svg_mesh_edges(out, mesh.material.mesh_edge.as_ref(), edges, vp);
