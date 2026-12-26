@@ -134,6 +134,30 @@ fn crossing(alpha: f32) -> Scene3D {
     s
 }
 
+#[test]
+fn a_straight_silhouette_keeps_line_commands_but_a_sphere_keeps_cubics() {
+    let commands = |mut scene: Scene3D| {
+        scene.meshes.truncate(1);
+        scene.meshes[0].material.base_color.a = 1.;
+        scene.meshes[0].silhouette_stroke = Some(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 0.7));
+        let panel = scene.render_2d(VP).unwrap();
+        assert!(panel.meshes.iter().any(|m| !m.smooth_silhouettes.is_empty()));
+        let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+        let (pdf, _) =
+            write_vector_pdf(VP.0 as f32, VP.1 as f32, &ps, mathdraw_export::PdfTextMode::PdfOutlines).unwrap();
+        page_ops(&pdf)
+    };
+    let sheet = commands(crossing(1.));
+    let stroke = sheet.rsplit_once(" RG\n").unwrap().1;
+    assert!(!stroke.contains(" c\n"), "a straight crease was expanded to a cubic");
+    assert!(stroke.matches(" l\n").count() >= 4, "missing perimeter: {stroke}");
+    let mut sphere = test_sphere_scene();
+    sphere.meshes[0].material.shading = ShadingMode::Gouraud;
+    sphere.meshes[0].mesh = TriMesh3D::sphere(SphereSpec { center: P::ZERO, radius: 1., u_segs: 48, v_segs: 24 });
+    sphere.camera = CameraSpec::perspective(P::new(3., 4., 5.), P::ZERO, 35.);
+    assert!(commands(sphere).contains(" c\n"));
+}
+
 fn colors_at(panel: &RenderedScene2D, x: f64) -> Vec<ColorRgba> {
     let q = glam::DVec2::new(x, 100.);
     panel
@@ -379,12 +403,17 @@ fn hidden_dash_phase_survives_glass_layer_changes_and_color_samples() {
         let svg = write_vector_svg(200., 200., &ps);
         let pdf = write_vector_pdf(200., 200., &ps, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         let content = page_ops(&pdf);
-        for phase in ["6.5", "3.5"] {
-            assert!(content.contains(&format!("[4 3] {phase} d")));
+        let scale = mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT;
+        let unit = 1. / scale;
+        let dash = |phase: f64| format!("[{} {}] {} d", 4. * scale, 3. * scale, phase * scale);
+        assert!(content.contains(&format!("{unit} 0 0 {unit} 0 0 cm")));
+        assert!(content.contains(&format!("{scale} w")));
+        for phase in [6.5, 3.5] {
+            assert!(content.contains(&dash(phase)));
             assert!(svg.contains(&format!(r#"stroke-dashoffset="{phase}""#)));
         }
         if colored {
-            assert!(content.contains("[4 3] 5 d"));
+            assert!(content.contains(&dash(5.)));
             assert!(svg.contains(r#"stroke-dashoffset="5""#));
         }
     }

@@ -119,6 +119,14 @@ impl ProjectedTri2D {
     }
 }
 
+/// The visible cells of one painted sheet, with colour interpolated from
+/// the owning facet. The last input triangle is nearest the eye.
+pub fn visible_sheet(tris: &[ProjectedTri2D]) -> Result<Vec<ProjectedTri2D>, RenderError> {
+    let mut layers = order::coverage_layers(tris, true)?;
+    debug_assert!(layers.len() <= 1);
+    Ok(layers.pop().map_or_else(Vec::new, |layer| layer.tris))
+}
+
 /// Groups projected facets for compositing. Each group has disjoint interiors,
 /// and facets with overlapping interiors retain their original paint order.
 pub fn facet_layers(tris: &[ProjectedTri2D]) -> Result<Vec<Vec<ProjectedTri2D>>, RenderError> {

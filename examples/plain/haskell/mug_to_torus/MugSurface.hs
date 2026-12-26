@@ -4,6 +4,7 @@ module MugSurface (geometry) where
 import Data.Array (Array, (!), accumArray, array, bounds, elems, indices, listArray)
 import Data.List (foldl')
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import MathDraw.Core (Pt3)
 
 type Field = Array Int Pt3
@@ -124,11 +125,32 @@ refine (Cage fs grid fields) = Cage quads linesUV (map smooth fields)
           where ns = around ! i
                 deltas = [add (add (ps ! j) (centres ! k)) (scale (-2) (ps ! i)) | (j,k) <- ns]
 
+-- Carry whole parameter lines through both subdivision steps. At a branch
+-- each incident edge starts or finishes its own line.
+parameterLines :: [(Int,Int)] -> [[Int]]
+parameterLines edges = reverse paths
+  where
+    adj = M.fromListWith (++) [(i,[j]) | (a,b) <- edges, (i,j) <- [(a,b),(b,a)]]
+    ends v = length (adj M.! v) /= 2
+    starts = [(i,j) | (i,js) <- M.toList adj, ends i, j <- js]
+    key i j = (min i j,max i j)
+    (_,paths) = foldl' walk (S.empty,[]) (starts ++ edges)
+    walk (used,acc) (a,b)
+      | S.member (key a b) used = (used,acc)
+      | otherwise = let (seen,line) = go used a b in (seen,(a:line):acc)
+    go used a b =
+      let seen = S.insert (key a b) used
+          more = [v | v <- adj M.! b, S.notMember (key b v) seen]
+      in case more of
+        [c] | not (ends b) -> let (final,line) = go seen b c in (final,b:line)
+        _ -> (seen,[b])
+
 model :: (Faces,Grid,[(Pt3,Pt3,Pt3)])
 model = (fs,grid,zip3 (elems mug) (elems filled) target)
   where
     base = cup False
-    paths = [(even k,[a,b]) | f <- faces, (k,(a,b)) <- zip [0::Int ..] (sides f), a < b]
+    edges dir = [(a,b) | f <- faces, (k,(a,b)) <- zip [0::Int ..] (sides f), a < b, even k == dir]
+    paths = [(dir,line) | dir <- [True,False], line <- parameterLines (edges dir)]
     cage = Cage faces paths ([base,cup True] ++ coordinates base)
     Cage fs grid poses = refine (refine cage)
     (mug,filled,uv,vw) = case poses of

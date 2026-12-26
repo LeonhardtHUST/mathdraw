@@ -70,5 +70,9 @@ fn mathdraw_cli_wrap_html_publishes_self_contained_html() {
     let html = std::fs::read_to_string(&html_path).expect("read html");
     assert!(html.contains("<title>Demo &lt;1&gt;</title>"));
     assert!(html.contains("id=\"mdva-data\""));
-    assert!(html.contains("inflateRawPureJs"));
+    let player = include_str!("../../mathdraw-export/src/html_anim/player.js");
+    assert!(html.contains(player));
+    let start = html.find("type=\"application/x-mdva-base122\">").unwrap();
+    let payload = html[start..].split_once('>').unwrap().1.split_once("</script>").unwrap().0;
+    assert_eq!(mathdraw_export::html_anim::decode_base122(payload).unwrap(), raw);
 }

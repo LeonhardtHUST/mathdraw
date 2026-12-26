@@ -96,8 +96,20 @@ def audit(mu, tmp):
     return report
 
 
+def stress_baseline(baseline):
+    if baseline is not None:
+        for pdf in sorted(baseline.glob("*.pdf")):
+            size, streams, _ = pdf_stats(pdf)
+            yield pdf.name, size, streams
+        return
+    # v0.1.0 full stress set and pre-smoothing examples 18-23.
+    with Path(__file__).with_name("type4_sizes.tsv").open(encoding="utf-8") as f:
+        for row in csv.DictReader(f, delimiter="\t"):
+            yield row["pdf"], int(row["bytes"]), int(row["type4"])
+
+
 def compare_stress(baseline, out):
-    sources = sorted(baseline.glob("*.pdf"))
+    sources = list(stress_baseline(baseline))
     if not sources:
         raise ValueError(f"No stress PDFs in {baseline}")
     totals = np.zeros(4, dtype=np.int64)
@@ -105,18 +117,16 @@ def compare_stress(baseline, out):
     with (out / "size-report.tsv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["pdf", "before_bytes", "after_bytes", "before_type4", "after_type4", "change_pct"])
-        for old in sources:
-            new = REVIEW / "stress/full" / old.name
-            a, sa, _ = pdf_stats(old)
-            b, sb, _ = pdf_stats(new)
+        for name, a, sa in sources:
+            b, sb, _ = pdf_stats(REVIEW / "stress/full" / name)
             totals += [a, b, sa, sb]
-            writer.writerow([old.name, a, b, sa, sb, f"{(b / a - 1) * 100:.2f}"])
+            writer.writerow([name, a, b, sa, sb, f"{(b / a - 1) * 100:.2f}"])
             if b * 100 > a * 106:
-                increased.append(old.name)
+                increased.append(name)
         a, b, sa, sb = map(int, totals)
         writer.writerow(["TOTAL", a, b, sa, sb, f"{(b / a - 1) * 100:.2f}"])
     return {"count": len(sources), "before_bytes": a, "bytes": b, "before_type4": sa,
-            "type4": sb, "over_6_percent": increased, "pass": b * 100 <= a * 106}
+            "type4": sb, "over_6_percent": increased, "pass": not increased}
 
 
 def compare_book(baseline):
@@ -146,7 +156,7 @@ def main():
         for name, source in PAGES.items():
             shutil.copyfile(args.candidate / name if args.candidate else REVIEW / source, tmp / name)
         report = audit(mu, tmp)
-    if args.stress_baseline:
+    if not args.candidate or args.stress_baseline:
         report["stress_size"] = compare_stress(args.stress_baseline, out)
     if args.book_baseline:
         report["book_size"] = compare_book(args.book_baseline)

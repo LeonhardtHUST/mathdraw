@@ -11,12 +11,23 @@ use crate::surface::{SurfaceId, SurfaceKind};
 use crate::types::TuningSpec;
 
 /// Cubic Bezier curve segment in physical PDF pt coordinates.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CubicBezier2D {
     pub p0: DVec2,
     pub p1: DVec2,
     pub p2: DVec2,
     pub p3: DVec2,
+}
+
+impl CubicBezier2D {
+    pub(super) fn line(p0: DVec2, p3: DVec2) -> Self {
+        Self { p0, p1: p0.lerp(p3, 1.0 / 3.0), p2: p0.lerp(p3, 2.0 / 3.0), p3 }
+    }
+
+    /// Recognize only the exact degree elevation used for linear segments.
+    pub fn is_line(&self) -> bool {
+        *self == Self::line(self.p0, self.p3)
+    }
 }
 
 /// Ordered projected runs. Even coincident endpoints can belong to different chains.
@@ -647,15 +658,6 @@ pub fn extract_smooth_silhouettes(
     extract_smooth_silhouettes_hlr(mesh, &[mesh], camera, viewport_pt).0
 }
 
-fn polyline_to_linear_beziers(pts: &[Knot]) -> Vec<CubicBezier2D> {
-    let mut out = Vec::with_capacity(pts.len().saturating_sub(1));
-    for w in pts.windows(2) {
-        let (a, b) = (w[0].point, w[1].point);
-        out.push(CubicBezier2D { p0: a, p1: a.lerp(b, 1.0 / 3.0), p2: a.lerp(b, 2.0 / 3.0), p3: b });
-    }
-    out
-}
-
 #[derive(Clone, Copy, Debug)]
 struct CreaseSeg3D {
     key: crate::EdgeKey,
@@ -924,7 +926,7 @@ fn fit_edge_run(run: &[Knot], smooth: bool, corner_cos: f64, out: &mut Vec<Cubic
             out,
         );
     } else {
-        out.extend(polyline_to_linear_beziers(run));
+        out.extend(run.windows(2).map(|w| CubicBezier2D::line(w[0].point, w[1].point)));
     }
 }
 

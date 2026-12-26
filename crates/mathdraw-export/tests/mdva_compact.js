@@ -4,6 +4,15 @@ const { MdvaDocument } = require("../src/html_anim/player.js");
 
 async function check() {
   const bytes = require("node:fs").readFileSync(0);
+  let streams = 0;
+  const Stream = globalThis.DecompressionStream;
+  globalThis.DecompressionStream = class extends Stream {
+    constructor(format) {
+      assert.equal(format, "deflate-raw");
+      super(format);
+      streams++;
+    }
+  };
   const doc = new MdvaDocument(bytes);
   const order = [16, 2, 0, 1, 15, 14, 16, 1];
   const frames = await Promise.all(order.map(i => doc.decodeFrame(i)));
@@ -14,6 +23,12 @@ async function check() {
     assert.deepEqual([...lines.ys], [0, 0, 0, 16, 16, 0]);
     const triangles = frame.ops.find(op => op.op === 0x11);
     assert.equal(triangles.colBytes[0], 255 - order[k]);
+  }
+  assert.ok(streams > 0, "compressed frames must reach the platform decompressor");
+  for (const delta of [-1, 1]) {
+    const altered = new MdvaDocument(bytes);
+    altered.index[0].rawLen += delta;
+    await assert.rejects(altered.decodeFrame(0), /[Dd]ecompressed/);
   }
   const bad = Buffer.from(bytes);
   bad[doc.index[0].blockOffset + 4] ^= 1;

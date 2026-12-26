@@ -54,18 +54,58 @@ fn draw_triangles_stream(
     }
 }
 
-fn apply_stroke_style(content: &mut Content, style: &StrokeStyle, gs_name: &str) {
-    content.set_parameters(Name(gs_name.as_bytes()));
-    apply_pen(content, style);
+// Projected outlines and their clips share a single physical grid, so a
+// boundary point has the same representation in every path on the page.
+struct PathGrid {
+    offset: DVec2,
 }
 
-pub(super) fn apply_pen(content: &mut Content, style: &StrokeStyle) {
+impl PathGrid {
+    const SCALE: f32 = ScreenTolerancePt::PDF_PATH_GRID_PER_PT as f32;
+
+    fn begin(content: &mut Content, ox: f32, oy: f32) -> Self {
+        let unit = Self::SCALE.recip();
+        content.transform([unit, 0., 0., unit, 0., 0.]);
+        Self { offset: DVec2::new(f64::from(ox), f64::from(oy)) }
+    }
+
+    fn end(content: &mut Content) {
+        content.transform([Self::SCALE, 0., 0., Self::SCALE, 0., 0.]);
+    }
+
+    fn stroke(content: &mut Content, ox: f32, oy: f32, style: &StrokeStyle, gs: &str) -> Self {
+        content.save_state();
+        content.set_parameters(Name(gs.as_bytes()));
+        let grid = Self::begin(content, ox, oy);
+        apply_pen(content, style, Self::SCALE);
+        grid
+    }
+
+    fn point(&self, p: DVec2) -> DVec2 {
+        ((p + self.offset) * ScreenTolerancePt::PDF_PATH_GRID_PER_PT).round()
+    }
+
+    fn polyline(&self, content: &mut Content, points: &[DVec2]) {
+        let a = self.point(points[0]);
+        content.move_to(a.x as f32, a.y as f32);
+        for &p in &points[1..] {
+            let b = self.point(p);
+            content.line_to(b.x as f32, b.y as f32);
+        }
+    }
+}
+
+pub(super) fn apply_pen(content: &mut Content, style: &StrokeStyle, scale: f32) {
     content.set_stroke_rgb(style.color.r, style.color.g, style.color.b);
-    apply_line_geometry(content, style);
+    apply_line_geometry(content, style, scale);
 }
 
-fn apply_line_geometry(content: &mut Content, style: &StrokeStyle) {
-    content.set_line_width(style.width_pt);
+fn dash_pattern(content: &mut Content, style: &StrokeStyle, offset: f64, scale: f32) {
+    content.set_dash_pattern(style.dash_pt.iter().map(|v| v * scale), style.dash_phase(offset) * scale);
+}
+
+fn apply_line_geometry(content: &mut Content, style: &StrokeStyle, scale: f32) {
+    content.set_line_width(style.width_pt * scale);
     content.set_line_cap(match style.line_cap {
         LineCap::Butt => LineCapStyle::ButtCap,
         LineCap::Round => LineCapStyle::RoundCap,
@@ -78,7 +118,7 @@ fn apply_line_geometry(content: &mut Content, style: &StrokeStyle) {
     });
     content.set_miter_limit(style.miter_limit);
     if !style.dash_pt.is_empty() {
-        content.set_dash_pattern(style.dash_pt.iter().copied(), 0.0);
+        dash_pattern(content, style, 0., scale);
     }
 }
 
@@ -94,11 +134,9 @@ pub(super) fn draw_edges_stream(
         return;
     }
     let gs = ctx.gs_name_for(style.color.a);
-    content.save_state();
-    apply_stroke_style(content, style, &gs);
+    let grid = PathGrid::stroke(content, ox, oy, style, &gs);
     for e in edges {
-        content.move_to(ox + e.a.x as f32, oy + e.a.y as f32);
-        content.line_to(ox + e.b.x as f32, oy + e.b.y as f32);
+        grid.polyline(content, &[e.a, e.b]);
     }
     content.stroke();
     content.restore_state();
@@ -116,19 +154,19 @@ pub(super) fn draw_beziers_stream(
         return;
     }
     let gs = ctx.gs_name_for(style.color.a);
-    content.save_state();
-    apply_stroke_style(content, style, &gs);
+    let grid = PathGrid::stroke(content, ox, oy, style, &gs);
     for run in beziers.runs() {
-        content.move_to(ox + run[0].p0.x as f32, oy + run[0].p0.y as f32);
+        let a = grid.point(run[0].p0);
+        content.move_to(a.x as f32, a.y as f32);
         for b in run {
-            content.cubic_to(
-                ox + b.p1.x as f32,
-                oy + b.p1.y as f32,
-                ox + b.p2.x as f32,
-                oy + b.p2.y as f32,
-                ox + b.p3.x as f32,
-                oy + b.p3.y as f32,
-            );
+            let [x, y] = grid.point(b.p3).as_vec2().to_array();
+            if b.is_line() {
+                content.line_to(x, y);
+            } else {
+                let [x1, y1] = grid.point(b.p1).as_vec2().to_array();
+                let [x2, y2] = grid.point(b.p2).as_vec2().to_array();
+                content.cubic_to(x1, y1, x2, y2, x, y);
+            }
         }
     }
     content.stroke();
@@ -147,8 +185,7 @@ pub(super) fn draw_polylines_stream(
         return;
     }
     let gs = ctx.gs_name_for(style.color.a);
-    content.save_state();
-    apply_stroke_style(content, style, &gs);
+    let grid = PathGrid::stroke(content, ox, oy, style, &gs);
     let dashed = !style.dash_pt.is_empty();
     for seg in polylines {
         let pts = &seg.points;
@@ -156,12 +193,9 @@ pub(super) fn draw_polylines_stream(
             continue;
         }
         if dashed {
-            content.set_dash_pattern(style.dash_pt.iter().copied(), style.dash_phase(seg.dash_offset_pt));
+            dash_pattern(content, style, seg.dash_offset_pt, PathGrid::SCALE);
         }
-        content.move_to(ox + pts[0].x as f32, oy + pts[0].y as f32);
-        for p in &pts[1..] {
-            content.line_to(ox + p.x as f32, oy + p.y as f32);
-        }
+        grid.polyline(content, pts);
         if dashed {
             content.stroke();
         }
@@ -195,15 +229,13 @@ fn emit_solid_poly_tris(content: &mut Content, tris: &[[DVec2; 3]], color: Color
 
 fn emit_poly_contours(content: &mut Content, contours: &[Vec<DVec2>], color: ColorRgba, ox: f32, oy: f32) {
     content.set_fill_rgb(color.r, color.g, color.b);
+    let grid = PathGrid::begin(content, ox, oy);
     let mut has_any = false;
     for ring in contours {
         if ring.len() < 3 {
             continue;
         }
-        content.move_to(ox + ring[0].x as f32, oy + ring[0].y as f32);
-        for p in &ring[1..] {
-            content.line_to(ox + p.x as f32, oy + p.y as f32);
-        }
+        grid.polyline(content, ring);
         content.close_path();
         has_any = true;
     }
@@ -251,9 +283,8 @@ pub(super) fn draw_filled_poly_stream(
     content.restore_state();
 }
 
-fn clip_vertices(c: &ClipContour2D, offset: DVec2) -> Vec<DVec2> {
-    let grid = ScreenTolerancePt::PDF_CLIP_GRID_PER_PT;
-    let mut pts: Vec<_> = c.points.iter().map(|&p| ((p + offset) * grid).round()).collect();
+fn clip_vertices(c: &ClipContour2D, grid: &PathGrid) -> Vec<DVec2> {
+    let mut pts: Vec<_> = c.points.iter().map(|&p| grid.point(p)).collect();
     pts.dedup();
     if pts.first() == pts.last() {
         pts.pop();
@@ -274,12 +305,10 @@ fn clip_vertices(c: &ClipContour2D, offset: DVec2) -> Vec<DVec2> {
 }
 
 pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) {
-    let offset = DVec2::new(f64::from(ox), f64::from(oy));
-    let scale = ScreenTolerancePt::PDF_CLIP_GRID_PER_PT as f32;
-    content.transform([1. / scale, 0., 0., 1. / scale, 0., 0.]);
+    let grid = PathGrid::begin(content, ox, oy);
     let mut has_path = false;
     for contour in contours {
-        let pts = clip_vertices(contour, offset);
+        let pts = clip_vertices(contour, &grid);
         if pts.len() < 3 {
             continue;
         }
@@ -296,7 +325,7 @@ pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipCont
     }
     content.clip_even_odd();
     content.end_path();
-    content.transform([scale, 0., 0., scale, 0., 0.]);
+    PathGrid::end(content);
 }
 
 #[derive(Clone, Copy)]
@@ -441,21 +470,19 @@ pub(super) fn draw_colored_curve_segment(
     content.save_state();
     let gs = ctx.gs_name_for(style.color.a);
     content.set_parameters(Name(gs.as_bytes()));
+    let grid = PathGrid::begin(content, ox, oy);
     let mut active_cap = None;
     crate::colored::spans(seg, cols, style, |points, pen, offset| {
         if active_cap != Some(pen.line_cap) {
-            apply_line_geometry(content, pen);
+            apply_line_geometry(content, pen, PathGrid::SCALE);
             active_cap = Some(pen.line_cap);
         }
         if !pen.dash_pt.is_empty() {
-            content.set_dash_pattern(pen.dash_pt.iter().copied(), pen.dash_phase(offset));
+            dash_pattern(content, pen, offset, PathGrid::SCALE);
         }
         let c = pen.color;
         content.set_stroke_rgb(c.r, c.g, c.b);
-        content.move_to(ox + points[0].x as f32, oy + points[0].y as f32);
-        for p in &points[1..] {
-            content.line_to(ox + p.x as f32, oy + p.y as f32);
-        }
+        grid.polyline(content, points);
         content.stroke();
     });
     content.restore_state();
@@ -498,18 +525,17 @@ pub(super) fn draw_wrapped_raster_stream(
         return;
     }
     content.save_state();
+    let grid = PathGrid::begin(content, ox, oy);
     for ring in &wr.clip_rings {
         if ring.len() < 3 {
             continue;
         }
-        content.move_to(ox + ring[0].x as f32, oy + ring[0].y as f32);
-        for p in &ring[1..] {
-            content.line_to(ox + p.x as f32, oy + p.y as f32);
-        }
+        grid.polyline(content, ring);
         content.close_path();
     }
     content.clip_nonzero();
     content.end_path();
+    PathGrid::end(content);
     content.transform([bw, 0.0, 0.0, bh, ox + wr.bbox_min.x as f32, oy + wr.bbox_min.y as f32]);
     content.x_object(Name(img_name.as_bytes()));
     content.restore_state();

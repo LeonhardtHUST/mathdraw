@@ -8,7 +8,7 @@ import shutil
 import sys
 from typing import List, Tuple
 
-from lib.animations import build_haskell_animation, render_animation, selected
+from lib.animations import build_haskell_animation, check_mug_sizes, render_animation, selected
 from lib.daemon import check_file, managed_daemon, run_cmd
 
 
@@ -35,6 +35,9 @@ def main() -> int:
     hs_jobs = [] if args.skip_haskell else selected(args, False)
     if not rust_jobs and not hs_jobs:
         parser.error("No animation matches the requested filter and language selection.")
+
+    if args.verify_player and shutil.which("node") is None:
+        parser.error("--verify-player requires Node.js")
 
     repo_root = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
@@ -94,6 +97,10 @@ def main() -> int:
                 repo_root, job, args.profile, cmd, env, run_cmd, check_file, args.verify_player
             )
             summary.append((job.name, "PASS", dt))
+
+    rendered = {job.name for job in rust_jobs + hs_jobs}
+    if args.profile == "sample" and {"rust-mug", "haskell-mug"} <= rendered:
+        check_mug_sizes(repo_root / "review/animations/sample")
 
     print("\n=== Animation Render Summary ===")
     total_s = sum(dt for _, _, dt in summary)

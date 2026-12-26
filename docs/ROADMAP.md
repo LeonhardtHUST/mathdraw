@@ -13,6 +13,7 @@
   - `0 w` 发丝线在各阅读器与不同 DPI 下的最小线宽表现；
   - `W* n` 奇偶裁剪路径在半透明透明度组（`/Group`）中的一致性；
   - [x] **Type 4 渐变轮廓及内部遮挡边界抗锯齿**。同一片集中的孔口、相互遮挡的管道和锥底色阶跳变均用矢量路径裁剪，连续面共用着色资源。参见[架构与回归记录](ARCHITECTURE.md#回归与性能记录)和[原始样本](../smooth_Type4_outline/README.md)。四阅读器的高密度性能和透明组差异仍按上列项目分别验证。
+  - [x] **交叉曲面的遮挡和 PDF 体积检查**。交叉管道、循环遮挡和内存预算均有[回归测试](../crates/mathdraw-export/tests/visibility_red_green.rs)。[逐份比较](../scripts/audits/check_type4.py)覆盖 48 份压力样本，最大增幅 5.42%。同目录 119 页合册缩小 20.68%。[样本与测量范围](ARCHITECTURE.md#性能基线)
 - **分形与隐式场的缩放边界**：主流静态 PDF 阅读器不会在缩放时对 `/ShadingType 1` + `/FunctionType 4` 实时重算（例如 MuPDF 复用固定 `256 × 256` 细分，Poppler 在深迭代下报 PostScript 递归过深）。静态出版与缩放动画统一通过显式重指定数学计算域（`heatmap2d` / 像素层替换）实现，不依赖 PDF 内嵌脚本重求值。
 
 ## 2. 二维盒排版弹性胶水（TeX-style Glue）
@@ -29,6 +30,7 @@ Core 支持 `prepareScene`、持久网格节点 ID、`measurePreparedFrame` 和 
 动画功能面向离线导出。PDF 动画可由 LaTeX `animate` 封装，SVG 动画可将离散帧组织成单个文件，视频可由 FFmpeg 编码。固定拓扑的网格可用 `meshUpdateVertices` 更新顶点并生成新句柄。实时渲染、局部 BVH 复用和准备场景内的任意几何替换尚未列入计划。[十二面体 SVG](../assets/animations/dodecahedron-unfolding.svg) · [轨道观测台视频](OBSERVATORY.md)
 
 - **当前支持**　Core 的 `shipoutMdva` 和 Lab 的 `shipoutRigMdva` 可流式导出 MDVA v1.1。配套的 `mathdraw wrap-html` 生成离线 HTML 播放器。写入器与播放器已支持 Gouraud、参考帧差分和网格线端点索引。[格式与播放语义](ARCHITECTURE.md#pdf-和-svg-合成)
+- [x] **矢量色带与网格动画的 MDVA、HTML 体积**。色带和等值线与 PDF 共享可见区域计算，片集只在描边可能越界时额外裁剪。马克杯示例保留正反面透明度、两道阴影和双色网格。20 帧样片的 Haskell MDVA 和 HTML 分别比 Rust 大 57.19% 和 35.86%，两项都通过了 80% 增幅检查。[测量范围与复验](ARCHITECTURE.md#性能基线)
 - **无损体积优化**　待验证批内折线坐标字典、同色相邻不透明三角形区域合并及已有色带边界提取；后续研究独立颜色索引与跨帧拓扑复用。参见[架构手册 MDVA 编码策略](ARCHITECTURE.md#纯矢量二进制动画格式-mdva-的设计理由与编码策略)。
 - **并行导出与资源上限**　Rust 马克杯每批最多并行生成四帧，按序写入。三个 [Haskell 动画](ARCHITECTURE.md#mdva-动画示例) 通过 Lab Runner 的独立会话并行提交，daemon 暂存乱序帧，按连续帧号写出。工作线程数限制了同时渲染的帧数，等待早期帧的队列仍缺少字节上限。跨会话取消权限、乱序冲刷原子回滚与临时文件回收已完成；后续补充等待早期帧队列的字节上限与慢首帧峰值内存压测。
 - **独立扩展实验**　ThorVG 的 WebGPU/WebGL 播放后端、多页 PDF 分镜、2D dotLottie 分别评估。dotLottie 需验证降为独立帧前能否保留对象身份与路径对应。每项单独提供可复现的收益和实现成本，再决定是否接入。

@@ -63,10 +63,6 @@ fn point_to_seg_dist_sq(p: DVec2, a: DVec2, b: DVec2) -> f64 {
     p.distance_squared(a + ab * t)
 }
 
-fn push_linear(a: DVec2, b: DVec2, out: &mut Vec<CubicBezier2D>) {
-    out.push(CubicBezier2D { p0: a, p1: a.lerp(b, 1.0 / 3.0), p2: a.lerp(b, 2.0 / 3.0), p3: b });
-}
-
 fn chord_params(pts: &[DVec2]) -> (Vec<f64>, f64) {
     let mut u = Vec::with_capacity(pts.len());
     u.push(0.0);
@@ -238,7 +234,7 @@ fn fit_chord(pts: &[DVec2], start: Knot, end: Knot, limit_sq: f64, out: &mut Vec
     let (p0, p3) = (start.point, end.point);
     let d = unit_dir(p0, p3);
     if start.tangent.dot(d) <= CREASE_TANGENT_COS_MIN || end.tangent.dot(d) <= CREASE_TANGENT_COS_MIN {
-        push_linear(p0, p3, out);
+        out.push(CubicBezier2D::line(p0, p3));
         return;
     }
     let arc = |h| CubicBezier2D { p0, p1: p0 + start.tangent * h, p2: p3 - end.tangent * h, p3 };
@@ -281,10 +277,10 @@ fn fit_recursive(
     if depth >= MAX_FIT_DEPTH {
         let mut from = start.point;
         for &to in &pts[1..pts.len() - 1] {
-            push_linear(from, to, out);
+            out.push(CubicBezier2D::line(from, to));
             from = to;
         }
-        push_linear(from, end.point, out);
+        out.push(CubicBezier2D::line(from, end.point));
         return;
     }
 

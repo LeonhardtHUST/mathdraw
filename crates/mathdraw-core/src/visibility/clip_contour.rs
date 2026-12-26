@@ -153,12 +153,15 @@ pub struct Rim {
 fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Result<Vec<Rim>, RenderError> {
     let index = order::Index::projected(tris);
     let mut edges = Vec::new();
+    let mut loops = Vec::with_capacity(clip.len());
     for c in clip {
+        let start = edges.len();
         for (&a, &b) in c.points.iter().zip(c.points.iter().cycle().skip(1)) {
             if a != b {
                 edges.push(Segment::new(a, b));
             }
         }
+        loops.push(start..edges.len());
     }
     let nearby = order::BvhIndex::build((0..edges.len()).collect(), |i| {
         let Segment { a, b, .. } = edges[i];
@@ -166,18 +169,62 @@ fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Result<Vec<Rim>, Ren
     });
     let pad = DVec2::splat(ScreenTolerancePt::GOURAUD_BLEED_PT);
     let mut ids = Vec::new();
-    let mut rim = Vec::with_capacity(edges.len());
-    for &edge in &edges {
-        let (lo, hi) = (edge.a.min(edge.b), edge.a.max(edge.b));
-        index.touching(lo, hi, &mut ids);
-        let colors = edge_colors(tris, &ids, edge.a, edge.b)?;
-        nearby.query(lo - pad, hi + pad, &mut ids);
-        rim.push(edge.support(&edges, &ids, colors));
+    let mut rim: Vec<Rim> = Vec::with_capacity(edges.len());
+    for range in loops {
+        let mut deviation = 0.;
+        let start = rim.len();
+        for &edge in &edges[range] {
+            let (lo, hi) = (edge.a.min(edge.b), edge.a.max(edge.b));
+            index.touching(lo, hi, &mut ids);
+            let colors = edge_colors(tris, &ids, edge.a, edge.b)?;
+            nearby.query(lo - pad, hi + pad, &mut ids);
+            let next = edge.support(&edges, &ids, colors);
+            if !rim[start..].last_mut().is_some_and(|r| r.extend(&next, &mut deviation)) {
+                rim.push(next);
+                deviation = 0.;
+            }
+        }
     }
     Ok(rim)
 }
 
 impl Rim {
+    // Only the off-clip support can follow a chord. Keep the exact colour
+    // field and every clip vertex, including the knots of a straight edge.
+    fn extend(&mut self, next: &Self, deviation: &mut f64) -> bool {
+        let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a];
+        let constant = [rgba(self.colors[0]); 2];
+        if self.colors.map(rgba) != constant || next.colors.map(rgba) != constant {
+            return false;
+        }
+        let [a, b] = self.ends;
+        let [start, c] = next.ends;
+        let d = c - a;
+        if b != start || d.dot(b - a) <= 0. || d.dot(c - b) <= 0. {
+            return false;
+        }
+        let directions = [self.directions[0], next.directions[1]];
+        let normal = Segment::new(a, c).normal;
+        if d.dot(directions[0]) > 0.
+            || d.dot(directions[1]) < 0.
+            || directions.iter().any(|&v| normal.dot(v) < ScreenTolerancePt::RIM_MIN_PROJECTION)
+        {
+            return false;
+        }
+        // The previous chord lies between its endpoints' signed distances
+        // from the new chord. Adding the sag bounds every omitted vertex.
+        let sag = normal.dot(b - a);
+        let width = self.width.min(next.width);
+        if sag < 0. || sag + *deviation > width * ScreenTolerancePt::RIM_CHORD_ERROR {
+            return false;
+        }
+        *deviation += sag;
+        self.ends[1] = c;
+        self.directions = directions;
+        self.width = width;
+        true
+    }
+
     /// A single outward trapezoid. Both copies of an endpoint carry
     /// exactly the same RGB, including at a multi-surface junction.
     pub fn strip(&self, width: DVec2) -> [ProjectedTri2D; 2] {

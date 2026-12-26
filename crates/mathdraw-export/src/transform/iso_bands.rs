@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use glam::DVec2 as V;
 use mathdraw_core::tolerance::transform as tol;
-use mathdraw_core::{ColorRgba, FillRule, OverlayNode, Path2DItem, PathCmd, StrokeStyle};
+use mathdraw_core::{ColorRgba, FillRule, OverlayNode, Path2DItem, PathCmd, ProjectedTri2D, StrokeStyle};
 use serde::{Deserialize, Serialize};
 
 use super::rdo_fit::{append_fitted_2d, ring_area_2d, RdoProfile};
+use super::TriVectorizeMode;
 
 const EDGE_GRID: f64 = 32.0;
 pub const MAX_ISO_LEVELS: usize = 512;
@@ -66,7 +67,7 @@ pub fn validate_contour_spec(spec: &ContourSpec, tri_count: usize) -> Result<(),
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum ScalarChannel {
-    /// 1D RGB PCA axis; falls back to raw `TriBatch` if principal variance ratio < `min_variance_ratio`.
+    /// Use the principal RGB axis only above the requested variance ratio. Multicolour fields retain RGB.
     AutoPca { min_variance_ratio: f64 },
     /// Rec.709 luminance (`0.2126 R + 0.7152 G + 0.0722 B`).
     Luminance,
@@ -134,14 +135,14 @@ fn rgb_hue(c: ColorRgba) -> f64 {
     (h / 6.0).rem_euclid(1.0)
 }
 
-fn pca_axis(tris: &[([V; 3], [ColorRgba; 3])], min_ratio: f64) -> Option<([f64; 3], [f64; 3])> {
+fn pca_axis(tris: &[ProjectedTri2D], min_ratio: f64) -> Option<([f64; 3], [f64; 3])> {
     let n = (tris.len() * 3) as f64;
     if n < 3.0 {
         return None;
     }
     let mut mean = [0.0; 3];
-    for (_, cols) in tris {
-        for c in cols {
+    for tri in tris {
+        for c in &tri.vertex_colors {
             mean[0] += f64::from(c.r);
             mean[1] += f64::from(c.g);
             mean[2] += f64::from(c.b);
@@ -150,8 +151,8 @@ fn pca_axis(tris: &[([V; 3], [ColorRgba; 3])], min_ratio: f64) -> Option<([f64; 
     mean = [mean[0] / n, mean[1] / n, mean[2] / n];
 
     let mut cov = [[0.0; 3]; 3];
-    for (_, cols) in tris {
-        for c in cols {
+    for tri in tris {
+        for c in &tri.vertex_colors {
             let d = [f64::from(c.r) - mean[0], f64::from(c.g) - mean[1], f64::from(c.b) - mean[2]];
             cov[0][0] += d[0] * d[0];
             cov[0][1] += d[0] * d[1];
@@ -192,14 +193,15 @@ fn pca_axis(tris: &[([V; 3], [ColorRgba; 3])], min_ratio: f64) -> Option<([f64; 
     Some((mean, v))
 }
 
-fn build_scalar_tris(tris: &[([V; 3], [ColorRgba; 3])], channel: ScalarChannel) -> Option<Vec<ScalarTri>> {
+fn build_scalar_tris(tris: &[ProjectedTri2D], channel: ScalarChannel) -> Option<Vec<ScalarTri>> {
     let pca = match channel {
         ScalarChannel::AutoPca { min_variance_ratio } => Some(pca_axis(tris, min_variance_ratio)?),
         _ => None,
     };
     let mut raw = Vec::with_capacity(tris.len());
     let (mut gmin, mut gmax) = (f64::INFINITY, f64::NEG_INFINITY);
-    for &(pts, cols) in tris {
+    for tri in tris {
+        let (pts, cols) = (tri.p, tri.vertex_colors);
         let area2 = (pts[1] - pts[0]).perp_dot(pts[2] - pts[0]);
         if area2.abs() < tol::SCALAR_SPAN_MIN {
             continue;
@@ -235,6 +237,32 @@ fn build_scalar_tris(tris: &[([V; 3], [ColorRgba; 3])], channel: ScalarChannel) 
     Some(out)
 }
 
+// A topological corner may carry several nearby light samples from its
+// incident faces. The midrange minimizes the worst scalar change and is
+// independent of the number of triangles used to tessellate each face.
+fn share_band_samples(field: &mut [ScalarTri], levels: &[f64]) {
+    let step = levels.windows(2).map(|pair| pair[1] - pair[0]).fold(1., f64::min);
+    let key = |p: V| p.to_array().map(f64::to_bits);
+    let mut ranges = HashMap::new();
+    for t in field.iter() {
+        for (p, value) in t.p.into_iter().zip(t.s) {
+            let (lo, hi) = ranges.entry(key(p)).or_insert((value, value));
+            *lo = lo.min(value);
+            *hi = hi.max(value);
+        }
+    }
+    for t in field {
+        for (p, value) in t.p.into_iter().zip(&mut t.s) {
+            let (lo, hi) = ranges[&key(p)];
+            if hi - lo <= step * tol::ISO_SAMPLE_SPREAD {
+                *value = lo.midpoint(hi);
+            }
+        }
+        t.s_min = t.s[0].min(t.s[1]).min(t.s[2]);
+        t.s_max = t.s[0].max(t.s[1]).max(t.s[2]);
+    }
+}
+
 fn lerp_iso(p0: V, p1: V, s0: f64, s1: f64, level: f64) -> V {
     let (a, b, sa, sb) = if (p0.x, p0.y) <= (p1.x, p1.y) { (p0, p1, s0, s1) } else { (p1, p0, s1, s0) };
     let d = sb - sa;
@@ -267,7 +295,7 @@ fn push_tri_above_poly(tri: &ScalarTri, level: f64, polys: &mut Vec<Vec<[f64; 2]
     }
 }
 
-fn union_level_loops(stri: &[ScalarTri], level: f64) -> Vec<Vec<V>> {
+fn union_level_loops(stri: &[ScalarTri], level: f64, profile: Option<RdoProfile>) -> Vec<Vec<V>> {
     let mut polys = Vec::with_capacity(stri.len());
     for t in stri {
         push_tri_above_poly(t, level, &mut polys);
@@ -275,7 +303,8 @@ fn union_level_loops(stri: &[ScalarTri], level: f64) -> Vec<Vec<V>> {
     if polys.is_empty() {
         return Vec::new();
     }
-    let reg = mathdraw_core::region2::union_rings_2d(&polys);
+    let radius = profile.map_or(0., |p| p.qp_pt.min(p.max_err_pt) * tol::ISO_CLOSING_FRACTION);
+    let reg = mathdraw_core::region2::union_rings_2d(&polys, radius);
     let mut loops = Vec::with_capacity(reg.components.len() * 2);
     for comp in reg.components {
         loops.push(comp.outer.into_iter().map(|p| V::new(p[0], p[1])).collect());
@@ -313,7 +342,7 @@ fn band_color(tris: &[ScalarTri], lo: f64, hi: f64) -> ColorRgba {
 fn build_iso_band_node(stri: &[ScalarTri], levels: &[f64], k: usize, spec: &IsoBandSpec) -> Option<OverlayNode> {
     let bands = levels.len() - 1;
     let level = levels[k];
-    let loops = union_level_loops(stri, level);
+    let loops = union_level_loops(stri, level, Some(spec.rdo));
     let mut cmds = Vec::new();
     for ring in &loops {
         if ring_area_2d(ring) < spec.min_area_pt2 {
@@ -335,48 +364,71 @@ fn build_iso_band_node(stri: &[ScalarTri], levels: &[f64], k: usize, spec: &IsoB
     }))
 }
 
-/// Extracts nested superlevel iso-band contours fitted with RDO Beziers using up to `max_threads`.
-/// Returns `None` when `AutoPca` rejects the batch so callers fall back losslessly to `TriBatch`.
-pub fn vectorize_iso_bands_par(
-    tris: &[([V; 3], [ColorRgba; 3])],
-    spec: &IsoBandSpec,
+// Display events and overlay triangles use exactly the same coverage and
+// scalar projection. Explicit raw meshes retain the original paint order.
+pub(super) fn vectorize(
+    tris: Vec<ProjectedTri2D>,
+    mode: &TriVectorizeMode,
     max_threads: usize,
-) -> Option<Vec<OverlayNode>> {
-    if tris.is_empty() || spec.bands == 0 {
-        return Some(Vec::new());
+) -> Result<Vec<OverlayNode>, String> {
+    super::validate_tri_mode(mode, tris.len())?;
+    if tris.is_empty() {
+        return Ok(Vec::new());
     }
-    let visible = super::vis2d::clip_visible_tris_par(tris, max_threads);
-    let stri = build_scalar_tris(&visible, spec.channel)?;
-    if stri.is_empty() {
-        return Some(Vec::new());
+    let channel = match mode {
+        TriVectorizeMode::KeepRaw => return Ok(vec![OverlayNode::TriBatch(tris)]),
+        TriVectorizeMode::IsoBands(iso) => iso.channel,
+        TriVectorizeMode::ContourLines(cl) => cl.channel,
+    };
+    let visible = mathdraw_core::scene::visible_sheet(&tris).map_err(|err| err.to_string())?;
+    if visible.is_empty() {
+        return Ok(Vec::new());
     }
+    let Some(mut field) = build_scalar_tris(&visible, channel) else {
+        // A multicolour field rejected by AutoPca requires all RGB channels.
+        return Ok(vec![OverlayNode::TriBatch(tris)]);
+    };
+    if field.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(match mode {
+        TriVectorizeMode::IsoBands(iso) => bands(&mut field, iso, max_threads),
+        TriVectorizeMode::ContourLines(cl) => contours(&field, cl, max_threads),
+        TriVectorizeMode::KeepRaw => unreachable!(),
+    })
+}
+
+fn bands(stri: &mut [ScalarTri], spec: &IsoBandSpec, max_threads: usize) -> Vec<OverlayNode> {
     let bands = spec.bands.max(1);
     let gamma = spec.gamma.max(0.05);
     let levels: Vec<f64> = (0..=bands).map(|k| (k as f64 / bands as f64).powf(gamma)).collect();
-    let workers = max_threads.clamp(1, bands);
-    if workers <= 1 {
-        return Some((0..bands).filter_map(|k| build_iso_band_node(&stri, &levels, k, spec)).collect());
+    if spec.rdo.qp_pt > 0. {
+        share_band_samples(stri, &levels);
     }
-    let mut indexed: Vec<(usize, OverlayNode)> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for w in 0..workers {
-            let (st, lv) = (&stri, &levels);
-            handles.push(scope.spawn(move || {
-                (w..bands)
-                    .step_by(workers)
-                    .filter_map(|k| build_iso_band_node(st, lv, k, spec).map(|n| (k, n)))
-                    .collect::<Vec<_>>()
-            }));
-        }
-        handles.into_iter().flat_map(|h| h.join().expect("iso_bands worker panicked")).collect()
-    });
-    indexed.sort_by_key(|(k, _)| *k);
-    Some(indexed.into_iter().map(|(_, n)| n).collect())
+    map_levels(0..bands, max_threads, |k| build_iso_band_node(stri, &levels, k, spec))
 }
 
-/// Extracts nested superlevel iso-band contours using single-threaded execution.
-pub fn vectorize_iso_bands(tris: &[([V; 3], [ColorRgba; 3])], spec: &IsoBandSpec) -> Option<Vec<OverlayNode>> {
-    vectorize_iso_bands_par(tris, spec, 1)
+// Interleave expensive and cheap levels, then emit them in paint order.
+fn map_levels<T: IntoIterator + Send>(
+    range: std::ops::Range<usize>,
+    max_threads: usize,
+    render: impl Fn(usize) -> T + Sync,
+) -> Vec<T::Item> {
+    let workers = max_threads.min(range.len());
+    if workers <= 1 {
+        return range.flat_map(render).collect();
+    }
+    let render = &render;
+    let mut results: Vec<_> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for start in range.start..range.start + workers {
+            let levels = (start..range.end).step_by(workers);
+            handles.push(scope.spawn(move || levels.map(|k| (k, render(k))).collect::<Vec<_>>()));
+        }
+        handles.into_iter().flat_map(|h| h.join().expect("level worker panicked")).collect()
+    });
+    results.sort_unstable_by_key(|(k, _)| *k);
+    results.into_iter().flat_map(|(_, items)| items).collect()
 }
 
 fn tri_iso_segment(t: &ScalarTri, level: f64) -> Option<(V, V)> {
@@ -446,60 +498,11 @@ fn extract_contour_level(
     cmds
 }
 
-fn collect_contour_strokes(
-    stri: &[ScalarTri],
-    levels: usize,
-    gamma: f64,
-    rdo: Option<RdoProfile>,
-    max_threads: usize,
-) -> Vec<PathCmd> {
-    let count = levels.saturating_sub(1);
-    if count == 0 {
-        return Vec::new();
-    }
-    let workers = max_threads.clamp(1, count);
-    if workers <= 1 {
-        let mut out = Vec::new();
-        for k in 1..levels {
-            out.extend(extract_contour_level(stri, k, levels, gamma, rdo));
-        }
-        return out;
-    }
-    let mut indexed: Vec<(usize, Vec<PathCmd>)> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for w in 0..workers {
-            handles.push(scope.spawn(move || {
-                ((w + 1)..levels)
-                    .step_by(workers)
-                    .map(|k| (k, extract_contour_level(stri, k, levels, gamma, rdo)))
-                    .collect::<Vec<_>>()
-            }));
-        }
-        handles.into_iter().flat_map(|h| h.join().expect("contour worker panicked")).collect()
-    });
-    indexed.sort_by_key(|(k, _)| *k);
-    indexed.into_iter().flat_map(|(_, cmds)| cmds).collect()
-}
-
-/// Extracts interior iso-contour polylines (plus optional silhouette base fill) using up to `max_threads`.
-/// Returns `None` when `AutoPca` rejects the batch so callers fall back losslessly to `TriBatch`.
-pub fn vectorize_contour_lines_par(
-    tris: &[([V; 3], [ColorRgba; 3])],
-    spec: &ContourSpec,
-    max_threads: usize,
-) -> Option<Vec<OverlayNode>> {
-    if tris.is_empty() {
-        return Some(Vec::new());
-    }
-    let visible = super::vis2d::clip_visible_tris_par(tris, max_threads);
-    let stri = build_scalar_tris(&visible, spec.channel)?;
-    if stri.is_empty() {
-        return Some(Vec::new());
-    }
+fn contours(stri: &[ScalarTri], spec: &ContourSpec, max_threads: usize) -> Vec<OverlayNode> {
     let mut nodes = Vec::new();
     if let Some(fill) = spec.base_fill {
         let mut cmds = Vec::new();
-        for ring in union_level_loops(&stri, 0.0) {
+        for ring in union_level_loops(stri, 0.0, spec.rdo) {
             append_poly_cmds(&mut cmds, &ring, true, spec.rdo);
         }
         if !cmds.is_empty() {
@@ -514,7 +517,7 @@ pub fn vectorize_contour_lines_par(
     }
     let levels = spec.levels.max(1);
     let gamma = spec.gamma.max(0.05);
-    let stroke_cmds = collect_contour_strokes(&stri, levels, gamma, spec.rdo, max_threads);
+    let stroke_cmds = map_levels(1..levels, max_threads, |k| extract_contour_level(stri, k, levels, gamma, spec.rdo));
     if !stroke_cmds.is_empty() {
         nodes.push(OverlayNode::Path(Path2DItem {
             cmds: stroke_cmds,
@@ -524,12 +527,7 @@ pub fn vectorize_contour_lines_par(
             dash_offset_pt: 0.0,
         }));
     }
-    Some(nodes)
-}
-
-/// Extracts interior iso-contour polylines using single-threaded execution.
-pub fn vectorize_contour_lines(tris: &[([V; 3], [ColorRgba; 3])], spec: &ContourSpec) -> Option<Vec<OverlayNode>> {
-    vectorize_contour_lines_par(tris, spec, 1)
+    nodes
 }
 
 fn append_poly_cmds(out: &mut Vec<PathCmd>, pts: &[V], closed: bool, rdo: Option<RdoProfile>) {

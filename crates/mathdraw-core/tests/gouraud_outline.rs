@@ -101,3 +101,21 @@ fn occlusion_fragments_share_one_original_affine_field() {
     let field = ink.into_iter().find(|t| t.p == base.p).unwrap();
     assert_eq!(field.vertex_colors.map(|c| c.r), base.vertex_colors.map(|c| c.r));
 }
+
+#[test]
+fn constant_rim_compacts_without_moving_clip_or_uncovering_the_arc() {
+    let n = 128;
+    let point = |i: usize| P::from_angle(std::f64::consts::TAU * (i % n) as f64 / n as f64);
+    let tris = (0..n).map(|i| Tri::from_display([P::ZERO, 5. * point(i), 5. * point(i + 1)], [grey(0.5); 3])).collect();
+    let mesh = GouraudMesh::new(tris).unwrap();
+    assert_eq!(mesh.clip.len(), 1);
+    assert_eq!(mesh.clip[0].points.len(), n);
+    assert_eq!(mesh.tris.len(), n);
+    assert!(mesh.rim.len() < n / 2, "one support per input edge on a uniform arc");
+    let support: Vec<_> = mesh.rim.iter().flat_map(|r| r.strip(P::splat(r.width))).collect();
+    for i in 0..n {
+        for q in [point(i), point(i).midpoint(point(i + 1))] {
+            assert!((sample(&support, 5.05 * q) - 0.5).abs() < 0.001);
+        }
+    }
+}

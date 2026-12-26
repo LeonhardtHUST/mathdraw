@@ -736,7 +736,7 @@ fn phase_b_cross_language_js_decoder_and_html_wrapper() {
     let (buf_f32, _) = encode_multipanel_anim(CoordMode::F32Planar, 4);
     let (buf_i32, _) = encode_multipanel_anim(CoordMode::I32PlanarDelta, 4);
 
-    // 1. Verify chunked 3-byte-aligned Base64 HTML wrapper round-trips exact MDVA bytes
+    // 1. Verify the Base122 HTML wrapper round-trips the exact MDVA bytes
     let mut html_bytes = Vec::new();
     write_self_contained_html_from_reader(Cursor::new(&buf_i32), &mut html_bytes, "MDVA Test <Demo>").unwrap();
     let html = String::from_utf8(html_bytes).unwrap();

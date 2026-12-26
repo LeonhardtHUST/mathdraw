@@ -7,7 +7,6 @@
 pub mod iso_bands;
 pub mod rdo_fit;
 mod stitch;
-mod vis2d;
 
 use glam::DVec2 as V;
 use mathdraw_core::tolerance::transform as tol;
@@ -170,34 +169,15 @@ impl DisplaySink for TransformSink<'_> {
         if tris.is_empty() {
             return Ok(());
         }
-        validate_tri_mode(&self.spec.tri_mode, tris.len())?;
-        let panel_tris: Vec<([V; 3], [ColorRgba; 3])> = tris
+        let projected = tris
             .iter()
             .map(|t| {
-                (
-                    [
-                        V::new(t.p[0][0], self.page_h - t.p[0][1]),
-                        V::new(t.p[1][0], self.page_h - t.p[1][1]),
-                        V::new(t.p[2][0], self.page_h - t.p[2][1]),
-                    ],
-                    t.colors,
-                )
+                let p = t.p.map(|[x, y]| V::new(x, self.page_h - y));
+                ProjectedTri2D::from_display(p, t.colors)
             })
             .collect();
-        let converted = match &self.spec.tri_mode {
-            TriVectorizeMode::KeepRaw => None,
-            TriVectorizeMode::IsoBands(iso) => iso_bands::vectorize_iso_bands_par(&panel_tris, iso, self.max_threads),
-            TriVectorizeMode::ContourLines(cl) => {
-                iso_bands::vectorize_contour_lines_par(&panel_tris, cl, self.max_threads)
-            }
-        };
-        if let Some(nodes) = converted {
-            self.current().nodes.extend(nodes);
-        } else {
-            let raw: Vec<ProjectedTri2D> =
-                panel_tris.into_iter().map(|(p, c)| ProjectedTri2D::from_display(p, c)).collect();
-            self.current().nodes.push(OverlayNode::TriBatch(raw));
-        }
+        let nodes = iso_bands::vectorize(projected, &self.spec.tri_mode, self.max_threads)?;
+        self.current().nodes.extend(nodes);
         Ok(())
     }
 
@@ -324,22 +304,7 @@ fn transform_overlay_layer(
                 }
             }
             OverlayNode::TriBatch(tris) => {
-                validate_tri_mode(&spec.tri_mode, tris.len())?;
-                let panel_tris: Vec<([V; 3], [ColorRgba; 3])> = tris.iter().map(|t| (t.p, t.vertex_colors)).collect();
-                let converted = match &spec.tri_mode {
-                    TriVectorizeMode::KeepRaw => None,
-                    TriVectorizeMode::IsoBands(iso) => {
-                        iso_bands::vectorize_iso_bands_par(&panel_tris, iso, max_threads)
-                    }
-                    TriVectorizeMode::ContourLines(cl) => {
-                        iso_bands::vectorize_contour_lines_par(&panel_tris, cl, max_threads)
-                    }
-                };
-                if let Some(out) = converted {
-                    nodes.extend(out);
-                } else {
-                    nodes.push(OverlayNode::TriBatch(tris.clone()));
-                }
+                nodes.extend(iso_bands::vectorize(tris.clone(), &spec.tri_mode, max_threads)?);
             }
             OverlayNode::Group(child) => {
                 let transformed = transform_overlay_layer(child, spec, max_threads)?;
@@ -571,6 +536,41 @@ mod tests {
     }
 
     #[test]
+    fn transparent_sheet_has_one_domain_and_keeps_clipped_edge_ink() {
+        use mathdraw_core::{clip_contour::GouraudMesh, MeshEdge};
+        let mut scene = sphere_scene(0.52);
+        let mesh = &mut scene.meshes[0];
+        mesh.material.transparency = TransparencyMode::PerSheetGroup;
+        mesh.front_clip_contours = GouraudMesh::new(mesh.front_tris.clone()).unwrap().clip;
+        mesh.back_clip_contours = GouraudMesh::new(mesh.back_tris.clone()).unwrap().clip;
+        assert!(!mesh.front_clip_contours.is_empty());
+        let spec = BoxTransformSpec {
+            tri_mode: TriVectorizeMode::IsoBands(IsoBandSpec {
+                bands: 8,
+                gamma: 1.,
+                channel: ScalarChannel::Luminance,
+                min_area_pt2: 1.,
+                rdo: RdoProfile { max_err_pt: 0.6, qp_pt: 0.5, lambda: 0.03 },
+            }),
+            stroke_rdo: None,
+            poly_rdo: None,
+            raster_policy: RasterPolicy::Keep,
+        };
+        let count = |scene: &RenderedScene2D| {
+            let out = transform_scene(scene, &spec).unwrap();
+            let layer = &out.overlays_2d[0];
+            assert!(contains_translucent_group(layer));
+            layer.nodes.iter().filter(|n| matches!(n,OverlayNode::Group(l) if l.clip_cmds.is_some())).count()
+        };
+        assert_eq!(count(&scene), 0, "the first band already owns the sheet boundary");
+        let mesh = &mut scene.meshes[0];
+        let [a, b, _] = mesh.front_tris[0].p;
+        mesh.front_mesh_edges.push(mathdraw_core::scene::ProjectedEdge2D { source_face: 0, a, b, depth: 0. });
+        mesh.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
+        assert_eq!(count(&scene), 1, "edge strokes extend outside the triangles");
+    }
+
+    #[test]
     fn iso_bands_and_contours_match_single_and_multi_thread() {
         let raw = sphere_scene(0.6);
         let iso_spec = BoxTransformSpec {
@@ -658,11 +658,11 @@ mod tests {
 
     #[test]
     fn iso_bands_clips_hidden_bright_back_triangle_behind_dark_front_triangle() {
-        let back_bright = (
+        let back_bright = ProjectedTri2D::from_display(
             [glam::DVec2::new(10.0, 10.0), glam::DVec2::new(90.0, 10.0), glam::DVec2::new(50.0, 90.0)],
             [ColorRgba::rgb(1.0, 1.0, 1.0); 3],
         );
-        let front_dark = (
+        let front_dark = ProjectedTri2D::from_display(
             [glam::DVec2::new(0.0, 0.0), glam::DVec2::new(100.0, 0.0), glam::DVec2::new(50.0, 100.0)],
             [ColorRgba::rgb(0.1, 0.2, 0.3); 3],
         );
@@ -673,7 +673,8 @@ mod tests {
             min_area_pt2: 0.5,
             rdo: RdoProfile { max_err_pt: 0.72, qp_pt: 1.0, lambda: 0.045 },
         };
-        let nodes = iso_bands::vectorize_iso_bands(&[back_bright, front_dark], &spec).expect("iso bands");
+        let nodes = iso_bands::vectorize(vec![back_bright, front_dark], &TriVectorizeMode::IsoBands(spec), 1)
+            .expect("iso bands");
         assert!(!nodes.is_empty());
         for node in &nodes {
             if let OverlayNode::Path(p) = node {

@@ -208,265 +208,30 @@
     }
   }
 
-  // Pure-JS RFC 1951 raw DEFLATE fallback (zero dependencies, works in sandboxed iframes & file://).
-  const LEN_BASE = new Uint16Array([
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-    35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
-  ]);
-  const LEN_EXTRA = new Uint8Array([
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-    3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
-  ]);
-  const DIST_BASE = new Uint16Array([
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
-    257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
-  ]);
-  const DIST_EXTRA = new Uint8Array([
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
-    7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
-  ]);
-  const CL_ORDER = new Uint8Array([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
-
-  function buildHuff(lengths, numSyms) {
-    const counts = new Uint16Array(16);
-    let maxBits = 0;
-    for (let i = 0; i < numSyms; i++) {
-      const l = lengths[i];
-      if (l > 0) {
-        counts[l]++;
-        if (l > maxBits) maxBits = l;
-      }
-    }
-    if (maxBits === 0) return { table: new Int32Array(1), maxBits: 0 };
-    const nextCode = new Uint16Array(16);
-    let code = 0;
-    for (let bits = 1; bits <= maxBits; bits++) {
-      code = (code + counts[bits - 1]) << 1;
-      nextCode[bits] = code;
-    }
-    const tableSize = 1 << maxBits;
-    const table = new Int32Array(tableSize);
-    table.fill(-1);
-    for (let sym = 0; sym < numSyms; sym++) {
-      const len = lengths[sym];
-      if (len === 0) continue;
-      let c = nextCode[len]++;
-      // Reverse `len` bits for LSB-first DEFLATE bit stream
-      let rev = 0;
-      for (let b = 0; b < len; b++) {
-        rev = (rev << 1) | (c & 1);
-        c >>>= 1;
-      }
-      const entry = (sym << 5) | len;
-      const step = 1 << len;
-      for (let idx = rev; idx < tableSize; idx += step) {
-        table[idx] = entry;
-      }
-    }
-    return { table, maxBits };
-  }
-
-  const FIXED_LIT = (() => {
-    const lens = new Uint8Array(288);
-    lens.fill(8, 0, 144);
-    lens.fill(9, 144, 256);
-    lens.fill(7, 256, 280);
-    lens.fill(8, 280, 288);
-    return buildHuff(lens, 288);
-  })();
-  const FIXED_DIST = (() => {
-    const lens = new Uint8Array(32);
-    lens.fill(5);
-    return buildHuff(lens, 32);
-  })();
-
-  function inflateRawPureJs(src, expectedRawLen, maxRawBytes) {
-    if (expectedRawLen > maxRawBytes) {
-      throw new Error(`raw_len ${expectedRawLen} exceeds maxFrameRawBytes ${maxRawBytes}`);
-    }
-    const out = new Uint8Array(expectedRawLen);
-    let outPos = 0;
-    let bytePos = 0;
-    let bitBuf = 0;
-    let bitCnt = 0;
-
-    function needBits(n) {
-      while (bitCnt < n) {
-        if (bytePos >= src.length) throw new Error("Unexpected EOF in DEFLATE stream");
-        bitBuf |= src[bytePos++] << bitCnt;
-        bitCnt += 8;
-      }
-    }
-    function readBits(n) {
-      if (n === 0) return 0;
-      needBits(n);
-      const v = bitBuf & ((1 << n) - 1);
-      bitBuf >>>= n;
-      bitCnt -= n;
-      return v;
-    }
-    function decodeSym(huff) {
-      if (huff.maxBits === 0) throw new Error("Empty Huffman tree");
-      while (bitCnt < huff.maxBits && bytePos < src.length) {
-        bitBuf |= src[bytePos++] << bitCnt;
-        bitCnt += 8;
-      }
-      const entry = huff.table[bitBuf & ((1 << huff.maxBits) - 1)];
-      if (entry < 0) throw new Error("Invalid Huffman code in DEFLATE stream");
-      const len = entry & 31;
-      if (len > bitCnt) throw new Error("Unexpected EOF decoding Huffman symbol");
-      bitBuf >>>= len;
-      bitCnt -= len;
-      return entry >>> 5;
-    }
-
-    let bfinal = 0;
-    while (!bfinal) {
-      bfinal = readBits(1);
-      const btype = readBits(2);
-      if (btype === 0) {
-        // Align to byte boundary
-        const skip = bitCnt & 7;
-        bitBuf >>>= skip;
-        bitCnt -= skip;
-        while (bitCnt >= 8) {
-          bytePos--;
-          bitCnt -= 8;
-        }
-        bitBuf = 0;
-        bitCnt = 0;
-        if (bytePos + 4 > src.length) throw new Error("Truncated stored DEFLATE block");
-        const len = src[bytePos] | (src[bytePos + 1] << 8);
-        const nlen = src[bytePos + 2] | (src[bytePos + 3] << 8);
-        bytePos += 4;
-        if ((len ^ 0xffff) !== nlen) throw new Error("Invalid stored DEFLATE block length check");
-        if (bytePos + len > src.length) throw new Error("Truncated stored DEFLATE payload");
-        if (outPos + len > expectedRawLen) throw new Error("Decompressed size exceeds expected raw_len");
-        out.set(src.subarray(bytePos, bytePos + len), outPos);
-        bytePos += len;
-        outPos += len;
-      } else if (btype === 1 || btype === 2) {
-        let litHuff = FIXED_LIT;
-        let distHuff = FIXED_DIST;
-        if (btype === 2) {
-          const hlit = readBits(5) + 257;
-          const hdist = readBits(5) + 1;
-          const hclen = readBits(4) + 4;
-          const clLens = new Uint8Array(19);
-          for (let i = 0; i < hclen; i++) clLens[CL_ORDER[i]] = readBits(3);
-          const clHuff = buildHuff(clLens, 19);
-          const total = hlit + hdist;
-          const lengths = new Uint8Array(total);
-          let i = 0;
-          while (i < total) {
-            const sym = decodeSym(clHuff);
-            if (sym < 16) {
-              lengths[i++] = sym;
-            } else if (sym === 16) {
-              if (i === 0) throw new Error("Invalid repeat code in DEFLATE header");
-              const rep = readBits(2) + 3;
-              const prev = lengths[i - 1];
-              for (let r = 0; r < rep && i < total; r++) lengths[i++] = prev;
-            } else if (sym === 17) {
-              const rep = readBits(3) + 3;
-              for (let r = 0; r < rep && i < total; r++) lengths[i++] = 0;
-            } else if (sym === 18) {
-              const rep = readBits(7) + 11;
-              for (let r = 0; r < rep && i < total; r++) lengths[i++] = 0;
-            } else {
-              throw new Error(`Invalid code-length symbol ${sym}`);
-            }
-          }
-          litHuff = buildHuff(lengths.subarray(0, hlit), hlit);
-          distHuff = buildHuff(lengths.subarray(hlit, total), hdist);
-        }
-        while (true) {
-          const sym = decodeSym(litHuff);
-          if (sym < 256) {
-            if (outPos >= expectedRawLen) throw new Error("Decompressed size exceeds expected raw_len");
-            out[outPos++] = sym;
-          } else if (sym === 256) {
-            break;
-          } else {
-            const li = sym - 257;
-            if (li >= LEN_BASE.length) throw new Error(`Invalid DEFLATE length symbol ${sym}`);
-            const len = LEN_BASE[li] + readBits(LEN_EXTRA[li]);
-            const di = decodeSym(distHuff);
-            if (di >= DIST_BASE.length) throw new Error(`Invalid DEFLATE distance symbol ${di}`);
-            const dist = DIST_BASE[di] + readBits(DIST_EXTRA[di]);
-            if (dist > outPos) throw new Error("Invalid DEFLATE lookback distance");
-            if (outPos + len > expectedRawLen) throw new Error("Decompressed size exceeds expected raw_len");
-            for (let k = 0; k < len; k++) {
-              out[outPos] = out[outPos - dist];
-              outPos++;
-            }
-          }
-        }
-      } else {
-        throw new Error(`Invalid DEFLATE block type ${btype}`);
-      }
-    }
-    if (outPos !== expectedRawLen) {
-      throw new Error(`Decompressed size ${outPos} !== expected raw_len ${expectedRawLen}`);
-    }
-    return out;
-  }
-
-  let _hasDeflateRawStream = null;
-  function supportsDeflateRawStream() {
-    if (_hasDeflateRawStream !== null) return _hasDeflateRawStream;
-    try {
-      if (!supportsDeflateRawStream()) {
-        _hasDeflateRawStream = false;
-      } else {
-        new DecompressionStream("deflate-raw");
-        _hasDeflateRawStream = true;
-      }
-    } catch (_) {
-      _hasDeflateRawStream = false;
-    }
-    return _hasDeflateRawStream;
-  }
-
+  // Bound the output while reading, including when the index understates
+  // the decompressed size. One contiguous buffer also serves every GOP slot.
   async function inflateRawBounded(compBytes, expectedRawLen, maxRawBytes) {
     if (expectedRawLen > maxRawBytes) {
       throw new Error(`raw_len ${expectedRawLen} exceeds maxFrameRawBytes ${maxRawBytes}`);
     }
-    // Browser path: DecompressionStream('deflate-raw')
-    if (supportsDeflateRawStream()) {
-      const ds = new DecompressionStream("deflate-raw");
-      const writer = ds.writable.getWriter();
-      const writePromise = writer.write(compBytes).then(() => writer.close());
-      const reader = ds.readable.getReader();
-      const chunks = [];
-      let total = 0;
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          total += value.byteLength;
-          if (total > maxRawBytes || total > expectedRawLen) {
-            await reader.cancel();
-            throw new Error(`Decompressed frame size exceeds expected ${expectedRawLen}`);
-          }
-          chunks.push(value);
-        }
-      } finally {
-        await writePromise.catch(() => {});
+    const stream = new Blob([compBytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    const reader = stream.getReader();
+    const out = new Uint8Array(expectedRawLen);
+    let total = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > out.length - total) {
+        await reader.cancel();
+        throw new Error(`Decompressed size exceeds expected raw_len ${expectedRawLen}`);
       }
-      if (total !== expectedRawLen) {
-        throw new Error(`Decompressed size ${total} !== expected raw_len ${expectedRawLen}`);
-      }
-      const out = new Uint8Array(total);
-      let off = 0;
-      for (const ch of chunks) {
-        out.set(ch, off);
-        off += ch.byteLength;
-      }
-      return out;
+      out.set(value, total);
+      total += value.byteLength;
     }
-    // Zero-dependency pure-JS RFC 1951 fallback (works in sandboxed iframes, file://, older browsers, and Node)
-    return inflateRawPureJs(compBytes, expectedRawLen, maxRawBytes);
+    if (total !== expectedRawLen) {
+      throw new Error(`Decompressed size ${total} !== expected raw_len ${expectedRawLen}`);
+    }
+    return out;
   }
 
   class MdvaDocument {
@@ -1381,14 +1146,6 @@
     return pos === out.length ? out : out.subarray(0, pos);
   }
 
-  function decodeBase64(b64) {
-    const clean = b64.replace(/\s+/g, "");
-    const bin = atob(clean);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
   async function bootBrowserPlayer() {
     const canvas = document.getElementById("mdva-canvas");
     const statusEl = document.getElementById("mdva-status");
@@ -1402,9 +1159,7 @@
 
     let doc;
     try {
-      const rawText = dataEl.textContent || "";
-      const bytes = dataEl.type === "application/x-mdva-base122" ? decodeBase122(rawText) : decodeBase64(rawText);
-      doc = new MdvaDocument(bytes);
+      doc = new MdvaDocument(decodeBase122(dataEl.textContent || ""));
     } catch (err) {
       statusEl.textContent = `MDVA decode error: ${err.message}`;
       return;
@@ -1600,7 +1355,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { sampleBatch, resolveSamples, MdvaDocument, crc32Ieee, inflateRawPureJs, decodeBase122, DEFAULT_LIMITS };
+    module.exports = { sampleBatch, resolveSamples, MdvaDocument, crc32Ieee, decodeBase122, DEFAULT_LIMITS };
   } else {
     globalScope.MdvaPlayer = { MdvaDocument, renderFrameToCanvas2D, bootBrowserPlayer };
     if (typeof document !== "undefined") {

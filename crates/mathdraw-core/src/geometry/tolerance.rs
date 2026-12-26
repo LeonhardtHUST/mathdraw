@@ -199,8 +199,11 @@ impl ScreenTolerancePt {
     /// Bounds on off-clip colour support, in physical PostScript points.
     pub const GOURAUD_BLEED_PT: f64 = 0.5;
     pub const GOURAUD_MIN_BLEED_PT: f64 = 1.0 / 16.0;
-    /// Integer grid for vector clips. Powers of two round-trip through PDF matrices.
-    pub const PDF_CLIP_GRID_PER_PT: f64 = 2048.0;
+    /// Minimum outward projection and maximum chord error in units of local support width.
+    pub(crate) const RIM_MIN_PROJECTION: f64 = 0.5;
+    pub(crate) const RIM_CHORD_ERROR: f64 = 0.25;
+    /// Integer grid for projected paths. Powers of two round-trip through PDF matrices.
+    pub const PDF_PATH_GRID_PER_PT: f64 = 2048.0;
     pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;
     pub(crate) const SPIKE_PRUNE_PT: f64 = 1e-4;
     pub(crate) const OVERLAP_AREA_PT2: f64 = 1e-10;
@@ -256,6 +259,8 @@ pub mod transform {
     pub const RDO_CHORD_LEN_SQ_MIN: f64 = 1e-12;
     pub const RDO_TANGENT_LEN_MIN: f64 = 1e-6;
     pub const RDO_FIT_DET_MIN: f64 = 1e-12;
-    pub const VIS2D_MIN_AREA_PT2: f64 = 1e-4;
-    pub const VIS2D_EDGE_EPS: f64 = 1e-9;
+    /// Maximum spread at a shared corner, relative to the narrowest scalar band.
+    pub const ISO_SAMPLE_SPREAD: f64 = 0.5;
+    /// Use at most one eighth of a quantization step for each offset.
+    pub const ISO_CLOSING_FRACTION: f64 = 0.125;
 }

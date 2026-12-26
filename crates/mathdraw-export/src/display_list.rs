@@ -440,12 +440,14 @@ fn lower_sheet_tris<S: DisplaySink>(
     if tris.is_empty() {
         return Ok(());
     }
-    let clip_path = clip_contours_to_path(clip_contours, xf);
-    let has_clip = !clip_path.is_empty();
+    // A sheet already fills its own projected domain. Only boundary
+    // strokes can paint outside it. Explicit overlay clips are separate.
+    let edge_ink = mesh_edge.filter(|_| !edges.is_empty());
+    let has_clip = edge_ink.is_some() && !clip_contours.is_empty();
     let grouped = per_sheet && alpha < 1.0;
 
     if has_clip {
-        sink.push_clip(DisplayFillRule::EvenOdd, &clip_path)?;
+        sink.push_clip(DisplayFillRule::EvenOdd, &clip_contours_to_path(clip_contours, xf))?;
     }
     if grouped {
         sink.push_group(alpha)?;
@@ -461,13 +463,10 @@ fn lower_sheet_tris<S: DisplaySink>(
     }
     sink.tri_batch(&batch)?;
 
-    if let Some(edge) = mesh_edge {
-        if !edges.is_empty() {
-            let st = DisplayStroke::from_style(edge.style());
-            let lines: Vec<Vec<[f64; 2]>> =
-                edges.iter().map(|e| vec![xf.pt(e.a.x, e.a.y), xf.pt(e.b.x, e.b.y)]).collect();
-            sink.polyline_batch(&st, 0.0, &lines)?;
-        }
+    if let Some(edge) = edge_ink {
+        let st = DisplayStroke::from_style(edge.style());
+        let lines: Vec<Vec<[f64; 2]>> = edges.iter().map(|e| vec![xf.pt(e.a.x, e.a.y), xf.pt(e.b.x, e.b.y)]).collect();
+        sink.polyline_batch(&st, 0.0, &lines)?;
     }
 
     if grouped {

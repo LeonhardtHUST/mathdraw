@@ -502,7 +502,7 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         let ops = page_ops(&pdf);
         assert_eq!(ops.matches("W*\nn\n").count(), 2, "one outer clip and one internal boundary: {ops}");
         let (background, foreground) = ops.split_once("/SH0 sh").unwrap();
-        let grid = mathdraw_core::ScreenTolerancePt::PDF_CLIP_GRID_PER_PT as i64;
+        let grid = mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT as i64;
         let point = |x: i64, y: i64| format!("{} {} ", x * grid, y * grid);
         assert!(background.contains(&point(180, 180)));
         for (x, y) in [(25, 37), (158, 45), (90, 135)] {

@@ -405,6 +405,10 @@ pub fn append_fitted_2d(path: &mut Vec<PathCmd>, pts: &[V], closed: bool, prof: 
         }
     }
     if closed {
+        // Close supplies the final straight edge. A closing cubic carries shape.
+        if matches!(path.last(), Some(PathCmd::LineTo { x, y }) if (*x, *y) == (q0.x, q0.y)) {
+            path.pop();
+        }
         path.push(PathCmd::Close);
     }
 }

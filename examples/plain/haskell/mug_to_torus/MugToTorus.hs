@@ -38,16 +38,11 @@ washVertexColor sc rightV upV eyeV p =
 
 ellipseCmds :: Double -> Double -> Double -> Double -> [PathCmd]
 ellipseCmds cx cy rx ry =
-  case pts of
-    []     -> []
-    (p:ps) -> MoveTo p : map LineTo ps ++ [ClosePath]
-  where
-    n = 36 :: Int
-    pts =
-      [ let a = 2 * pi * fromIntegral i / fromIntegral n
-        in (cx + rx * cos a, cy + ry * sin a)
-      | i <- [0 .. n - 1]
-      ]
+  [ MoveTo (cx + rx, cy)
+  , ArcTo rx ry 0 False True (cx - rx, cy)
+  , ArcTo rx ry 0 False True (cx + rx, cy)
+  , ClosePath
+  ]
 
 shadowLayer :: Double -> Overlay2DLayer
 shadowLayer b = overlayFromPaths
@@ -75,10 +70,11 @@ frame useRdo baseMesh t = do
   if useRdo
     then do
       shadowBox <- renderOverlay vp (shadowLayer b)
-      mugBox    <- transformBox (transformCompact { btTriMode = TriIsoBands (IsoBandSpec 16 0.88 ChannelLuminance 1.5 rdoWash) }) rawMain
+      mugBox    <- transformBox (transformCompact { btTriMode = TriIsoBands (IsoBandSpec 16 0.88 ChannelLuminance 1.5 wash) }) rawMain
       stackBoxes [shadowBox, mugBox]
     else pure rawMain
   where
+    wash = RdoProfile 0.9 1.0 0.045
     m = ease 0.09 0.435 t - ease 0.55 0.895 t
     b = ease 0.30 1 m
     (vertices, _, curves) = geometry (ease 0 0.48 m) b
@@ -112,7 +108,7 @@ main = do
     ["compact"] -> pure (30,300,"review/mug-haskell","compact",True,False)
     _ -> die "usage: mug [full|raw|sample|compact]"
   createDirectoryIfMissing True dir
-  let spec = (animSpecCompact fps) { mdvaCoordScale = 8, mdvaBackground = rgb 0.975 0.966 0.935 }
+  let spec = (animSpecCompact fps) { mdvaCoordScale = 2, mdvaBackground = rgb 0.975 0.966 0.935 }
   if alsoStatic
     then do
       sock <- daemonSocketFromEnv

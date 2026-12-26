@@ -6,6 +6,7 @@ use glam::DVec2;
 use i_overlay::core::fill_rule::FillRule as IoFillRule;
 use i_overlay::core::overlay_rule::OverlayRule as IoOverlayRule;
 use i_overlay::float::overlay::FloatOverlay;
+use i_overlay::mesh::float::{outline::offset::OutlineOffset, style::OutlineStyle};
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::tolerance::region2 as tol;
@@ -355,12 +356,17 @@ fn flatten_path_to_rings(cmds: &[PathCmd], flatten: AssetFlattenSpec, scale: f64
     rings
 }
 
-/// Computes the regularized 2D boolean union of raw polygon rings (eliminating T-junctions and internal edges).
-pub fn union_rings_2d(rings: &[Vec<[f64; 2]>]) -> Region2Data {
-    regularize_rings(rings, FillRule::NonZero)
+pub(crate) fn regularize_rings(rings: &[Vec<[f64; 2]>], fill_rule: FillRule) -> Region2Data {
+    resolve_rings(rings, fill_rule, 0.)
 }
 
-pub(crate) fn regularize_rings(rings: &[Vec<[f64; 2]>], fill_rule: FillRule) -> Region2Data {
+/// Union of consistently wound polygons, closing gaps below the sampling
+/// resolution with an outward and an inward offset of the same radius.
+pub fn union_rings_2d(rings: &[Vec<[f64; 2]>], radius: f64) -> Region2Data {
+    resolve_rings(rings, FillRule::NonZero, radius)
+}
+
+fn resolve_rings(rings: &[Vec<[f64; 2]>], fill_rule: FillRule, radius: f64) -> Region2Data {
     let Some((lo, hi)) = bounds_of_rings(rings.iter().map(Vec::as_slice)) else {
         return Region2Data::empty();
     };
@@ -368,7 +374,10 @@ pub(crate) fn regularize_rings(rings: &[Vec<[f64; 2]>], fill_rule: FillRule) -> 
     let scale = (hi[0] - lo[0]).hypot(hi[1] - lo[1]).max(1.0);
     let shifted = shift_rings(rings, origin);
     let refs: Vec<&[[f64; 2]]> = shifted.iter().map(Vec::as_slice).collect();
-    let shapes = FloatOverlay::with_subj(&refs).overlay(IoOverlayRule::Subject, to_io_fill(fill_rule));
+    let mut shapes = FloatOverlay::with_subj(&refs).overlay(IoOverlayRule::Subject, to_io_fill(fill_rule));
+    if radius > 0. && !shapes.is_empty() {
+        shapes = shapes.outline(&OutlineStyle::new(radius)).outline(&OutlineStyle::new(-radius));
+    }
     shapes_to_region2(shapes, origin, scale)
 }
 

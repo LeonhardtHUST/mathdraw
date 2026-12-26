@@ -106,6 +106,19 @@ def check_mp4(path: Path, frames: int) -> None:
         raise ValueError(f"Unexpected MP4 frame count for {path}: got {got}, expected {frames}")
 
 
+def check_mug_sizes(directory: Path) -> None:
+    """Compare the complete sample files, including the standalone player."""
+    over = []
+    for ext in ("mdva", "html"):
+        hs = (directory / "haskell-mug" / f"sample.{ext}").stat().st_size
+        rs = (directory / "rust-mug" / f"mug.{ext}").stat().st_size
+        print(f"Mug {ext.upper()}: Haskell {hs} B, Rust {rs} B ({hs / rs - 1:+.2%})")
+        if 5 * hs > 9 * rs:
+            over.append(ext)
+    if over:
+        raise ValueError(f"Mug sample exceeds 180% of the Rust size for {', '.join(over)}")
+
+
 def build_haskell_animation(root: Path, job: Animation, env: dict, run_cmd, direct: bool) -> Path:
     source = root / job.source
     cache = root / ".build_demos_cache/animations" / job.name
@@ -148,8 +161,11 @@ def render_animation(root: Path, job: Animation, profile: str, cmd, env: dict, r
                 raise RuntimeError(f"{job.name}: expected {count} {ext} files")
         mdva_path = next(p for p in files if p.suffix == ".mdva")
         check_animation(mdva_path, frames, fps)
-        if verify_player and shutil.which("node"):
-            run_cmd(["node", str(root / "scripts/audits/check_animation.js"), str(mdva_path)], work, env, job.name)
+        if verify_player:
+            audit = ["node", str(root / "scripts/audits/check_animation.js")]
+            if job.name == "haskell-mug" and profile == "sample":
+                audit.append("--mug-effects")
+            run_cmd([*audit, str(mdva_path)], work, env, job.name)
         for path in files:
             check_file(path)
         for path in files:
