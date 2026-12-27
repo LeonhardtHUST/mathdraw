@@ -10,6 +10,7 @@ parry3d-f64.workspace = true
 earcutr.workspace = true
 serde.workspace = true
 i_overlay.workspace = true
+spade.workspace = true
 manifold-rust.workspace = true
 usvg.workspace = true
 hayro-svg.workspace = true

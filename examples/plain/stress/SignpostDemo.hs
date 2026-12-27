@@ -23,9 +23,9 @@ orthoCamera :: Pt3 -> Pt3 -> Double -> CameraSpec
 orthoCamera eye tgt halfH =
   defaultCamera { camEye = eye, camTarget = tgt } |> withOrtho halfH
 
-curve3dNode :: StrokeStyle -> Maybe StrokeStyle -> Bool -> [CurveMarker] -> [Pt3] -> Scene3D
-curve3dNode vis hid eng mks pts =
-  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid eng Nothing mks] }
+curve3dNode :: StrokeStyle -> Maybe HiddenStroke -> [CurveMarker] -> [Pt3] -> Scene3D
+curve3dNode vis hid mks pts =
+  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid Nothing mks] }
 
 circlePath2d :: Double -> Double -> Double -> Int -> [PathCmd]
 circlePath2d cx cy r n =
@@ -132,8 +132,8 @@ buildLeftPanel external = do
   diagram <- renderScene leftView (Viewport vpW vpH) (overlayNode ov)
   pure (diagram, externalMath 0 xy (0.398505, 1.564119) "d_i")
 
-buildRightPanel :: Bool -> Bool -> Draw (Box2D, TexLabel)
-buildRightPanel engineering external = do
+buildRightPanel :: (StrokeStyle -> HiddenStroke) -> Bool -> Draw (Box2D, TexLabel)
+buildRightPanel place external = do
   -- 1. True 3D Solid Primitives (no manual 2D face splitting)
   fixedSupport <- meshCylinder defaultCylinder
     { cylRadius = 0.50
@@ -184,17 +184,17 @@ buildRightPanel engineering external = do
       axisPen  = strokeSolid axisCol 0.55
       axisHead = CurveMarker 1.0 (ConeMarker3D 0.06 0.21 axisCol ConeAlignChord)
 
-      xAxis = curve3dNode axisPen Nothing False [axisHead] [(0.0, 0.0, 0.0), (6.0, 0.0, 0.0)]
-      yAxis = curve3dNode axisPen Nothing False [axisHead] [(0.0, 0.0, 0.0), (0.0, 6.0, 0.0)]
-      zAxis = curve3dNode axisPen (Just (strokeDashed axisCol 0.55 3.0 2.5)) engineering [axisHead]
+      xAxis = curve3dNode axisPen Nothing [axisHead] [(0.0, 0.0, 0.0), (6.0, 0.0, 0.0)]
+      yAxis = curve3dNode axisPen Nothing [axisHead] [(0.0, 0.0, 0.0), (0.0, 6.0, 0.0)]
+      zAxis = curve3dNode axisPen (Just (place (strokeDashed axisCol 0.55 3.0 2.5))) [axisHead]
                 [(0.0, 0.0, 0.0), (0.0, 0.0, 6.0)]
 
   -- 3. Point Loads F_z1 and F_y1 (ultra thick black arrows)
   let blk      = rgb 0.04 0.04 0.05
       loadPen  = strokeSolid blk 1.85
       loadHead = CurveMarker 1.0 (ConeMarker3D 0.095 0.30 blk ConeAlignChord)
-      fz1Arrow = curve3dNode loadPen Nothing False [loadHead] [(0.0, -0.30, 4.0), (0.0, -0.30, 2.75)]
-      fy1Arrow = curve3dNode loadPen Nothing False [loadHead] [(2.0, -2.45, 4.5), (2.0, -0.26, 4.5)]
+      fz1Arrow = curve3dNode loadPen Nothing [loadHead] [(0.0, -0.30, 4.0), (0.0, -0.30, 2.75)]
+      fy1Arrow = curve3dNode loadPen Nothing [loadHead] [(2.0, -2.45, 4.5), (2.0, -0.26, 4.5)]
 
   -- 4. Distributed Wind Load w_x (19 horizontal arrows, z = 0.50 .. 5.00 step 0.25)
   let thinPen  = strokeSolid blk 0.55
@@ -204,7 +204,7 @@ buildRightPanel engineering external = do
       wxArrows =
         [ let xEnd = if z >= 4.0 then -0.26 else -0.21
               xStart = -2.0 * z / 5.0 - 0.20
-          in curve3dNode thinPen Nothing False [smallHd] [(xStart, 0.0, z), (xEnd, 0.0, z)]
+          in curve3dNode thinPen Nothing [smallHd] [(xStart, 0.0, z), (xEnd, 0.0, z)]
         | z <- wxZs
         ]
 
@@ -212,13 +212,13 @@ buildRightPanel engineering external = do
   let wzEnv    = seg3d thinPen Nothing (0.0, 0.0, 5.5) (4.0, 0.0, 5.5)
       wzXs     = [0.25 * fromIntegral i | i <- [0 .. 16 :: Int]]
       wzArrows =
-        [ curve3dNode thinPen Nothing False [smallHd] [(x, 0.0, 5.5), (x, 0.0, 5.0)]
+        [ curve3dNode thinPen Nothing [smallHd] [(x, 0.0, 5.5), (x, 0.0, 5.0)]
         | x <- wzXs
         ]
 
   -- 6. Dimension Lines & Extension Lines (h_1, h_2, b_2, x_1, z_1)
   let dimHd = ConeMarker3D 0.048 0.17 blk ConeAlignChord
-      dim2 a b = curve3dNode thinPen Nothing False [CurveMarker 0.0 dimHd, CurveMarker 1.0 dimHd] [a, b]
+      dim2 a b = curve3dNode thinPen Nothing [CurveMarker 0.0 dimHd, CurveMarker 1.0 dimHd] [a, b]
 
       extH1 = seg3d thinPen Nothing (4.05, 0.0, 4.0) (5.05, 0.0, 4.0)
       extH2 = seg3d thinPen Nothing (4.05, 0.0, 5.0) (5.05, 0.0, 5.0)
@@ -291,14 +291,14 @@ buildRightPanel engineering external = do
     Just (x, y) ->
       pure (diagram, externalMath 1 (x + fst fzOffset, y + snd fzOffset) (0.378580, 1.564119) fzFormula)
 
-panels :: Bool -> Bool -> Draw (Box2D, [TexLabel])
-panels engineering external = do
+panels :: (StrokeStyle -> HiddenStroke) -> Bool -> Draw (Box2D, [TexLabel])
+panels place external = do
   (leftP, leftLabel) <- buildLeftPanel external
-  (rightP, rightLabel) <- buildRightPanel engineering external
+  (rightP, rightLabel) <- buildRightPanel place external
   pure (hcat [leftP, rightP], [leftLabel, rightLabel])
 
-buildScene :: Bool -> Draw Box2D
-buildScene engineering = fmap fst (panels engineering False)
+buildScene :: (StrokeStyle -> HiddenStroke) -> Draw Box2D
+buildScene place = fmap fst (panels place False)
 
 mkLatexArrow :: Double -> Double -> Color -> Draw MarkerKind
 mkLatexArrow wPt hPt col = do
@@ -334,7 +334,7 @@ adaptiveEndMarker cam vp minPt (base, tip) normal fallback pen pts = do
         (Just (x0, y0), Just (x1, y1))
           | sqrt ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) >= minPt -> normal
         _ -> fallback
-  pure (curve3dNode pen Nothing False [CurveMarker 1.0 chosen] pts)
+  pure (curve3dNode pen Nothing [CurveMarker 1.0 chosen] pts)
 
 -- Compare geometric cones with an opt-in projected-length fallback.
 markerProof :: Draw Box2D

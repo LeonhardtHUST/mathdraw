@@ -75,8 +75,12 @@ fn build_benchmark_scene(material: MaterialSpec) -> Scene3D {
         visible_stroke: StrokeStyle::solid(ColorRgba::new(0.80, 0.12, 0.18, 1.0), 1.55),
         vertex_colors: None,
         markers: Vec::new(),
-        hidden_stroke: Some(StrokeStyle::dashed(ColorRgba::new(0.80, 0.12, 0.18, 0.42), 1.10, 3.0, 2.2)),
-        engineering_lines: false,
+        hidden_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(
+            ColorRgba::new(0.80, 0.12, 0.18, 0.42),
+            1.10,
+            3.0,
+            2.2,
+        ))),
     };
 
     let sil_stroke = Some(StrokeStyle::solid(ColorRgba::new(0.14, 0.18, 0.24, 0.90), 0.75));

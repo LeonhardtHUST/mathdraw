@@ -314,17 +314,17 @@ solidAt (Transform3D m) mat sil (Shape3D build) = Item3D $ do
 
 line3d :: C.StrokeStyle -> C.Curve3D -> Item3D
 line3d vis crv = Item3D $
-  pure (mempty { C.sceneCurves = [C.CurveNode crv vis Nothing False Nothing []] })
+  pure (mempty { C.sceneCurves = [C.CurveNode crv vis Nothing Nothing []] })
 
 line3dHidden :: C.StrokeStyle -> C.StrokeStyle -> C.Curve3D -> Item3D
 line3dHidden vis hid crv = Item3D $
-  pure (mempty { C.sceneCurves = [C.CurveNode crv vis (Just hid) False Nothing []] })
+  pure (mempty { C.sceneCurves = [C.CurveNode crv vis (Just (C.InScene hid)) Nothing []] })
 
 -- 3D curve with a cone arrowhead at its endpoint (t = 1.0).
 arrow3d :: C.Color -> Double -> Double -> Double -> C.Curve3D -> Item3D
 arrow3d col widthPt coneRadius coneLength crv = Item3D $
   let marker = C.CurveMarker 1.0 (C.ConeMarker3D coneRadius coneLength col C.ConeAlignChord)
-      node = C.CurveNode crv (strokeOf col widthPt) Nothing False Nothing [marker]
+      node = C.CurveNode crv (strokeOf col widthPt) Nothing Nothing [marker]
   in pure (mempty { C.sceneCurves = [node] })
 
 decal3d :: C.Draw C.Wrapped3D -> Item3D

@@ -18,9 +18,9 @@ withAlphaStroke a s = s { strokeColor = withAlpha a (strokeColor s) }
 saddleFn :: Dual -> Dual -> (Dual, Dual, Dual)
 saddleFn u v = (u, v, u * v)
 
-curveScene :: StrokeStyle -> Maybe StrokeStyle -> [CurveMarker] -> Curve3D -> Scene3D
+curveScene :: StrokeStyle -> Maybe HiddenStroke -> [CurveMarker] -> Curve3D -> Scene3D
 curveScene vis hid mks geom =
-  mempty { sceneCurves = [CurveNode geom vis hid False Nothing mks] }
+  mempty { sceneCurves = [CurveNode geom vis hid Nothing mks] }
 
 -- Exact normal section curve C_k = Pi_k \cap {z = x * y} through p0.
 normalSectionCurve :: Pt3 -> Vec3 -> Vec3 -> Curve3D
@@ -73,7 +73,7 @@ cubeEdges st =
         , ((-1, 1,-1), (-1, 1, 1))
         ]
       hid = withAlphaStroke 0.45 st
-  in mconcat [seg3d st (Just hid) a b | (a, b) <- corners]
+  in mconcat [seg3d st (Just (InScene hid)) a b | (a, b) <- corners]
 
 -- Axis tick marks along the 3 labeled cube edges.
 axisTicks :: StrokeStyle -> Scene3D
@@ -98,7 +98,7 @@ saddleGrid st =
       uLines = [((c, -1.0, -c), (c, 1.0, c)) | c <- coords]
       vLines = [((-1.0, c, -c), (1.0, c, c)) | c <- coords]
       hid = withAlphaStroke 0.18 st
-  in mconcat [seg3d st (Just hid) a b | (a, b) <- uLines ++ vLines]
+  in mconcat [seg3d st (Just (InScene hid)) a b | (a, b) <- uLines ++ vLines]
 
 mkTexLabel :: Pt3 -> String -> Double -> Color -> Draw Scene3D
 mkTexLabel pos tex hPt col = do

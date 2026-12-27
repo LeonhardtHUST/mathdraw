@@ -642,7 +642,7 @@ fn hidden_vertical_crease_behind_top_cap_does_not_leak_visible_stub() {
     front_corners.retain(|p| (p[1] - min_y).abs() < 1e-3);
     assert!(!front_corners.is_empty());
 
-    let strokes: Vec<_> = proj.meshes.iter().flat_map(|m| &m.smooth_silhouettes).collect();
+    let strokes: Vec<_> = proj.outlines.iter().flat_map(|o| &o.paths).collect();
     assert!(!strokes.is_empty(), "visible outlines must not disappear");
     let mut leaked = 0usize;
     for [cx, cy] in front_corners {

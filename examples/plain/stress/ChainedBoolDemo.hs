@@ -307,7 +307,7 @@ buildPanel headingText stampText bodyCol accentCol decalHost solidMesh bandAsset
         }
       sil = SilhouetteSpec
         (Just (StrokeStyle (rgb 0.09 0.13 0.20) 0.45 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (withAlpha 0.70 goldInk) 0.35 [1.8, 1.5] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (withAlpha 0.70 goldInk) 0.35 [1.8, 1.5] JoinRound CapRound 4)))
       cam = CameraSpec
         { camEye             = (5.4, -4.4, 3.0)
         , camTarget          = (0.0, 0.0, -0.05)

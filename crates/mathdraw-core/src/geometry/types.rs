@@ -169,6 +169,22 @@ pub struct StrokeStyle {
     pub miter_limit: f32,
 }
 
+/// Where a classified hidden line receives its own pen.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "placement", content = "stroke", deny_unknown_fields)]
+pub enum HiddenStroke {
+    InScene(StrokeStyle),
+    AboveFills(StrokeStyle),
+}
+
+impl HiddenStroke {
+    pub fn style(&self) -> &StrokeStyle {
+        match self {
+            Self::InScene(pen) | Self::AboveFills(pen) => pen,
+        }
+    }
+}
+
 impl StrokeStyle {
     /// Shared SVG attributes for native paths and vector asset construction.
     pub fn svg_pen_attrs(&self) -> String {

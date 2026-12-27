@@ -10,7 +10,7 @@ import subprocess
 
 import msgpack
 
-CORE_RPC_VERSION = 12
+CORE_RPC_VERSION = 13
 CAS_PROTOCOL_VERSION = 2
 
 

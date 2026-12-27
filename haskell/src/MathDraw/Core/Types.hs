@@ -204,9 +204,13 @@ data BoolSpec = BoolSpec
   , boolCreaseAngleDeg :: Double
   } deriving (Show, Eq)
 
+-- | Placement of a hidden curve or silhouette segment relative to surface fills.
+data HiddenStroke = InScene StrokeStyle | AboveFills StrokeStyle
+  deriving (Show, Eq)
+
 data SilhouetteSpec = SilhouetteSpec
   { visibleOutline :: Maybe StrokeStyle
-  , hiddenOutline  :: Maybe StrokeStyle
+  , hiddenOutline  :: Maybe HiddenStroke
   } deriving (Show, Eq)
 
 data AssetFlattenSpec = AssetFlattenSpec
@@ -486,8 +490,7 @@ data MeshNode = MeshNode
 data CurveNode = CurveNode
   { curveGeometry    :: Curve3D
   , curveVisible     :: StrokeStyle
-  , curveHidden      :: Maybe StrokeStyle
-  , curveEngineering :: Bool
+  , curveHidden      :: Maybe HiddenStroke
   , curveColors      :: Maybe [Color]
   , curveMarkers     :: [CurveMarker]
   } deriving (Show, Eq)

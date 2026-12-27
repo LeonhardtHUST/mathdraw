@@ -82,9 +82,9 @@ vNorm (a, b, c) =
   let len = sqrt (a * a + b * b + c * c)
   in if len > 1.0e-12 then (a / len, b / len, c / len) else (0.0, 0.0, 1.0)
 
-curveScene :: StrokeStyle -> Maybe StrokeStyle -> [CurveMarker] -> Curve3D -> Scene3D
+curveScene :: StrokeStyle -> Maybe HiddenStroke -> [CurveMarker] -> Curve3D -> Scene3D
 curveScene vis hid mks geom =
-  mempty { sceneCurves = [CurveNode geom vis hid False Nothing mks] }
+  mempty { sceneCurves = [CurveNode geom vis hid Nothing mks] }
 
 segment3d :: Pt3 -> Pt3 -> Curve3D
 segment3d a b = Curve3D [a, b] []
@@ -140,7 +140,7 @@ cubeEdges st =
         , ((-1, 1,-1), (-1, 1, 1))
         ]
       hid = withAlphaStroke 0.45 st
-  in foldl' (<>) mempty [curveScene st (Just hid) [] (segment3d a b) | (a, b) <- corners]
+  in foldl' (<>) mempty [curveScene st (Just (InScene hid)) [] (segment3d a b) | (a, b) <- corners]
 
 -- Axis tick marks along the 3 labeled cube edges.
 axisTicks :: StrokeStyle -> Scene3D
@@ -165,7 +165,7 @@ saddleGrid st =
       uLines = [segment3d (c, -1.0, -c) (c, 1.0, c) | c <- coords]
       vLines = [segment3d (-1.0, c, -c) (1.0, c, c) | c <- coords]
       hid = withAlphaStroke 0.18 st
-  in foldl' (<>) mempty [curveScene st (Just hid) [] seg | seg <- uLines ++ vLines]
+  in foldl' (<>) mempty [curveScene st (Just (InScene hid)) [] seg | seg <- uLines ++ vLines]
 
 sampleDualSurface
   :: (Dual -> Dual -> (Dual, Dual, Dual))

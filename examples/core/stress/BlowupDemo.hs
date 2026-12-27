@@ -63,9 +63,9 @@ projPt r v =
   let (x, y, _) = blowupPt r v
   in (x, y, baseZ)
 
-poly3d :: StrokeStyle -> Maybe StrokeStyle -> [Pt3] -> Scene3D
+poly3d :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
 poly3d vis hid pts =
-  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid False Nothing []] }
+  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid Nothing []] }
 
 sampleNumSurface
   :: (Double -> Double -> Pt3)
@@ -148,20 +148,20 @@ buildScene native = do
       -- Constant-u curves (skip u = 0 which is drawn separately as the thick exceptional divisor)
       uCurves =
         [ let pts = [blowupPt u (vMin + (vMax - vMin) * fromIntegral k / 64.0) | k <- [0 .. 64 :: Int]]
-          in poly3d meshVis (Just meshHid) pts
+          in poly3d meshVis (Just (InScene meshHid)) pts
         | u <- uVals, abs u > 1.0e-6
         ]
       -- Constant-v rulings (straight lines in 3D, exactly on the surface)
       vCurves =
         [ let pts = [blowupPt (-rMax + 2.0 * rMax * fromIntegral k / 32.0) v | k <- [0 .. 32 :: Int]]
-          in poly3d meshVis (Just meshHid) pts
+          in poly3d meshVis (Just (InScene meshHid)) pts
         | v <- vVals
         ]
 
   -- 3. Exceptional divisor along u = 0 (single unified segment, no manual split)
   let excPts = [blowupPt 0.0 (vMin + (vMax - vMin) * fromIntegral k / 48.0) | k <- [0 .. 48 :: Int]]
       excNode = poly3d (strokeSolid (rgb 0.16 0.16 0.18) 1.05)
-                       (Just (strokeSolid (Color 0.16 0.16 0.18 0.55) 1.05))
+                       (Just (InScene (strokeSolid (Color 0.16 0.16 0.18 0.55) 1.05)))
                        excPts
 
   -- 4. Projection arrow \pi_1 from bottomPoint - 0.6*Z down to planeCenter + 0.6*Z
@@ -175,7 +175,6 @@ buildScene native = do
                 (Curve3D [(0.0, 0.0, zTop), (0.0, 0.0, zBot)] [])
                 arrowPen
                 Nothing
-                False
                 Nothing
                 [CurveMarker 1.0 arrow]
             ]

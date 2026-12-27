@@ -537,12 +537,12 @@ mod tests {
 
     #[test]
     fn transparent_sheet_has_one_domain_and_keeps_clipped_edge_ink() {
-        use mathdraw_core::{clip_contour::GouraudMesh, MeshEdge};
+        use mathdraw_core::{clip_contour::outline, MeshEdge};
         let mut scene = sphere_scene(0.52);
         let mesh = &mut scene.meshes[0];
         mesh.material.transparency = TransparencyMode::PerSheetGroup;
-        mesh.front_clip_contours = GouraudMesh::new(mesh.front_tris.clone()).unwrap().clip;
-        mesh.back_clip_contours = GouraudMesh::new(mesh.back_tris.clone()).unwrap().clip;
+        mesh.front_clip_contours = outline(&mesh.front_tris);
+        mesh.back_clip_contours = outline(&mesh.back_tris);
         assert!(!mesh.front_clip_contours.is_empty());
         let spec = BoxTransformSpec {
             tri_mode: TriVectorizeMode::IsoBands(IsoBandSpec {
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(count(&scene), 0, "the first band already owns the sheet boundary");
         let mesh = &mut scene.meshes[0];
         let [a, b, _] = mesh.front_tris[0].p;
-        mesh.front_mesh_edges.push(mathdraw_core::scene::ProjectedEdge2D { source_face: 0, a, b, depth: 0. });
+        mesh.front_mesh_edges.push(mathdraw_core::scene::ProjectedEdge2D { source_face: 0, a, b, depth_key: [0.; 2] });
         mesh.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
         assert_eq!(count(&scene), 1, "edge strokes extend outside the triangles");
     }
@@ -742,7 +742,6 @@ mod tests {
             points: pts,
             visible_stroke: st,
             hidden_stroke: None,
-            engineering_lines: false,
             vertex_colors: None,
             markers: vec![],
         };

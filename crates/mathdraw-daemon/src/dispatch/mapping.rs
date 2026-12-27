@@ -123,7 +123,6 @@ fn resolve_items(
                     points: c.points.iter().copied().map(DVec3::from_array).collect(),
                     visible_stroke: c.visible_stroke.clone(),
                     hidden_stroke: None,
-                    engineering_lines: false,
                     vertex_colors: c.vertex_colors.clone(),
                     markers: vec![],
                 };

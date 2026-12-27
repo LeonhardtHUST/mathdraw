@@ -203,7 +203,7 @@ buildSugarBox = do
         , matSpecular  = 0.04
         }
       wallEdge = strokeSolid (rgb 0.18 0.10 0.04) 0.85
-      wallEdgeHid = Just (strokeSolid (withAlpha 0.28 (rgb 0.24 0.15 0.06)) 0.50)
+      wallEdgeHid = Just (InScene (strokeSolid (withAlpha 0.28 (rgb 0.24 0.15 0.06)) 0.50))
 
       -- Explicit crisp edges of the open-top box
       boxCorners =
@@ -222,7 +222,7 @@ buildSugarBox = do
         ]
       boxEdgeNodes = mempty
         { sceneCurves =
-            [ CurveNode (Curve3D [p, q] []) wallEdge wallEdgeHid False Nothing []
+            [ CurveNode (Curve3D [p, q] []) wallEdge wallEdgeHid Nothing []
             | (p, q) <- boxCorners
             ]
         }

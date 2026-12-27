@@ -1,8 +1,8 @@
-# MathDraw Core Primitives Reference (Core / Protocol v12)
+# MathDraw Core Primitives Reference (Core / Protocol v13)
 
 > 中文版：[`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)
 
-`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v12).
+`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v13).
 
 ## 1. Architecture & Module Surface
 
@@ -93,7 +93,7 @@ wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
 
-- `runMathDraw` connects to the Unix socket and performs the Protocol v12 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
+- `runMathDraw` connects to the Unix socket and performs the Protocol v13 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
 - `withScope` brackets a lexical resource scope. `ReleaseAll` releases its references. `TransferToParent` selects references from the successful result and atomically transfers them one level outward. Invalid or expired references fail with `INVALID_HANDLE` even if the payload still resides in the LRU.
 - `boxResources` extracts panel references from a layout tree. For example, `withScope (TransferToParent boxResources) buildFigure` lets the caller export the resulting box. `meshResource`, `regionResource`, `assetResource`, `pdfDocResource`, `glyphRunResource` (Section 2.5), `wrappedResource`, and `preparedResource` are pure reference accessors.
 - `drawError`: Short-circuits `Draw` locally with a structured `DrawError`.
@@ -243,10 +243,14 @@ strutY :: Double -> Box2D
 - `MeshNode` uses `nodeMesh`, `nodeTransform`, `nodeMaterial`, `nodeSilhouette`.
   - `MaterialSpec` supports `matBackColor :: Maybe Color` (distinct back-face tint) and `matMeshEdge :: Maybe MeshEdge` (`TriangleEdges StrokeStyle | ParameterGrid StrokeStyle`).
   - `SilhouetteSpec` controls `visibleOutline` and `hiddenOutline`.
-- `CurveNode` uses `curveGeometry :: Curve3D`, `curveVisible`, `curveHidden`, `curveEngineering`, `curveColors`, `curveMarkers`.
-  - `curveEngineering = True` routes the curve to the engineering-line HLR pass (e.g., centerlines or construction lines that remain visible without normal surface occlusion).
+- `CurveNode` uses `curveGeometry :: Curve3D`, `curveVisible`, `curveHidden`, `curveColors`, `curveMarkers`.
   - `CurveMarker.markerPos` is the **normalized arc-length fraction** along the polyline, clamped to `[0.0, 1.0]`.
   - `ArrowMarker asset w h col` assumes the 2D `Asset2D` points along **`+X`** by default and rotates it in screen space to align with the projected 2D curve tangent at `markerPos`. `ConeMarker3D` places the 3D cone base center on the curve pointing along local `+Z` aligned to the 3D tangent (at the start endpoint `markerPos <= eps`, it reverses direction and trims the shaft).
+- `curveHidden` and `hiddenOutline` independently take a `Maybe HiddenStroke`. Use `Nothing` to omit hidden segments. The default `HiddenLine` for curves counts translucent and opaque blockers. The default `OpaqueOnly` for external outlines counts opaque blockers. Outlines always test their own surface.
+  - `Just (InScene pen)` draws the hidden segment before its nearest covering fills in paint order. Each translucent layer composites once. Opaque cover hides the segment completely.
+  - `Just (AboveFills pen)` draws hidden segments after the 3D fills. Visible segments retain their own style. Later 2D annotations still draw over the line.
+  - Both placements preserve the hidden pen’s opacity, width and dash lengths in pt. When `curveColors` is set, interpolated vertex colors replace the pen’s RGB components. Dash phase continues along the projected curve.
+  - For example, use `SilhouetteSpec (Just vis) (Just (AboveFills (StrokeStyle (Color 1 0.8 0.3 0.9) 0.32 [1.8, 1.3] JoinRound CapRound 4)))`. Set `outlineVisibility = HiddenLine` to select the hidden pen behind a translucent external part.
 - `ViewSpec` carries `viewCamera`, `viewLighting`, `viewRender` (`curveVisibility`, `outlineVisibility`, `bgColor`, `renderFog`), and `viewTuning :: Maybe TuningSpec`.
   - `CameraSpec` uses a **right-handed** coordinate system (`look_at_rh`) with default up vector `(0, 0, 1)` (`+Z` up), automatically falling back to `(0, 1, 0)` when the viewing direction is nearly collinear with the Z axis.
 
@@ -338,9 +342,9 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 
 - **Known boundary**: The only uncovered combination is interior continuous `colorFunction` shading on an **arbitrary holed `Region2`** under a strict **"zero `/Subtype /Image` objects in PDF" (mandatory Type 4)** constraint. In practice, `Region2` vector clipping paired with `assetPixels` (`pixelInterpolate = True`) preserves the outer and hole boundaries as vectors. The interior remains a raster image, and gradient quality depends on image resolution and viewer interpolation.
 
-## 3. Daemon Protocol v12 (`RpcRequest`)
+## 3. Daemon Protocol v13 (`RpcRequest`)
 
-- **Session & Scope**: `RequireProtocol` (`version: 12`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
+- **Session & Scope**: `RequireProtocol` (`version: 13`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
 - **3D Mesh Construction**: `RegisterPrimitive` (`Cylinder` / `Sphere` / `Cone`), `RegisterParamSurface`, `RegisterPolyhedron`, `RegisterRevolve`, `RegisterLoft`, `RegisterRegion`, `RegisterExtrude`, `Sweep`, `ImportMesh3D`, `BuildInstancedMesh`, `MeshFromField3D`, `MeshFromImplicit`
 - **2D Regularized Regions**: `RegionFromPath`, `RegionFromAsset`, `RegionFromField`, `RegionBool`, `RegionComponents`, `RegionSign`, `RegionSignedDistance`
 - **3D Mesh Ops & Queries**: `TransformMesh`, `UpdateMeshVertices`, `MeshSignedDistance3D` (`query.kind = Points` for `meshSignedDistance3D`, `Grid` for `meshSignedField3D`), `SetVertexColors`, `Split`, `BoolOp`, `ProjectMesh`, `IntersectSurfaces`, `IntersectCurveSurface`, `BoundingBox`, `ProjectPoint`, `MeasureScene`
@@ -431,7 +435,8 @@ data StrokeStyle = StrokeStyle
 data TransparencyMode = PerFacet | PerSheetGroup | WholeObjectGroup
 data ShadingMode      = Faceted | Gouraud
 data MeshEdge         = TriangleEdges StrokeStyle | ParameterGrid StrokeStyle
-data SilhouetteSpec   = SilhouetteSpec { visibleOutline :: Maybe StrokeStyle, hiddenOutline :: Maybe StrokeStyle }
+data HiddenStroke     = InScene StrokeStyle | AboveFills StrokeStyle
+data SilhouetteSpec   = SilhouetteSpec { visibleOutline :: Maybe StrokeStyle, hiddenOutline :: Maybe HiddenStroke }
 data LineVisibility   = HiddenLine | OpaqueOnly
 data FogSpec          = LinearFog Color Double Double | ExponentialFog Color Double Double
 
@@ -468,7 +473,9 @@ The projected surface visibility workspace defaults to 512 MiB per view. The wir
 
 #### Stroke geometry
 
-See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v12 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. Upgrade the CLI, client and daemon together. CAS stays at v2.
+[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v13 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
+
+See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v13 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
 
 - For sharp corners and flat ends use `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20`. Core requires every field.
 - Width and dash lengths are finite, nonnegative pt values representable in single precision. An empty list gives a solid stroke. A nonempty list needs a finite positive period. Odd lists repeat twice per period. Zero width gives a native hairline and leaves no stroke ink in path assets.
@@ -715,6 +722,6 @@ data Marker3D    = Marker3D { marker3dPos :: Pt3, marker3dAsset :: Asset2D, mark
 data TexLabel    = TexLabel Int Pt2 String
 
 data MeshNode  = MeshNode { nodeMesh :: Mesh3D, nodeTransform :: Mat4, nodeMaterial :: MaterialSpec, nodeSilhouette :: SilhouetteSpec }
-data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe StrokeStyle, curveEngineering :: Bool, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
+data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe HiddenStroke, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
 data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode], sceneWrapped :: [Wrapped3D], sceneLabels :: [Label3D], sceneMarkers3d :: [Marker3D], sceneOverlays2d :: [Overlay2DLayer] }
 ```

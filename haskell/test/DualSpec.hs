@@ -5,7 +5,7 @@ import TextSpec (testText, testTextSocket)
 import qualified Data.ByteString as BS
 import MathDraw.Core
 import MathDraw.Core.Types (Mesh3D (..), unDraw)
-import MathDraw.Core.Encode (encStroke, encTuning)
+import MathDraw.Core.Encode (encCurveNode, encMeshNode, encStroke, encTuning)
 import MathDraw.Core.Session (rpcDraw)
 import MathDraw.Core.Wire (decodeSsiBackend, decodeSsiCompleteness)
 import MathDraw.Core.Dual
@@ -250,8 +250,28 @@ testPlainLayer eps = do
   assertTrue "hcatSep" (P.hcatSep 4.0 [strutX 1.0, strutX 2.0] == hcat [strutX 1.0, strutX 4.0, strutX 2.0])
   assertTrue "vcatSep" (P.vcatSep 3.0 [strutY 1.0, strutY 2.0] == vcat [strutY 1.0, strutY 3.0, strutY 2.0])
 
+testHiddenPens :: IO ()
+testHiddenPens = do
+  let vis = P.strokeSolid P.black 0.5
+      hid = P.strokeDashed (P.withAlpha 0.6 P.black) 0.4 2.0 1.0
+      expected tag = MpMap [("placement", MpStr tag), ("stroke", encStroke hid)]
+      field key (MpMap fields) = lookup key fields
+      field _ _ = Nothing
+      check (choice, value) = do
+        let curve = CurveNode (Curve3D [(0, 0, 0), (1, 0, 0)] []) vis choice Nothing []
+            sil = maybe (P.silSolid vis) (P.silBoth vis) choice
+            mesh = MeshNode (Mesh3D 1) P.matIdentity P.defaultMaterial sil
+        assertTrue "curve hidden pen" (field "hidden_stroke" (encCurveNode curve) == Just value)
+        assertTrue "outline hidden pen" (field "hidden_silhouette_stroke" (encMeshNode mesh) == Just value)
+  mapM_ check
+    [ (Nothing, MpNil)
+    , (Just (InScene hid), expected "InScene")
+    , (Just (AboveFills hid), expected "AboveFills")
+    ]
+
 main :: IO ()
 main = do
+  testHiddenPens
   let pen = (P.strokeSolid P.black 1.35) { strokeLineJoin = JoinBevel, strokeLineCap = CapSquare, strokeMiterLimit = 20 }
   assertTrue "default stroke" (P.strokeSolid P.black 1 == StrokeStyle P.black 1 [] JoinRound CapRound 4)
   case encStroke pen of
@@ -308,7 +328,7 @@ main = do
   assertTrue "degenerate polar cross product" (pole == (0, 0, 0))
 
   -- 3. Pure Scene3D Monoid, CurveNode accessor, Box2D layout, and local Mat4 validation.
-  let cNode = CurveNode (Curve3D [(0, 0, 0), (1, 0, 0)] []) (StrokeStyle (Color 0 0 0 1) 0.5 [] JoinRound CapRound 4) Nothing False Nothing []
+  let cNode = CurveNode (Curve3D [(0, 0, 0), (1, 0, 0)] []) (StrokeStyle (Color 0 0 0 1) 0.5 [] JoinRound CapRound 4) Nothing Nothing []
       s1 = mempty { sceneCurves = [cNode] }
       box = hcat [strutX 10.0, vcat [strutY 5.0]]
       dummyMat = MaterialSpec (Color 1 0 0 1) Nothing 0.2 24.0 32.0 Nothing Nothing PerSheetGroup Gouraud

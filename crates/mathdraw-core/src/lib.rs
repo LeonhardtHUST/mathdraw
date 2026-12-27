@@ -54,8 +54,8 @@ pub use region2::{
     region_signed_distance, Field2Spec, FillRule, PointClass, Region2Data, RegionOp,
 };
 pub use scene::{
-    Curve3D, Ink, LightingSpec, Paint, ProjectedCurve2D, ProjectedPoly2D, ProjectedTri2D, RenderError, RenderedScene2D,
-    Scene3D, SceneMesh,
+    Curve3D, Ink, LightingSpec, Paint, ProjectedCurve2D, ProjectedOutline2D, ProjectedPoly2D, ProjectedTri2D,
+    RenderError, RenderedScene2D, Scene3D, SceneMesh,
 };
 pub use sdf3::{
     mesh_signed_distance3_grid_par, mesh_signed_distance3_points_par, MeshSdfAccel, SdfError, SdfSignMode,
@@ -81,9 +81,9 @@ pub use surface::{
 pub use sweep::{sweep_profile, sweep_profile_with_tangents, Profile2D, SweepSpec};
 pub use tolerance::{ScreenTolerancePt, WorldTolerance};
 pub use types::{
-    Asset2D, AssetFlattenSpec, ColorRgba, GeomHandle, GeomInput, GeometrySolver, LineCap, LineJoin, MaterialSpec,
-    MeshEdge, PeriodicRange, PrimitiveSpec, RasterImage2D, RevolveSpec, ShadingMode, StrokeStyle, TransparencyMode,
-    TuningSpec, UVRect, VectorShape2D,
+    Asset2D, AssetFlattenSpec, ColorRgba, GeomHandle, GeomInput, GeometrySolver, HiddenStroke, LineCap, LineJoin,
+    MaterialSpec, MeshEdge, PeriodicRange, PrimitiveSpec, RasterImage2D, RevolveSpec, ShadingMode, StrokeStyle,
+    TransparencyMode, TuningSpec, UVRect, VectorShape2D,
 };
 pub use visibility::FogSpec;
 pub use visibility::{LineVisibility, Opacity, RenderSpec};

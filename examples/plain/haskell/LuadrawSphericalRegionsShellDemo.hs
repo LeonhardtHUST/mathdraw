@@ -186,7 +186,7 @@ buildScene useTwoRings _eye = do
         |> withShading Gouraud
         |> withSpecular 0.35) { matShininess = 28.0, matCreaseAngleDeg = 40.0 }
       seamVis = strokeSolid (rgb 0.08 0.08 0.08) 1.35
-      seamHid = Just (strokeSolid (rgb 0.04 0.04 0.04) 0.95)
+      seamHid = Just (InScene (strokeSolid (rgb 0.04 0.04 0.04) 0.95))
       shellSil = SilhouetteSpec (Just seamVis) Nothing
       edgePairs = [(a, b), (a, c), (a, d), (b, c), (b, d), (c, d)]
       seamCurves =

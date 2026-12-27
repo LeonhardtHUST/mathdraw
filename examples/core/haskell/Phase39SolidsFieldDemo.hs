@@ -157,7 +157,7 @@ evalHelixFrame frac (t0, t1) =
   in (p, tVec, nVec, bVec)
 
 segNode :: StrokeStyle -> Pt3 -> Pt3 -> CurveNode
-segNode st a b = CurveNode (Curve3D [a, b] []) st Nothing False Nothing []
+segNode st a b = CurveNode (Curve3D [a, b] []) st Nothing Nothing []
 
 bboxWireframe :: (Pt3, Pt3) -> StrokeStyle -> [CurveNode]
 bboxWireframe ((x0, y0, z0), (x1, y1, z1)) st =
@@ -181,7 +181,7 @@ buildDemo = do
   let vp = Viewport 210.0 180.0
       visSil = strokeSolid (rgb 0.14 0.18 0.24) 0.85
       hidSil = strokeDashed (withAlpha 0.60 (rgb 0.22 0.28 0.36)) 0.50 2.4 2.0
-      bothSil = SilhouetteSpec (Just visSil) (Just hidSil)
+      bothSil = SilhouetteSpec (Just visSil) (Just (InScene hidSil))
       visOnlySil = SilhouetteSpec (Just visSil) Nothing
       noSil = SilhouetteSpec Nothing Nothing
 
@@ -217,8 +217,7 @@ buildDemo = do
             [ CurveNode
                 conicEllipse
                 (strokeSolid (rgb 0.80 0.14 0.18) 1.45)
-                (Just (strokeDashed (withAlpha 0.55 (rgb 0.80 0.14 0.18)) 0.95 2.4 2.0))
-                False
+                (Just (InScene (strokeDashed (withAlpha 0.55 (rgb 0.80 0.14 0.18)) 0.95 2.4 2.0)))
                 Nothing
                 []
             ]
@@ -332,7 +331,6 @@ buildDemo = do
         { curveGeometry    = Curve3D [fp, add3 fp dir frameLen] []
         , curveVisible     = strokeSolid col 1.5
         , curveHidden      = Nothing
-        , curveEngineering = False
         , curveColors      = Nothing
         , curveMarkers     = [CurveMarker 1.0 (ConeMarker3D 0.045 0.14 col ConeAlignChord)]
         }
@@ -347,7 +345,7 @@ buildDemo = do
       sc4 = Scene3D
         { sceneMeshes = [MeshNode fieldMesh identityMat4 fldMat noSil]
         , sceneCurves =
-            CurveNode hCurve (strokeSolid (rgb 0.16 0.20 0.28) 1.15) Nothing False Nothing []
+            CurveNode hCurve (strokeSolid (rgb 0.16 0.20 0.28) 1.15) Nothing Nothing []
             : frenetNodes ++ bboxWireframe bb bbStroke
         , sceneWrapped    = []
         , sceneLabels     = []

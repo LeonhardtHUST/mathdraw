@@ -85,8 +85,12 @@ fn build_ssi_viviani_scene(branches: &[Vec<DVec3>]) -> Scene3D {
             visible_stroke: StrokeStyle::solid(ColorRgba::rgb(0.84, 0.10, 0.14), 1.6),
             vertex_colors: None,
             markers: Vec::new(),
-            hidden_stroke: Some(StrokeStyle::dashed(ColorRgba::new(0.84, 0.10, 0.14, 0.75), 1.0, 3.5, 2.5)),
-            engineering_lines: false,
+            hidden_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(
+                ColorRgba::new(0.84, 0.10, 0.14, 0.75),
+                1.0,
+                3.5,
+                2.5,
+            ))),
         })
         .collect();
 
@@ -95,13 +99,13 @@ fn build_ssi_viviani_scene(branches: &[Vec<DVec3>]) -> Scene3D {
             SceneMesh {
                 mesh: sphere,
                 material: sphere_mat,
-                hidden_silhouette_stroke: Some(hid_sphere),
+                hidden_silhouette_stroke: Some(mathdraw_core::HiddenStroke::InScene(hid_sphere)),
                 silhouette_stroke: Some(sil_sphere),
             },
             SceneMesh {
                 mesh: cyl,
                 material: cyl_mat,
-                hidden_silhouette_stroke: Some(hid_cyl),
+                hidden_silhouette_stroke: Some(mathdraw_core::HiddenStroke::InScene(hid_cyl)),
                 silhouette_stroke: Some(sil_cyl),
             },
         ],
@@ -169,23 +173,23 @@ fn build_rmf_sweep_scene() -> Scene3D {
             SceneMesh {
                 mesh: pipe_mesh,
                 material: pipe_mat,
-                hidden_silhouette_stroke: Some(StrokeStyle::dashed(
+                hidden_silhouette_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(
                     ColorRgba::new(0.98, 0.90, 0.40, 0.92),
                     0.70,
                     3.2,
                     2.2,
-                )),
+                ))),
                 silhouette_stroke: Some(StrokeStyle::solid(ColorRgba::rgb(0.10, 0.22, 0.34), 0.75)),
             },
             SceneMesh {
                 mesh: ribbon_mesh,
                 material: ribbon_mat,
-                hidden_silhouette_stroke: Some(StrokeStyle::dashed(
+                hidden_silhouette_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(
                     ColorRgba::new(0.98, 0.90, 0.40, 0.88),
                     0.65,
                     3.2,
                     2.2,
-                )),
+                ))),
                 silhouette_stroke: Some(StrokeStyle::solid(ColorRgba::rgb(0.45, 0.16, 0.14), 0.65)),
             },
         ],

@@ -54,11 +54,11 @@ panel build fmt name = Output fmt name [] "" (\run _ path -> runDraw run (build 
 publication :: String -> FilePath -> Output
 publication "pdf" name =
   Output "pdf" name ["04-publication.pdf", "04-publication.pdf_tex"] "tex-proof" $ \run root path -> runDraw run $ do
-    SignpostDemo.buildScene True >>= writePanel "pdf" path
-    (base, labels) <- SignpostDemo.panels True True
+    SignpostDemo.buildScene AboveFills >>= writePanel "pdf" path
+    (base, labels) <- SignpostDemo.panels AboveFills True
     report <- shipoutPdf (root </> "04-publication.pdf") (PdfSpec PdfOutlines (Just labels)) base
     if pdfTexWritten report then pure () else error "missing publication overlay"
-publication fmt name = panel (SignpostDemo.buildScene True) fmt name
+publication fmt name = panel (SignpostDemo.buildScene AboveFills) fmt name
 
 relief :: String -> FilePath -> Output
 relief fmt name = Output fmt name (["05-relief.glb" | fmt == "pdf"]) "" $ \run root path -> runDraw run $ do
@@ -101,7 +101,7 @@ catalog =
   , figureCase 3 "03" (BlowupDemo.buildScene False)
   , figureCase 3 "03-grid" (BlowupDemo.buildScene True)
   , makeCase 4 ["04"] [Smoke, Full] publication
-  , figureCase 4 "04-default" (SignpostDemo.buildScene False)
+  , figureCase 4 "04-default" (SignpostDemo.buildScene InScene)
   , figureCase 4 "04-markers" (SignpostDemo.markerProof)
   , figureCase 5 "05" (MollySpiralDemo.buildScene False)
   , figureCase 5 "05-reverse" (MollySpiralDemo.buildScene True)

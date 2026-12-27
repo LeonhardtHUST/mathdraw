@@ -17,7 +17,6 @@ fn curve(a: f64, b: f64) -> Curve3D {
         points: vec![P::X + a * P::Z, P::X + b * P::Z],
         visible_stroke: StrokeStyle::solid(ColorRgba::rgb(1., 0., 0.), 1.),
         hidden_stroke: None,
-        engineering_lines: false,
         vertex_colors: None,
         markers: Vec::new(),
     }

@@ -67,7 +67,7 @@ buildDemo = do
   let vp = Viewport 195.0 175.0
       hidSil = strokeDashed (withAlpha 0.65 (rgb 0.22 0.28 0.36)) 0.55 2.5 2.0
       visSil = strokeSolid (rgb 0.14 0.18 0.24) 0.90
-      bothSil = silBoth visSil hidSil
+      bothSil = silBoth visSil (InScene hidSil)
 
   -- 1. Pure-Rust external asset imports (SVG, multi-page PDF, raster PNG)
   svgBadge <- assetImport AssetAuto "assets/p35_samples/badge_multicolor.svg"
@@ -105,8 +105,8 @@ buildDemo = do
       torusScene = mconcat
         [ meshNode torus torusMat bothSil
         , wrappedNode wrappedSvg
-        , curveNode waveA waveAVis (Just waveAHid)
-        , curveNode waveB waveBVis (Just waveBHid)
+        , curveNode waveA waveAVis (Just (InScene waveAHid))
+        , curveNode waveB waveBVis (Just (InScene waveBHid))
         , lblP1
         ]
       torusView = defaultView
@@ -116,10 +116,10 @@ buildDemo = do
 
   -- Panel 2: Rich UV unwrap of torus braided curves + UV grid + multi-color SVG
   let gridCurves =
-        [ CurveNode c (if i == (1 :: Int) then axisStroke else gridStroke) Nothing False Nothing []
+        [ CurveNode c (if i == (1 :: Int) then axisStroke else gridStroke) Nothing Nothing []
         | (i, c) <- zip [0 ..] meridians
         ]
-        ++ [ CurveNode c (if i == (1 :: Int) then axisStroke else gridStroke) Nothing False Nothing []
+        ++ [ CurveNode c (if i == (1 :: Int) then axisStroke else gridStroke) Nothing Nothing []
            | (i, c) <- zip [0 ..] parallels
            ]
   p2 <- unwrapUV
@@ -127,8 +127,8 @@ buildDemo = do
     vp
     Nothing
     (UVDecal wrappedSvg : map UVCurve (gridCurves
-      ++ [ CurveNode waveB waveBVis Nothing False Nothing []
-         , CurveNode waveA waveAVis Nothing False Nothing []
+      ++ [ CurveNode waveB waveBVis Nothing Nothing []
+         , CurveNode waveA waveAVis Nothing Nothing []
          ]
     ))
 

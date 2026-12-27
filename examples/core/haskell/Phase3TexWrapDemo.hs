@@ -114,7 +114,7 @@ buildTexWrapPanel = do
         }
       cylSil = SilhouetteSpec
         (Just (StrokeStyle (Color 0.14 0.22 0.32 0.92) 0.80 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.98 0.88 0.36 0.90) 0.68 [2.3, 1.725] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.98 0.88 0.36 0.90) 0.68 [2.3, 1.725] JoinRound CapRound 4)))
       barMat = MaterialSpec
         { matBaseColor      = coral
         , matBackColor      = Nothing
@@ -189,7 +189,7 @@ buildTiltedPlaneProjPanel = do
             , MeshNode knotMesh identityMat4 knotMat   knotSil
             ]
         , sceneCurves =
-            [ CurveNode projCurve obliqueStroke Nothing False Nothing [] ]
+            [ CurveNode projCurve obliqueStroke Nothing Nothing [] ]
         }
       view = ViewSpec cam defaultLightingSpec defaultRenderSpec Nothing
   renderScene view (Viewport 245.0 215.0) scene

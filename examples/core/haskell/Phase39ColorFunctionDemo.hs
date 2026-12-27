@@ -72,7 +72,7 @@ sampleCurve f (t0, t1) n =
 colorFunctionCurve
   :: (Pt3 -> Double -> Color)
   -> StrokeStyle
-  -> Maybe StrokeStyle
+  -> Maybe HiddenStroke
   -> Curve3D
   -> CurveNode
 colorFunctionCurve colFn vis hid c =
@@ -82,7 +82,7 @@ colorFunctionCurve colFn vis hid c =
         [ colFn pt (fromIntegral i / fromIntegral n)
         | (i, pt) <- zip ([0 :: Int ..]) pts
         ]
-  in CurveNode c vis hid False (Just cols) []
+  in CurveNode c vis hid (Just cols) []
 
 paramSurfaceWithScalar
   :: Colormap
@@ -223,10 +223,10 @@ buildDemo = do
       spiral = sampleCurve sphericalSpiral (-0.98, 0.98) 240
       spiralColFn (_, _, z) _ = evalColormap Turbo ((z + 1.06) / 2.12)
       visCurve = strokeSolid (rgb 0.0 0.0 0.0) 1.85
-      hidCurve = Just (strokeDashed (withAlpha 0.50 (rgb 0.0 0.0 0.0)) 1.25 2.8 2.2)
+      hidCurve = Just (InScene (strokeDashed (withAlpha 0.50 (rgb 0.0 0.0 0.0)) 1.25 2.8 2.2))
   ov1 <- colorbarOverlay Turbo "-z" "+z" "Curve3D ColorFunction" "Spherical spiral (Turbo + HLR)"
   let sc1 = mempty
-        { sceneMeshes     = [MeshNode sph idMat4 sphMat (SilhouetteSpec (Just visSil) (Just hidSil))]
+        { sceneMeshes     = [MeshNode sph idMat4 sphMat (SilhouetteSpec (Just visSil) (Just (InScene hidSil)))]
         , sceneCurves     = [colorFunctionCurve spiralColFn visCurve hidCurve spiral]
         , sceneOverlays2d = [ov1]
         }
@@ -250,7 +250,7 @@ buildDemo = do
       orbitC = sampleCurve waveOrbit (0.0, 2.0 * pi) 200
       orbitColFn _ t = evalColormap Viridis t
       visOrb = strokeSolid (rgb 0.0 0.0 0.0) 2.10
-      hidOrb = Just (strokeDashed (withAlpha 0.50 (rgb 0.0 0.0 0.0)) 1.30 2.6 2.0)
+      hidOrb = Just (InScene (strokeDashed (withAlpha 0.50 (rgb 0.0 0.0 0.0)) 1.30 2.6 2.0))
   ov2 <- colorbarOverlay Plasma "min z" "max z" "Surface + Curve ColorFunction" "Plasma surface + Viridis trajectory"
   let sc2 = mempty
         { sceneMeshes     = [MeshNode waveM idMat4 surfMat (SilhouetteSpec (Just visSil) Nothing)]

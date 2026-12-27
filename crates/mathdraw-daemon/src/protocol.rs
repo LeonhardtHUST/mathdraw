@@ -3,7 +3,7 @@ use mathdraw_core::{
     AssetFlattenSpec, BoolOp, ColorRgba, FillRule, GeometrySolver, MaterialSpec, MeshImportSpec, Path2DItem, PathCmd,
     PrimitiveSpec, Profile2D, ProfileRegion, RegionOp, RevolveSpec, StrokeStyle, SweepSpec, TuningSpec, UVRect,
 };
-use mathdraw_core::{GeomHandle, GeomInput};
+use mathdraw_core::{GeomHandle, GeomInput, HiddenStroke};
 use serde::{Deserialize, Serialize};
 
 pub use mathdraw_daemon::CORE_RPC_VERSION;
@@ -115,7 +115,7 @@ pub struct SceneMeshRef {
     pub material: MaterialSpec,
     pub silhouette_stroke: Option<StrokeStyle>,
     #[serde(default)]
-    pub hidden_silhouette_stroke: Option<StrokeStyle>,
+    pub hidden_silhouette_stroke: Option<HiddenStroke>,
 }
 
 /// Wire alignment option for 3D cone arrowheads.
@@ -212,11 +212,11 @@ impl Default for Overlay2DLayerRef {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Curve3DRef {
     pub points: Vec<[f64; 3]>,
     pub visible_stroke: StrokeStyle,
-    pub hidden_stroke: Option<StrokeStyle>,
-    pub engineering_lines: bool,
+    pub hidden_stroke: Option<HiddenStroke>,
     #[serde(default)]
     pub vertex_colors: Option<Vec<ColorRgba>>,
     #[serde(default)]
@@ -972,6 +972,26 @@ mod tests {
     struct PartialTuning {
         panel_border_width_pt: f32,
         raster_max_px: u32,
+    }
+
+    #[test]
+    fn hidden_strokes_require_an_explicit_placement_and_a_valid_pen() {
+        use mathdraw_core::{ColorRgba, HiddenStroke, StrokeStyle};
+        use serde_json::json;
+        let pen = StrokeStyle::dashed(ColorRgba::new(0., 1., 0., 0.6), 0.4, 2., 1.);
+        let decode = |value| {
+            let bytes = rmp_serde::to_vec_named(&value).unwrap();
+            rmp_serde::from_slice::<HiddenStroke>(&bytes)
+        };
+        for placement in ["InScene", "AboveFills"] {
+            let hidden = decode(json!({"placement": placement, "stroke": pen})).unwrap();
+            assert_eq!(matches!(hidden, HiddenStroke::InScene(_)), placement == "InScene");
+            assert_eq!(hidden.style().dash_pt, pen.dash_pt);
+            assert_eq!(hidden.style().color.a, pen.color.a);
+        }
+        assert!(decode(json!({"stroke": pen})).is_err());
+        assert!(decode(json!({"placement": "Unknown", "stroke": pen})).is_err());
+        assert!(decode(json!({"placement": "InScene", "stroke": {}})).is_err());
     }
 
     #[test]

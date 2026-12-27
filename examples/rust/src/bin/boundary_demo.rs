@@ -42,7 +42,6 @@ fn line(points: Vec<P>, color: ColorRgba, width: f32) -> Curve3D {
         points,
         visible_stroke: StrokeStyle::solid(color, width),
         hidden_stroke: None,
-        engineering_lines: false,
         vertex_colors: None,
         markers: vec![],
     }
@@ -125,7 +124,7 @@ fn singular() -> Scene3D {
     assert!(!branches.is_empty());
     for pts in branches {
         let mut c = line(pts, FIRE, 2.2);
-        c.hidden_stroke = Some(StrokeStyle::dashed(BLUE, 1.2, 3., 2.));
+        c.hidden_stroke = Some(HiddenStroke::InScene(StrokeStyle::dashed(BLUE, 1.2, 3., 2.)));
         s.curves.push(c);
     }
     s

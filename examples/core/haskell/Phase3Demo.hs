@@ -102,7 +102,7 @@ buildBooleanAndShadowScene = do
         }
       bodySil = SilhouetteSpec
         (Just (StrokeStyle (Color 0.08 0.20 0.38 0.95) 0.85 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.96 0.86 0.35 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.96 0.86 0.35 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4)))
       orthoMat = MaterialSpec
         { matBaseColor      = Color 0.52 0.58 0.68 0.42
         , matBackColor      = Nothing
@@ -171,7 +171,7 @@ buildOrthoHlrPanel = do
         }
       pipeSil = SilhouetteSpec
         (Just (StrokeStyle (rgb 0.08 0.20 0.32) 0.80 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.98 0.92 0.45 0.95) 0.72 [2.2, 1.65] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.98 0.92 0.45 0.95) 0.72 [2.2, 1.65] JoinRound CapRound 4)))
       ribbonMat = MaterialSpec
         { matBaseColor      = withAlpha 0.84 coral
         , matBackColor      = Nothing
@@ -185,7 +185,7 @@ buildOrthoHlrPanel = do
         }
       ribbonSil = SilhouetteSpec
         (Just (StrokeStyle (rgb 0.45 0.16 0.14) 0.70 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.98 0.92 0.45 0.92) 0.68 [2.2, 1.65] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.98 0.92 0.45 0.92) 0.68 [2.2, 1.65] JoinRound CapRound 4)))
       cam = orthoCam (5.6, -5.6, 3.2) (0.0, 0.0, 0.0) 2.55
       scene = mempty
         { sceneMeshes =
@@ -212,7 +212,7 @@ buildTopDownOrthoPanel drilled branches = do
       bodySil = SilhouetteSpec (Just (StrokeStyle (Color 0.08 0.20 0.38 0.95) 0.85 [] JoinRound CapRound 4)) Nothing
       projStroke = StrokeStyle crimson 1.15 [] JoinRound CapRound 4
       projCurves =
-        [ CurveNode (projectCurveOntoPlane (0.0, 0.0, 1.0, -1.75) br) projStroke Nothing False Nothing []
+        [ CurveNode (projectCurveOntoPlane (0.0, 0.0, 1.0, -1.75) br) projStroke Nothing Nothing []
         | br <- branches
         ]
       -- True top-down Z-collinear orthographic camera exercises safe_up_vector fallback.
@@ -243,7 +243,7 @@ buildPhase3Demo outPdf outSvg outGlb = do
   cylHost <- meshCylinder (CylinderSpec (1.0, 0.0, 0.0) 1.0 (-2.2) 2.2 48 12 True)
   let uvStyle = StrokeStyle crimson 1.35 [] JoinRound CapRound 4
   botRight <- unwrapUV cylHost (Viewport 230.0 205.0) Nothing
-    [UVCurve (CurveNode c uvStyle Nothing False Nothing []) | c <- branches]
+    [UVCurve (CurveNode c uvStyle Nothing Nothing []) | c <- branches]
 
   let row1 = hcat [topLeft, strutX 12.0, topRight]
       row2 = hcat [botLeft, strutX 12.0, botRight]

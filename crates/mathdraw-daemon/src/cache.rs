@@ -176,25 +176,21 @@ fn estimate_panel_bytes(p: &RenderedScene2D) -> usize {
     let mut size = std::mem::size_of_val(p)
         + bytes(&p.meshes)
         + paint_bytes(&p.paint)
+        + bytes(&p.outlines)
         + bytes(&p.curves)
         + bytes(&p.wrapped_rasters)
         + bytes(&p.labels)
         + bytes(&p.wrapped_polys)
         + bytes(&p.overlays_2d);
+    for o in &p.outlines {
+        size += o.paths.heap_bytes() + bytes(&o.stroke.dash_pt);
+    }
     for m in &p.meshes {
-        size += m
-            .silhouette_stroke
-            .iter()
-            .chain(&m.hidden_silhouette_stroke)
-            .chain(m.material.mesh_edge.iter().map(|e| e.style()))
-            .map(|s| bytes(&s.dash_pt))
-            .sum::<usize>();
+        size += m.material.mesh_edge.as_ref().map_or(0, |e| bytes(&e.style().dash_pt));
         size += bytes(&m.front_tris)
             + bytes(&m.back_tris)
             + bytes(&m.front_mesh_edges)
             + bytes(&m.back_mesh_edges)
-            + m.smooth_silhouettes.heap_bytes()
-            + m.hidden_smooth_silhouettes.heap_bytes()
             + bytes(&m.front_clip_contours)
             + bytes(&m.back_clip_contours);
         for c in m.front_clip_contours.iter().chain(&m.back_clip_contours) {

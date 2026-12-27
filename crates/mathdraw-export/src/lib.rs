@@ -4,7 +4,6 @@ pub mod glb;
 pub mod html_anim;
 pub mod mdva;
 pub mod pdf;
-mod polyline;
 pub mod svg;
 pub mod transform;
 

@@ -200,7 +200,7 @@ buildVillarceau = do
       circle1 = circleInPlane (addV (0.0, rMin, 0.0) cOff) rMaj e1 e2 160
       circle2 = circleInPlane (addV (0.0, -rMin, 0.0) cOff) rMaj e1 e2 160
       crimsonVis = strokeSolid (rgb 0.88 0.10 0.28) 2.4
-      crimsonHid = Just (strokeSolid (withAlpha 0.45 (rgb 0.88 0.10 0.28)) 1.7)
+      crimsonHid = Just (InScene (strokeSolid (withAlpha 0.45 (rgb 0.88 0.10 0.28)) 1.7))
 
       -- 5. Bitangent plane border edges
       pC0 = addV pOff (addV (scaleV uMin e1) (scaleV vMin e2))
@@ -209,32 +209,32 @@ buildVillarceau = do
       pC3 = addV pOff (addV (scaleV uMin e1) (scaleV vMax e2))
       planeEdgeStyle = strokeSolid (rgb 0.16 0.22 0.20) 0.85
       planeEdges =
-        [ CurveNode (segment3d p q) planeEdgeStyle Nothing False Nothing []
+        [ CurveNode (segment3d p q) planeEdgeStyle Nothing Nothing []
         | (p, q) <- [(pC0, pC1), (pC1, pC2), (pC2, pC3), (pC3, pC0)]
         ]
 
       -- 6. Extended 3D Gold axes with genuine 3D ConeMarker3D arrowheads
       goldCol = rgb 0.88 0.76 0.10
       goldVis = strokeSolid goldCol 1.05
-      goldHid = Just (strokeSolid (withAlpha 0.55 (rgb 0.82 0.72 0.16)) 0.90)
+      goldHid = Just (InScene (strokeSolid (withAlpha 0.55 (rgb 0.82 0.72 0.16)) 0.90))
       goldCone = CurveMarker 1.0 (ConeMarker3D 0.13 0.42 goldCol ConeAlignChord)
       axesCurves =
-        [ CurveNode (segment3d (-5.6, 0.0, 0.0) (4.65, 0.0, 0.0)) goldVis goldHid False Nothing [goldCone]
-        , CurveNode (segment3d (0.0, -5.8, 0.0) (0.0, 6.0, 0.0))  goldVis goldHid False Nothing [goldCone]
-        , CurveNode (segment3d (0.0, 0.0, -4.4) (0.0, 0.0, 5.2))  goldVis goldHid False Nothing [goldCone]
+        [ CurveNode (segment3d (-5.6, 0.0, 0.0) (4.65, 0.0, 0.0)) goldVis goldHid Nothing [goldCone]
+        , CurveNode (segment3d (0.0, -5.8, 0.0) (0.0, 6.0, 0.0))  goldVis goldHid Nothing [goldCone]
+        , CurveNode (segment3d (0.0, 0.0, -4.4) (0.0, 0.0, 5.2))  goldVis goldHid Nothing [goldCone]
         ]
 
       -- 6b. Fourth gray double-ended axis along e1 (passing through the two Villarceau circle intersections)
       grayCol = rgb 0.55 0.58 0.60
       grayVis = strokeSolid (withAlpha 0.60 grayCol) 0.85
-      grayHid = Just (strokeSolid (withAlpha 0.50 grayCol) 0.80)
+      grayHid = Just (InScene (strokeSolid (withAlpha 0.50 grayCol) 0.80))
       grayCone = CurveMarker 1.0 (ConeMarker3D 0.11 0.34 (withAlpha 0.65 grayCol) ConeAlignChord)
       auxBase = scaleV (-0.025) nVec
       auxPos  = addV auxBase (scaleV 3.55 e1)
       auxNeg  = addV auxBase (scaleV (-4.25) e1)
       auxAxisCurves =
-        [ CurveNode (segment3d auxBase auxPos) grayVis grayHid False Nothing [grayCone]
-        , CurveNode (segment3d auxBase auxNeg) grayVis grayHid False Nothing [grayCone]
+        [ CurveNode (segment3d auxBase auxPos) grayVis grayHid Nothing [grayCone]
+        , CurveNode (segment3d auxBase auxNeg) grayVis grayHid Nothing [grayCone]
         ]
 
       -- 7. Dimension lines & double-ended stealth arrows
@@ -242,12 +242,12 @@ buildVillarceau = do
       dimArrowEnd   = CurveMarker 1.0 (ScreenMarker stealthBlackFwd 6.2 4.6 Nothing)
       dimArrowStart = CurveMarker 0.0 (ScreenMarker stealthBlackRev 6.2 4.6 Nothing)
       dimCurves =
-        [ CurveNode (segment3d (0.0, -rMin, 0.0) (0.0, -rMin, 1.0)) dimStroke Nothing False Nothing []
-        , CurveNode (segment3d (0.0, -(rMaj + rMin), 0.0) (0.0, -(rMaj + rMin), 1.0)) dimStroke Nothing False Nothing []
-        , CurveNode (segment3d (0.0, rMin, 0.0) (0.0, rMin, 1.0)) dimStroke Nothing False Nothing []
-        , CurveNode (segment3d (0.0, rMaj + rMin, 0.0) (0.0, rMaj + rMin, 1.0)) dimStroke Nothing False Nothing []
-        , CurveNode (segment3d (0.0, -(rMin + 0.125), 1.0) (0.0, -(rMaj + rMin - 0.125), 1.0)) dimStroke Nothing False Nothing [dimArrowStart, dimArrowEnd]
-        , CurveNode (segment3d (0.0, rMin + 0.125, 1.0) (0.0, rMaj + rMin - 0.125, 1.0)) dimStroke Nothing False Nothing [dimArrowStart, dimArrowEnd]
+        [ CurveNode (segment3d (0.0, -rMin, 0.0) (0.0, -rMin, 1.0)) dimStroke Nothing Nothing []
+        , CurveNode (segment3d (0.0, -(rMaj + rMin), 0.0) (0.0, -(rMaj + rMin), 1.0)) dimStroke Nothing Nothing []
+        , CurveNode (segment3d (0.0, rMin, 0.0) (0.0, rMin, 1.0)) dimStroke Nothing Nothing []
+        , CurveNode (segment3d (0.0, rMaj + rMin, 0.0) (0.0, rMaj + rMin, 1.0)) dimStroke Nothing Nothing []
+        , CurveNode (segment3d (0.0, -(rMin + 0.125), 1.0) (0.0, -(rMaj + rMin - 0.125), 1.0)) dimStroke Nothing Nothing [dimArrowStart, dimArrowEnd]
+        , CurveNode (segment3d (0.0, rMin + 0.125, 1.0) (0.0, rMaj + rMin - 0.125, 1.0)) dimStroke Nothing Nothing [dimArrowStart, dimArrowEnd]
         ]
 
       -- 8. Dots at Origin, -r*vecJ, r*vecJ
@@ -280,7 +280,7 @@ buildVillarceau = do
         }
       torusSil = SilhouetteSpec
         (Just (strokeSolid (withAlpha 0.60 (rgb 0.12 0.32 0.38)) 0.55))
-        (Just (strokeDashed (withAlpha 0.30 (rgb 0.14 0.34 0.40)) 0.45 2.4 2.0))
+        (Just (InScene (strokeDashed (withAlpha 0.30 (rgb 0.14 0.34 0.40)) 0.45 2.4 2.0)))
 
       planeMat = MaterialSpec
         { matBaseColor      = withAlpha 0.40 (rgb 0.46 0.72 0.58)
@@ -311,8 +311,8 @@ buildVillarceau = do
             ]
         , sceneCurves =
             planeEdges
-            ++ [ CurveNode circle1 crimsonVis crimsonHid False Nothing []
-               , CurveNode circle2 crimsonVis crimsonHid False Nothing []
+            ++ [ CurveNode circle1 crimsonVis crimsonHid Nothing []
+               , CurveNode circle2 crimsonVis crimsonHid Nothing []
                ]
             ++ axesCurves
             ++ auxAxisCurves

@@ -257,3 +257,59 @@ executable surface-plot-3d-demo
   default-language: Haskell2010
   ghc-options: -Wall -Werror
   build-depends: base >= 4.14 && < 5, directory, filepath, mathdraw
+
+executable bearing-exploded-demo
+  hs-source-dirs: .
+  main-is: BearingExplodedDemo.hs
+  other-modules: DemoMesh
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, directory, mathdraw
+
+executable bidi-text-extrude-demo
+  hs-source-dirs: .
+  main-is: BidiTextExtrudeDemo.hs
+  other-modules: DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, directory, mathdraw
+
+executable diff-geom-triptych-demo
+  hs-source-dirs: .
+  main-is: DiffGeomTriptychDemo.hs
+  other-modules: DemoMesh, DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, directory, mathdraw
+
+executable magnetic-confinement-demo
+  hs-source-dirs: .
+  main-is: MagneticConfinementDemo.hs
+  other-modules: DemoMesh, DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, directory, mathdraw
+
+executable mandelbulb-demo
+  hs-source-dirs: .
+  main-is: MandelbulbDemo.hs
+  other-modules: DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, containers, directory, mathdraw
+
+executable t4-phage-demo
+  hs-source-dirs: .
+  main-is: T4PhageDemo.hs
+  other-modules: DemoMesh, DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, directory, mathdraw
+
+executable turing-cone-demo
+  hs-source-dirs: .
+  main-is: TuringConeDemo.hs
+  other-modules: DemoText
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, array, containers, directory, mathdraw

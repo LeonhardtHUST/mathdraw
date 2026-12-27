@@ -178,7 +178,7 @@ buildHollowMiterLines circumR holeRatio rawVerts faces pen =
             pts = [verts !! i | i <- idxs]
             c = vScale (1.0 / fromIntegral k) (foldl' vAdd (0.0, 0.0, 0.0) pts)
             innerPts = [vAdd c (vScale holeRatio (vSub p c)) | p <- pts]
-        in [ CurveNode (Curve3D [p, q] []) pen Nothing False Nothing [] | (p, q) <- zip pts innerPts ]
+        in [ CurveNode (Curve3D [p, q] []) pen Nothing Nothing [] | (p, q) <- zip pts innerPts ]
   in mempty { sceneCurves = concatMap faceLines faces }
 
 -- Align the standard solids with the poles and azimuths of the source.

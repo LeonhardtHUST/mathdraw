@@ -97,7 +97,6 @@ fn mesh_uv_concave_lightcut_sweep_and_panics() {
         points: vec![P::X + 0.8 * P::Z, P::Y + 0.8 * P::Z],
         visible_stroke: StrokeStyle::solid(ColorRgba::rgb(1.0, 0.0, 0.0), 1.0),
         hidden_stroke: None,
-        engineering_lines: false,
         vertex_colors: None,
         markers: vec![],
     };

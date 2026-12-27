@@ -145,8 +145,6 @@ fn base_projected_mesh(tris: Vec<ProjectedTri2D>, shading: ShadingMode, alpha: f
     m.back_clip_contours.clear();
     m.front_mesh_edges.clear();
     m.back_mesh_edges.clear();
-    m.smooth_silhouettes = Default::default();
-    m.hidden_smooth_silhouettes = Default::default();
     m
 }
 
@@ -174,16 +172,10 @@ fn check_quad_readback(pts: [DVec2; 4], bits: CoordBits, corrupt_decode_dx: f64)
     assert_eq!(shadings.len(), 1, "expected 1 Type 4 shading");
     let sh = &mut shadings[0];
     assert_eq!(sh.bits, bits.bits());
-    // The two real facets have three distinct colours. A boundary
-    // trapezoid repeats an endpoint colour in each of its triangles.
-    let mut facets: Vec<_> = sh
-        .verts
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .filter(|t| t[0].2 != t[1].2 && t[1].2 != t[2].2 && t[2].2 != t[0].2)
-        .collect();
-    assert_eq!(facets.len(), 2);
+    // The source facets come last, after their shared sampling domain.
+    let (triangles, remainder) = sh.verts.as_chunks::<3>();
+    assert!(remainder.is_empty());
+    let mut facets = triangles.last_chunk::<2>().unwrap().to_vec();
     // Strip encoding can start each triangle at any of its three corners.
     // Identify every vertex by its distinct encoded colour.
     let rgb = c.map(|v| [v.r, v.g, v.b].map(|x| (255. * x).round() as u8));
@@ -324,7 +316,7 @@ fn b0_b2_contiguous_opaque_merging_and_barrier_isolation() {
 
     let mut b0 = base_projected_mesh(vec![t0], ShadingMode::Gouraud, 1.0);
     b0.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(ColorRgba::rgb(0.0, 0.0, 0.0), 1.0)));
-    b0.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a: pts[0], b: pts[2], depth: 0.0 });
+    b0.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a: pts[0], b: pts[2], depth_key: [0.; 2] });
     let barrier = make_scene(vec![b0, base_projected_mesh(vec![t1], ShadingMode::Gouraud, 1.0)], 400.0, 400.0);
     let (pdf_barrier, _) = write_vector_pdf_with_options(
         400.0,
@@ -370,7 +362,7 @@ fn stacking_a_background_preserves_opaque_runs_and_paint_barriers() {
         }
         let first = &mut drawing.meshes[0];
         first.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(color, 1.)));
-        first.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a, b: c, depth: 0. });
+        first.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a, b: c, depth_key: [0.; 2] });
     }
 }
 
@@ -478,10 +470,8 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         ProjectedTri2D::from_display([points[0], points[1], points[2]], [ColorRgba::rgb(0.2, 0.4, 0.9), back, back]),
         ProjectedTri2D::from_display([points[0], points[2], points[3]], [ColorRgba::rgb(0.2, 0.4, 0.9), back, back]),
     ];
-    let lip = ProjectedTri2D::from_display(
-        [plane(25., 37.), plane(158., 45.), plane(90., 135.)],
-        [ColorRgba::rgb(0.9, 0.2, 0.2), near, near],
-    );
+    let corners = [plane(25., 37.), plane(158., 45.), plane(90., 135.)];
+    let lip = ProjectedTri2D::from_display(corners, [ColorRgba::rgb(0.9, 0.2, 0.2), near, near]);
     let sheet = |tris| base_projected_mesh(tris, ShadingMode::Gouraud, 1.0);
     // A fold within one front-facing sheet and two overlapping objects have the same coverage.
     for meshes in
@@ -503,9 +493,26 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         assert_eq!(meshes.len(), 2);
         assert!(meshes[0].verts.iter().all(|v| v.2[2] > v.2[0]));
         assert!(meshes[1].verts.iter().all(|v| v.2[0] > v.2[2]));
-        assert_eq!(meshes[1].verts.len(), 3 * (1 + 2 * 3), "one real lip plus one trapezoid per edge");
+        // A low-resolution pixel may cover a tip while its sampling
+        // point lies well outside the source triangle. Check the actual
+        // decoded field, independent of the support triangulation.
+        let lip = &meshes[1];
+        let xy = |&(x, y, _): &Vertex| DVec2::from(reconstruct_xy(lip, x, y));
+        let triangles = lip.verts.as_chunks::<3>().0;
+        for tip in corners {
+            assert!(triangles.last().unwrap().iter().any(|v| xy(v).distance(tip) < 0.001));
+            for direction in [DVec2::X, DVec2::Y, -DVec2::X, -DVec2::Y] {
+                let q = tip + 3.9 * direction;
+                let inside = |t: &[Vertex; 3]| {
+                    let [a, b, c] = t.each_ref().map(xy);
+                    let side = [(a, b), (b, c), (c, a)].map(|(s, e)| (e - s).perp_dot(q - s));
+                    side.iter().all(|&v| v >= 0.) || side.iter().all(|&v| v <= 0.)
+                };
+                assert!(triangles.iter().any(inside), "missing sample at {q}");
+            }
+        }
         assert_eq!(ops.matches("/SH0 sh").count(), 1);
-        assert_eq!(ops.matches("/SH1 sh").count(), 2);
+        assert_eq!(ops.matches("/SH1 sh").count(), 1);
         assert!(foreground.contains("/SH1 sh"));
     }
 }
@@ -539,7 +546,7 @@ fn creases_split_even_without_area_overlap_in_meshes_and_raw_overlays() {
             assert!(mesh.verts.iter().all(|v| (v.2[0] > 200) == wall), "edge colours crossed a crease");
             for (x, y, _) in &mesh.verts {
                 let (a, b) = reconstruct_xy(&mesh, *x, *y);
-                assert!((0.0..100.).contains(&a) && (0.0..100.).contains(&b), "off-page vertex {a}, {b}");
+                assert!((0.0..=100.).contains(&a) && (0.0..=100.).contains(&b), "off-page vertex {a}, {b}");
             }
         }
         assert!(sides.into_iter().all(|v| v));
@@ -587,9 +594,12 @@ fn a_colour_fan_never_replays_the_other_sectors() {
         }
         let visits: usize = meshes.iter().zip(&reads).map(|(m, n)| m.verts.len() / 3 * n).sum();
         assert_eq!(ops.matches("W*\nn\n").count(), count);
-        assert!(!meshes.is_empty());
-        assert!(visits <= 2 * 7 * count, "{count} facets required {visits} triangle visits");
-        assert!(reads.iter().all(|&n| (1..=2).contains(&n)), "{reads:?}");
+        assert_eq!(meshes.len(), count);
+        // The three corners plus four domain corners give eight triangles
+        // by Euler's formula. Each constrained side adds at most two.
+        let per_sector = 1 + 8 + 2 * 3;
+        assert!(visits <= per_sector * count, "{count} facets required {visits} triangle visits");
+        assert!(reads.iter().all(|&n| n == 1), "{reads:?}");
     }
 }
 
@@ -638,15 +648,15 @@ fn a_constant_field_keeps_the_outline_without_encoding_an_invisible_mesh() {
 }
 
 #[test]
-fn solid_support_unites_nearby_islands_without_replaying_their_outlines() {
+fn closely_spaced_solid_islands_keep_their_gaps_in_one_fill() {
     let p = DVec2::new;
     let c = ColorRgba::rgb(1., 0., 0.);
     let mut tris = vec![ProjectedTri2D::from_display(
         [p(0., 0.), p(100., 0.), p(0., 100.)],
         [0., 0.5, 1.].map(|v| ColorRgba::rgb(0., v, 1.)),
     )];
-    // The islands are distinct in the final fill, but their half-point
-    // colour supports overlap. The reader should see one simple undercoat.
+    // Each gap belongs to a visible part of the earlier gradient. Even
+    // islands closer than a support width must leave that colour intact.
     let count = 32;
     for i in 0..count {
         let x = 10. + i as f64 * 0.25;
@@ -661,16 +671,16 @@ fn solid_support_unites_nearby_islands_without_replaying_their_outlines() {
         .skip(1)
         .map(|s| s.split('\n').take_while(|l| *l != "Q").filter(|l| l.ends_with(" m")).count())
         .collect();
-    assert_eq!(rings, [1, count]);
+    assert_eq!(rings, [count]);
+    assert_eq!(ops.matches(" sh\n").count(), 1);
     assert!(!ops.contains("B*"));
-    // The hidden support has a bounded chord error. Only the visible
-    // islands need the same precision as the final clipping path.
-    let units: Vec<f64> = ops
-        .split("1 0 0 rg\n")
-        .take(2)
-        .map(|prefix| prefix.lines().next_back().unwrap().split_whitespace().next().unwrap().parse().unwrap())
-        .collect();
-    let width = mathdraw_core::ScreenTolerancePt::GOURAUD_BLEED_PT;
-    assert_eq!(units[1], 1. / mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT);
-    assert!(units[0] > units[1] && units[0] < width * mathdraw_core::ScreenTolerancePt::RIM_CHORD_ERROR);
+    let (base, fill) = ops.split_once("1 0 0 rg\n").unwrap();
+    assert!(base.contains("/SH0 sh"));
+    let unit = mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT;
+    for i in 0..count {
+        let left = (10. + i as f64 * 0.25) * unit;
+        for (x, y) in [(left, 20.), (left + 0.125 * unit, 20.), (left, 20.125)] {
+            assert!(fill.contains(&format!("{} {} ", x, y * unit)), "missing corner {x} {y}");
+        }
+    }
 }

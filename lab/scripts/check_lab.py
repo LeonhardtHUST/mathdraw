@@ -32,15 +32,17 @@ def load_cli_module():
 def check_static_hygiene():
     print("[Static] Checking import hygiene, Internal hiding, English comments, complexity & root isolation...")
     plain_re = re.compile(r"\bMathDraw\.Plain\b")
-    cjk_re = re.compile(r"[\u4e00-\u9fff]")
+    # Display text may use any script. Skip string literals, even those containing "--".
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|(?P<comment>--[^\n]*|\{-[\s\S]*?-\})')
+    cjk_re = re.compile(r"[\u3400-\u9fff]")
     for p in sorted(LAB_ROOT.rglob("*.hs")):
         if any(part in p.parts for part in (".cache", ".ghc-pkg-db", "out", "dist-newstyle")):
             continue
         text = p.read_text(encoding="utf-8")
         if plain_re.search(text):
             raise AssertionError(f"Forbidden MathDraw.Plain import/reference in {p}")
-        if cjk_re.search(text):
-            raise AssertionError(f"Non-English CJK text found in Haskell source {p}")
+        if any(cjk_re.search(m["comment"] or "") for m in tokens.finditer(text)):
+            raise AssertionError(f"Non-English CJK text found in a comment in {p}")
 
     # Check cabal file hides MathDraw.Lab.Internal.*
     cabal_txt = (LAB_ROOT / "mathdraw-lab.cabal").read_text(encoding="utf-8")
@@ -73,7 +75,7 @@ def check_static_hygiene():
         if cur_fn and (len(lines) - cur_start + 1) > 100:
             raise AssertionError(f"Function {cur_fn} in {p.name} exceeds 100 lines ({len(lines) - cur_start + 1}L)")
 
-    print("  PASS: 0 MathDraw.Plain, Internal hidden, English-only HS, all src functions <= 100L, root cabal.project clean.")
+    print("  PASS: 0 MathDraw.Plain, Internal hidden, English comments, all src functions <= 100L, root cabal.project clean.")
 
 
 def start_test_daemon(sock_path: Path):

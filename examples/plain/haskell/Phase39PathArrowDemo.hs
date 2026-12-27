@@ -201,8 +201,7 @@ buildDemo = do
       arcNode = CurveNode
         { curveGeometry    = arcC
         , curveVisible     = strokeSolid (rgb 0.78 0.14 0.18) 1.45
-        , curveHidden      = Just (strokeDashed (withAlpha 0.55 (rgb 0.78 0.14 0.18)) 1.0 2.6 2.0)
-        , curveEngineering = False
+        , curveHidden      = Just (InScene (strokeDashed (withAlpha 0.55 (rgb 0.78 0.14 0.18)) 1.0 2.6 2.0))
         , curveColors      = Nothing
         , curveMarkers     =
             [ CurveMarker 0.0 (ScreenMarker svgDiamond 7.0 7.0 Nothing)
@@ -211,7 +210,7 @@ buildDemo = do
             ]
         }
       rightScene = mconcat
-        [ meshNode sph sphMat (silBoth visSil hidSil)
+        [ meshNode sph sphMat (silBoth visSil (InScene hidSil))
         , mempty { sceneCurves = [arcNode] }
         , marker3dNode (Marker3D frontPt3D svgDot 7.0 7.0 (Just (rgb 0.06 0.54 0.40)) True)
         , marker3dNode (Marker3D backPt3D svgDot 7.0 7.0 (Just (rgb 0.06 0.54 0.40)) True)

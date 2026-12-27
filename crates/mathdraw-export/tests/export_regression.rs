@@ -144,7 +144,7 @@ fn a_straight_silhouette_keeps_line_commands_but_a_sphere_keeps_cubics() {
         scene.meshes[0].material.base_color.a = 1.;
         scene.meshes[0].silhouette_stroke = Some(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 0.7));
         let panel = scene.render_2d(VP).unwrap();
-        assert!(panel.meshes.iter().any(|m| !m.smooth_silhouettes.is_empty()));
+        assert!(panel.outlines.iter().any(|o| !o.paths.is_empty()));
         let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
         let (pdf, _) =
             write_vector_pdf(VP.0 as f32, VP.1 as f32, &ps, mathdraw_export::PdfTextMode::PdfOutlines).unwrap();
@@ -390,8 +390,7 @@ fn hidden_dash_phase_survives_glass_layer_changes_and_color_samples() {
     s.curves.push(Curve3D {
         points: vec![-P::X * 0.8, P::ZERO, P::X * 0.8],
         visible_stroke: StrokeStyle::solid(blue, 1.),
-        hidden_stroke: Some(StrokeStyle::dashed(red, 1., 4., 3.)),
-        engineering_lines: false,
+        hidden_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(red, 1., 4., 3.))),
         markers: vec![],
         vertex_colors: None,
     });
@@ -434,7 +433,6 @@ fn translucent_color_samples_share_one_stroke_opacity() {
         points: vec![-P::X * 0.02, P::ZERO, P::X * 0.02],
         visible_stroke: StrokeStyle::dashed(ink, 1.25, 2.8, 2.2),
         hidden_stroke: None,
-        engineering_lines: false,
         markers: vec![],
         vertex_colors: Some(vec![red, red, blue]),
     });
@@ -544,6 +542,7 @@ fn empty_overlay_clip_suppresses_vector_drawing_in_pdf_and_svg() {
         dash_offset_pt: 0.0,
     };
     let mut panel = RenderedScene2D {
+        outlines: Vec::new(),
         background: None,
         viewport_pt: (100.0, 100.0),
         meshes: vec![],
@@ -637,20 +636,79 @@ fn unified_overlay_tree_transparency_group_evenodd_and_tribatch_across_pdf_svg_m
 }
 
 #[test]
-fn crossing_glass_keeps_the_underlying_colour_on_both_sides() {
+fn crossing_glass_blends_once_over_an_unbroken_opaque_base() {
     let mut scene = crossing(1.);
     scene.meshes[1].material.base_color.a = 0.44;
+    // Keep red at full intensity while varying green across the solid.
+    // This exercises an actual Type 4 stream, including its antialiased clip.
+    let solid = &mut scene.meshes[0].mesh;
+    solid.vertex_colors = Some(solid.vertices.iter().map(|v| [1., (v.pos.x as f32 + 1.) * 0.25, 0.]).collect());
     for mesh in &mut scene.meshes {
         mesh.material.shading = ShadingMode::Gouraud;
     }
     for _ in 0..2 {
         let panel = scene.render_2d(VP).unwrap();
-        let left = colors_at(&panel, 75.);
-        let right = colors_at(&panel, 125.);
-        assert_eq!(left.len(), 2, "glass in front must blend once over the red plane");
-        assert_eq!(right.len(), 2, "glass must continue behind the antialiased red edge");
-        assert!(left[0].r > 0.99 && left[1].b > 0.99);
-        assert!(right[0].b > 0.99 && right[1].r > 0.99);
+        // Check both interiors and the samples immediately beside the crossing.
+        // Clipping both fills to opposite half-planes would let the page show through.
+        for dx in [25., 0.01] {
+            let left = colors_at(&panel, 100. - dx);
+            let right = colors_at(&panel, 100. + dx);
+            assert_eq!(left.len(), 2, "glass in front must blend once over the red plane");
+            assert_eq!(right.len(), 1, "the opaque plane must occlude the blue glass");
+            assert!(left[0].r > 0.99 && left[1].b > 0.99 && right[0].r > 0.99);
+        }
+        let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+        let pdf = write_vector_pdf(200., 200., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap().0;
+        let ops = page_ops(&pdf);
+        let calls: Vec<_> = ops.lines().filter(|l| l.ends_with(" sh") || l.ends_with(" Do")).collect();
+        assert_eq!(calls.len(), 2, "one continuous base then one isolated overlay: {calls:?}");
+        assert!(calls[0].ends_with(" sh") && calls[1].ends_with(" Do"));
         scene.meshes.reverse();
+    }
+}
+
+#[test]
+fn hidden_outlines_use_the_same_paint_order_in_pdf_svg_and_animation() {
+    use mathdraw_export::display_list::{lower_page_to_sink, RecordedOp, RecordingSink, ResolvedPage};
+    let mut scene = test_sphere_scene();
+    let square = |w: f64, z: f64| {
+        build_polyhedron(&[P::new(-w, -w, z), P::new(w, -w, z), P::new(w, w, z), P::new(-w, w, z)], &[vec![0, 1, 2, 3]])
+            .unwrap()
+    };
+    scene.meshes[0].mesh = square(1., 1.);
+    scene.meshes[0].material.transparency = TransparencyMode::WholeObjectGroup;
+    let mut base = scene.meshes[0].clone();
+    base.mesh = square(0.5, 0.);
+    base.material.base_color.a = 1.;
+    scene.meshes.push(base);
+    let pen = StrokeStyle::dashed(ColorRgba::new(0., 1., 0., 0.75), 0.5, 2., 1.);
+    let spec = RenderSpec { outline_visibility: LineVisibility::HiddenLine, ..Default::default() };
+    for (placement, before) in [(HiddenStroke::InScene(pen.clone()), true), (HiddenStroke::AboveFills(pen), false)] {
+        scene.meshes[1].hidden_silhouette_stroke = Some(placement);
+        let panel = scene.render_with(VP, spec).unwrap();
+        let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+        let pdf = write_vector_pdf(200., 200., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap().0;
+        let ops = page_ops(&pdf);
+        let stroke = ops.find("] 0 d").unwrap();
+        let glass = ops.find(" Do").unwrap();
+        assert_eq!(stroke < glass, before);
+        let svg = write_vector_svg(200., 200., &panels);
+        let stroke = svg.find("stroke-dasharray=").unwrap();
+        let glass = svg.find(r#"<g opacity="0.5">"#).unwrap();
+        assert_eq!(stroke < glass, before);
+        let page =
+            ResolvedPage { width_pt: 200., height_pt: 200., background: ColorRgba::rgb(1., 1., 1.), panels: &panels };
+        let mut sink = RecordingSink::default();
+        lower_page_to_sink(&page, &mut sink).unwrap();
+        let stroke = sink
+            .ops
+            .iter()
+            .position(|op| {
+                matches!(op, RecordedOp::PathStroke(s, ..)
+            if s.dash_pt == [2., 1.] && s.color.a == 0.75)
+            })
+            .unwrap();
+        let glass = sink.ops.iter().position(|op| matches!(op, RecordedOp::PushGroup(0.5))).unwrap();
+        assert_eq!(stroke < glass, before);
     }
 }

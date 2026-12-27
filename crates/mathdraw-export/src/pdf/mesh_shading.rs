@@ -203,21 +203,6 @@ impl Encoder {
         }
     }
 
-    // Align only the outward displacement to the coordinate byte grid.
-    // Real projected vertices always use all of the requested bits.
-    fn support_width(&self, width: f64) -> DVec2 {
-        let [x0, x1, y0, y1] = self.decode;
-        let aligned = |span: f64| {
-            let unit = span.max(f64::from(ScreenTolerancePt::PDF_SHADING_MIN_PT)) / self.bits.max_quant() as f64;
-            let mut step = unit;
-            while step * 256. <= width {
-                step *= 256.;
-            }
-            (width / step).round().max(1.) * step
-        };
-        DVec2::new(aligned(x1 - x0), aligned(y1 - y0))
-    }
-
     // Only non-overlapping faces of one continuous field may change
     // order. Prefer neighbours with fewer remaining exits, then source ID.
     fn mesh(&mut self, tris: &[ProjectedTri2D], origin: DVec2) {
@@ -253,27 +238,17 @@ impl Encoder {
             }
         }
     }
-
-    fn region(&mut self, mesh: &GouraudMesh, offset: DVec2) {
-        for edge in &mesh.rim {
-            for t in edge.strip(self.support_width(edge.width)) {
-                self.triangle(std::array::from_fn(|k| self.vertex(t.p[k] + offset, t.vertex_colors[k])));
-            }
-        }
-        // Real ink always covers support.
-        self.mesh(&mesh.tris, offset);
-    }
 }
 
 /// Keep a colour field in page coordinates. Every sh operator consumes
 /// its whole stream, even for geometry outside the active clip.
-pub(super) fn encode_gouraud_stream_bits(meshes: &[GouraudMesh], offset: DVec2, bits: CoordBits) -> MeshShadingStream {
-    let (lo, hi) = bounds(meshes.iter().flat_map(|mesh| &mesh.tris));
-    let pad = ScreenTolerancePt::GOURAUD_BLEED_PT.ceil();
-    let mut enc = Encoder::new(lo + offset - pad, hi + offset + pad, bits);
-    for mesh in meshes {
-        enc.region(mesh, offset);
-    }
+pub(super) fn encode_gouraud_stream_bits(mesh: &GouraudMesh, offset: DVec2, bits: CoordBits) -> MeshShadingStream {
+    let (lo, hi) = bounds(mesh.support.iter().chain(&mesh.tris));
+    let mut enc = Encoder::new(lo + offset, hi + offset, bits);
+    // Both passes use the same coordinate lattice. The original facets
+    // take precedence everywhere they supply a sample.
+    enc.mesh(&mesh.support, offset);
+    enc.mesh(&mesh.tris, offset);
     enc.data
 }
 

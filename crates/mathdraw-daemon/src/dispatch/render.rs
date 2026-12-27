@@ -242,6 +242,7 @@ pub(super) fn render_2d_overlay(
     }
     let layer = resolve_overlay_layer(layer_ref, cache);
     let rendered = RenderedScene2D {
+        outlines: Vec::new(),
         background: None,
         viewport_pt: (viewport_pt[0], viewport_pt[1]),
         meshes: Vec::new(),
@@ -530,7 +531,6 @@ mod tests {
                     1.0,
                 ),
                 hidden_stroke: None,
-                engineering_lines: false,
                 vertex_colors: None,
                 markers: Vec::new(),
             }],

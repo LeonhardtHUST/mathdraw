@@ -60,18 +60,18 @@ upperMaterial = MaterialSpec
 lowerOutline :: SilhouetteSpec
 lowerOutline = SilhouetteSpec
   (Just (StrokeStyle (Color 0.08 0.18 0.34 0.94) 0.38 [] JoinRound CapRound 4))
-  (Just (StrokeStyle (Color 0.95 0.85 0.36 0.80) 0.32 [1.8, 1.3] JoinRound CapRound 4))
+  (Just (InScene (StrokeStyle (Color 0.95 0.85 0.36 0.80) 0.32 [1.8, 1.3] JoinRound CapRound 4)))
 
 upperOutline :: SilhouetteSpec
 upperOutline = SilhouetteSpec
   (Just (StrokeStyle (Color 0.46 0.22 0.06 0.94) 0.38 [] JoinRound CapRound 4))
-  Nothing
+  (Just (AboveFills (StrokeStyle (Color 0.99 0.77 0.32 0.92) 0.32 [1.8, 1.3] JoinRound CapRound 4)))
 
 renderSplitPanel :: Vec3 -> SplitResult -> Draw Box2D
 renderSplitPanel upperShift cutRes =
   let cam = CameraSpec (5.8, -5.2, 3.8) (0.15, 0.0, 0.20) 34.0 Nothing Nothing Nothing
       lighting = LightingSpec (1.2, 1.4, 2.2) 0.36 0.64
-      renderSpec = RenderSpec HiddenLine OpaqueOnly Nothing Nothing
+      renderSpec = RenderSpec HiddenLine HiddenLine Nothing Nothing
       view = ViewSpec cam lighting renderSpec Nothing
       scene = mempty
         { sceneMeshes =

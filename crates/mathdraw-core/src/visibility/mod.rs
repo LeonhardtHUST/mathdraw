@@ -12,6 +12,26 @@ pub enum LineVisibility {
     OpaqueOnly,
 }
 
+/// A pen and the position at which its geometry is composited.
+/// Sorting by pen keeps hidden ink underneath the foreground strokes.
+#[derive(Clone, Copy, Debug, PartialOrd, Ord, PartialEq, Eq)]
+pub(crate) enum StrokeLayer {
+    Hidden(usize),
+    Visible(usize),
+}
+
+impl StrokeLayer {
+    pub fn before(self) -> usize {
+        match self {
+            Self::Hidden(i) | Self::Visible(i) => i,
+        }
+    }
+
+    pub fn hidden(self) -> bool {
+        matches!(self, Self::Hidden(_))
+    }
+}
+
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind")]
 pub enum FogSpec {

@@ -53,7 +53,7 @@ buildPanel cylLower cylUpper badge mat =
   let sil = SilhouetteSpec (Just (StrokeStyle (Color 0.14 0.18 0.24 0.90) 0.75 [] JoinRound CapRound 4)) Nothing
       vis = StrokeStyle (Color 0.80 0.12 0.18 1.0) 1.55 [] JoinRound CapRound 4
       hid = StrokeStyle (Color 0.80 0.12 0.18 0.42) 1.10 [3.0, 2.2] JoinRound CapRound 4
-      viviani = CurveNode (Curve3D (sampleViviani 240) []) vis (Just hid) False Nothing []
+      viviani = CurveNode (Curve3D (sampleViviani 240) []) vis (Just (InScene hid)) Nothing []
       scene = mempty
         { sceneMeshes =
             [ MeshNode cylLower identityMat4                    mat sil

@@ -240,15 +240,15 @@ strokeDashed     :: Color -> Double -> Double -> Double -> StrokeStyle
 strokeDotted     :: Color -> Double -> Double -> StrokeStyle
 
 silSolid         :: StrokeStyle -> SilhouetteSpec
-silBoth          :: StrokeStyle -> StrokeStyle -> SilhouetteSpec
+silBoth          :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
 noSilhouette     :: SilhouetteSpec
 
 meshNode         :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
 meshNodeAt       :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-curveNode        :: Curve3D -> StrokeStyle -> Maybe StrokeStyle -> Scene3D
-poly3d           :: StrokeStyle -> Maybe StrokeStyle -> [Pt3] -> Scene3D
-seg3d            :: StrokeStyle -> Maybe StrokeStyle -> Pt3 -> Pt3 -> Scene3D
-doubleArrowCurve :: StrokeStyle -> Maybe StrokeStyle -> MarkerKind -> [Pt3] -> Scene3D
+curveNode        :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
+poly3d           :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
+seg3d            :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
+doubleArrowCurve :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
 wrappedNode      :: Wrapped3D -> Scene3D
 labelNode        :: Label3D -> Scene3D
 marker3dNode     :: Marker3D -> Scene3D
@@ -262,7 +262,8 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 
 - `strokeDotted c w gap` 将虚线模式设为 `[w, gap]`（点长等于线宽）。
 - `meshNode` 以 `matIdentity` 放置网格；`meshNodeAt xf` 设置 `nodeTransform = xf` 而不烘焙顶点。
-- `curveNode`、`poly3d` 与 `seg3d` 构造标准非工程线 `CurveNode`（`curveEngineering = False`、`curveColors = Nothing`、`curveMarkers = []`）。若需工程中心线、逐顶点曲线着色或自定义标记，请直接构造 `CurveNode`。
+- `silBoth vis (AboveFills hid)` 让被遮挡的网格轮廓在三维填充之后绘制。`seg3d vis (Just (InScene hid)) p q` 让线段的隐藏笔随场景合成。同一场景可以逐笔选择。`curveNode`、`poly3d`、`seg3d` 和 `doubleArrowCurve` 的隐藏笔均可填 `Nothing` 以省略隐藏段。
+- `HiddenLine` 和 `OpaqueOnly` 决定哪些区段使用隐藏笔。要让外部半透明面也触发隐藏轮廓，设置 `outlineVisibility = HiddenLine`。笔的透明度、线宽和虚线长度（pt）均由 `StrokeStyle` 指定。
 - `doubleArrowCurve vis hid mk pts` 在 `pts` 两端放置朝外箭头：`ConeMarker3D` 直接复用引擎原生双端箭杆裁剪，二维 `ArrowMarker` 则附加一条零透明度反向伴随曲线以保证主线只绘制一次。
 
 **注意：`meshNode` 与 `meshNodeAt` 返回 `Scene3D`，不是 `MeshNode` 记录。需要记录时使用 `MeshNode` 构造器。**

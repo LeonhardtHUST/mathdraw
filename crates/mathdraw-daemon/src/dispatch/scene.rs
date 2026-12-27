@@ -169,7 +169,6 @@ fn assemble_scene_3d(
             points: c.points.iter().map(|p| DVec3::from_array(*p)).collect(),
             visible_stroke: c.visible_stroke.clone(),
             hidden_stroke: c.hidden_stroke.clone(),
-            engineering_lines: c.engineering_lines,
             vertex_colors: c.vertex_colors.clone(),
             markers: resolve_curve_markers(&c.markers, cache),
         })

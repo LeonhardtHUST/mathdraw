@@ -65,9 +65,9 @@ impl Traversal {
                 continue;
             };
             self.visits[v].next += 1;
-            // Opaque matter fits between transparency passes. A surface in
-            // front of the glass bounds its slot, never splits the glass.
-            if n.glass && !nodes[to].glass {
+            // Opaque/transparent intersections cut the transparent coverage.
+            // They never constrain ordering within either set of faces.
+            if n.glass != nodes[to].glass {
                 continue;
             }
             if self.visits[to].index == UNSEEN {

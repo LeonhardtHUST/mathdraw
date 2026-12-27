@@ -111,7 +111,7 @@ buildDemo = do
   let vp = Viewport 210.0 180.0
       visSil = strokeSolid (rgb 0.14 0.18 0.24) 0.85
       hidSil = strokeDashed (withAlpha 0.60 (rgb 0.22 0.28 0.36)) 0.50 2.4 2.0
-      bothSil = silBoth visSil hidSil
+      bothSil = silBoth visSil (InScene hidSil)
       visOnlySil = silSolid visSil
 
   -- Panel 1: Cone (analytical apex normal) + Frustum + tilted conic section curve
@@ -140,7 +140,7 @@ buildDemo = do
         , curveNode
             conicEllipse
             (strokeSolid (rgb 0.80 0.14 0.18) 1.45)
-            (Just (strokeDashed (withAlpha 0.55 (rgb 0.80 0.14 0.18)) 0.95 2.4 2.0))
+            (Just (InScene (strokeDashed (withAlpha 0.55 (rgb 0.80 0.14 0.18)) 0.95 2.4 2.0)))
         , overlayNode lbl1
         ]
       v1 = defaultView
@@ -232,7 +232,6 @@ buildDemo = do
         { curveGeometry    = Curve3D [fp, vAdd fp (vScale frameLen dir)] []
         , curveVisible     = strokeSolid col 1.5
         , curveHidden      = Nothing
-        , curveEngineering = False
         , curveColors      = Nothing
         , curveMarkers     = [CurveMarker 1.0 (ConeMarker3D 0.045 0.14 col ConeAlignChord)]
         }

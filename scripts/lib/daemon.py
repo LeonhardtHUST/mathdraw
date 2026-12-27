@@ -129,7 +129,7 @@ def ghc_build(root: Path, src: Path, name: str, env: dict) -> Path:
     binary = cache / name
     run_cmd(
         [
-            "ghc", "-XHaskell2010", "-Wall", "-Werror", f"-i{root / 'haskell/src'}",
+            "ghc", "-XHaskell2010", "-Wall", "-Werror", f"-i{root / 'haskell/src'}", f"-i{src.parent}",
             "-outputdir", str(objects), "-o", str(binary), str(src),
         ],
         root,

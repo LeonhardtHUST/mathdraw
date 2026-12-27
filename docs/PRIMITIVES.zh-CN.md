@@ -1,8 +1,8 @@
-# MathDraw 核心原语参考（Core / Protocol v12）
+# MathDraw 核心原语参考（Core / Protocol v13）
 
 > English version: [`PRIMITIVES.md`](PRIMITIVES.md)
 
-`MathDraw.Core` 是一个类 TeX 风格的不可约纯矢量三维数学绘图微核，通过 Unix Domain Socket 上的 MessagePack RPC（Protocol v12）与 `mathdraw-daemon` 通信。
+`MathDraw.Core` 是一个类 TeX 风格的不可约纯矢量三维数学绘图微核，通过 Unix Domain Socket 上的 MessagePack RPC（Protocol v13）与 `mathdraw-daemon` 通信。
 
 ## 1. 架构与模块接口
 
@@ -93,7 +93,7 @@ wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
 
-- `runMathDraw` 连接 Unix 套接字并执行 Protocol v12 握手。会话退出时尝试发送 `EndSession` 并关闭连接。连接失败等 I/O 异常可以由调用方捕获。
+- `runMathDraw` 连接 Unix 套接字并执行 Protocol v13 握手。会话退出时尝试发送 `EndSession` 并关闭连接。连接失败等 I/O 异常可以由调用方捕获。
 - `withScope` 创建词法资源作用域。`ReleaseAll` 释放本层引用。`TransferToParent` 从成功结果中选取资源引用，原子交接给直接父作用域。无效或过期引用返回 `INVALID_HANDLE`，对应数据即使仍在 LRU 中也一样。
 - `boxResources` 从排版树提取面板引用。例如 `withScope (TransferToParent boxResources) buildFigure` 将排版盒交给外层导出。`meshResource`、`regionResource`、`assetResource`、`pdfDocResource`、`glyphRunResource`（见 2.5 节）、`wrappedResource` 和 `preparedResource` 是纯引用访问器。
 - `drawError`：在本地以结构化 `DrawError` 短路终止 `Draw` 计算。
@@ -242,10 +242,14 @@ strutY :: Double -> Box2D
 - `MeshNode` 包含 `nodeMesh`、`nodeTransform`、`nodeMaterial` 与 `nodeSilhouette`：
   - `MaterialSpec` 支持 `matBackColor :: Maybe Color`（独立背面着色）与 `matMeshEdge :: Maybe MeshEdge`（`TriangleEdges StrokeStyle | ParameterGrid StrokeStyle`）。
   - `SilhouetteSpec` 控制 `visibleOutline` 与 `hiddenOutline`。
-- `CurveNode` 包含 `curveGeometry :: Curve3D`、`curveVisible`、`curveHidden`、`curveEngineering`、`curveColors` 与 `curveMarkers`：
-  - `curveEngineering = True` 将曲线路由至工程线 HLR 通道（例如中心线或辅助构造线，不受普通曲面遮挡）。
+- `CurveNode` 包含 `curveGeometry :: Curve3D`、`curveVisible`、`curveHidden`、`curveColors` 与 `curveMarkers`：
   - `CurveMarker.markerPos` 表示沿折线的**归一化弧长比例**，自动钳位在 `[0.0, 1.0]`。
   - `ArrowMarker asset w h col` 默认假设二维 `Asset2D` 朝向 **`+X`**，并在屏幕空间旋转以对齐 `markerPos` 处的二维投影切向；`ConeMarker3D` 将三维圆锥底面中心置于曲线上，其局部 `+Z` 轴对齐三维曲线切向（位于起点 `markerPos <= eps` 时反向并裁剪箭杆）。
+- `curveHidden` 和 `hiddenOutline` 各自接受 `Maybe HiddenStroke`。`Nothing` 省略隐藏段。曲线默认按 `HiddenLine` 判断遮挡，外部网格轮廓默认按 `OpaqueOnly` 判断遮挡。前者计入半透明面，后者只计入不透明面。轮廓始终处理自身遮挡。
+  - `Just (InScene pen)` 把隐藏笔放在实际挡住该段的填充之前绘制，前方的透明面各合成一次，不透明面完全挡住该段。
+  - `Just (AboveFills pen)` 在所有三维填充之后绘制隐藏段。它不把可见段改成虚线，也不覆盖随后绘制的二维标注。
+  - 两种位置均保留隐藏笔的透明度、线宽和虚线长度（pt）。指定 `curveColors` 时，插值后的顶点色替代笔的 RGB，虚线相位沿投影曲线连续。
+  - 例如 `SilhouetteSpec (Just vis) (Just (AboveFills (StrokeStyle (Color 1 0.8 0.3 0.9) 0.32 [1.8, 1.3] JoinRound CapRound 4)))`。需要让半透明的外部零件触发隐藏笔时，设置 `outlineVisibility = HiddenLine`。
 - `ViewSpec` 包含 `viewCamera`、`viewLighting`、`viewRender`（`curveVisibility`、`outlineVisibility`、`bgColor`、`renderFog`）与 `viewTuning :: Maybe TuningSpec`：
   - `CameraSpec` 采用**右手坐标系**（`look_at_rh`），默认上方向为 `(0, 0, 1)`（`+Z` 朝上）；当视线方向与 Z 轴近似共线时自动回退至 `(0, 1, 0)`。
 
@@ -321,9 +325,9 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 - `Region2` 为守护进程托管的不透明正则化二维点集句柄（数学 Y-up：外环 CCW、孔洞 CW，支持空集、多孤岛、孔中岛），自动纳入 `withScope` 词法释放与内容哈希缓存。
 - `regionFromPath` 为 Core 唯一路径构造入口，支持曲线自适应展平、未闭合子路径隐式闭合与 `FillNonZero`/`FillEvenOdd` 正则化；`regionFromAsset` 将矢量资产提取为 `Region2`；`regionFromField` 从行主序小端 `f64` 标量场提取 `f(x, y) <= level` 子水平集；`regionBool` 执行并/交/差/异或；`regionComponents`、`regionSign` 与 `regionSignedDistance` 提供分量读取、批量点内外/边界符号分类与基于 2D BVH 的精确带符号欧氏距离查询。
 
-## 3. 守护进程 Protocol v12（`RpcRequest`）
+## 3. 守护进程 Protocol v13（`RpcRequest`）
 
-- **会话与作用域**：`RequireProtocol`（`version: 12`）、`BeginScope`、`EndScope`（`transfer`）、`EndSession`
+- **会话与作用域**：`RequireProtocol`（`version: 13`）、`BeginScope`、`EndScope`（`transfer`）、`EndSession`
 - **三维网格构造**：`RegisterPrimitive`（`Cylinder` / `Sphere` / `Cone`）、`RegisterParamSurface`、`RegisterPolyhedron`、`RegisterRevolve`、`RegisterLoft`、`RegisterRegion`、`RegisterExtrude`、`Sweep`、`ImportMesh3D`、`BuildInstancedMesh`、`MeshFromField3D`、`MeshFromImplicit`
 - **二维正则化区域**：`RegionFromPath`、`RegionFromAsset`、`RegionFromField`、`RegionBool`、`RegionComponents`、`RegionSign`、`RegionSignedDistance`
 - **三维网格算子与查询**：`TransformMesh`、`UpdateMeshVertices`、`MeshSignedDistance3D`（`query.kind = Points` 对应 `meshSignedDistance3D`，`Grid` 对应 `meshSignedField3D`）、`SetVertexColors`、`Split`、`BoolOp`、`ProjectMesh`、`IntersectSurfaces`、`IntersectCurveSurface`、`BoundingBox`、`ProjectPoint`、`MeasureScene`
@@ -414,7 +418,8 @@ data StrokeStyle = StrokeStyle
 data TransparencyMode = PerFacet | PerSheetGroup | WholeObjectGroup
 data ShadingMode      = Faceted | Gouraud
 data MeshEdge         = TriangleEdges StrokeStyle | ParameterGrid StrokeStyle
-data SilhouetteSpec   = SilhouetteSpec { visibleOutline :: Maybe StrokeStyle, hiddenOutline :: Maybe StrokeStyle }
+data HiddenStroke     = InScene StrokeStyle | AboveFills StrokeStyle
+data SilhouetteSpec   = SilhouetteSpec { visibleOutline :: Maybe StrokeStyle, hiddenOutline :: Maybe HiddenStroke }
 data LineVisibility   = HiddenLine | OpaqueOnly
 data FogSpec          = LinearFog Color Double Double | ExponentialFog Color Double Double
 
@@ -451,7 +456,9 @@ data TuningSpec = TuningSpec
 
 #### 描边几何
 
-声明见 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v12 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CLI、客户端和 daemon 需配套升级。CAS 仍为 v2。
+[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v13 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
+
+声明见 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v13 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
 
 - `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20` 选择尖角和平帽。Core 构造器要求写齐所有字段。
 - 线宽与虚线以 pt 计，须有限、非负且能用后端单精度表示。空列表为实线，非空周期必须为正且有限。奇数项按两遍循环。直接绘制时零宽为发丝线，路径资产的零宽描边不产生墨迹。
@@ -698,7 +705,7 @@ data Marker3D    = Marker3D { marker3dPos :: Pt3, marker3dAsset :: Asset2D, mark
 data TexLabel    = TexLabel Int Pt2 String
 
 data MeshNode  = MeshNode { nodeMesh :: Mesh3D, nodeTransform :: Mat4, nodeMaterial :: MaterialSpec, nodeSilhouette :: SilhouetteSpec }
-data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe StrokeStyle, curveEngineering :: Bool, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
+data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe HiddenStroke, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
 data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode], sceneWrapped :: [Wrapped3D], sceneLabels :: [Label3D], sceneMarkers3d :: [Marker3D], sceneOverlays2d :: [Overlay2DLayer] }
 ```
 

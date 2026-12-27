@@ -1,20 +1,19 @@
-//! A compositing pass separates two possible positions of opaque paint.
-//! Only an inversion in the projected overlap can require a geometric cut.
+//! Paint opaque matter continuously. A transparent face contributes only
+//! where it lies in front of every opaque blocker on the same ray.
 use super::face_order::Components;
 use super::face_partition::{Cell, Coverage, Mask, Ranks};
 use super::face_pool::Node;
-use super::{profile, Face, ProjectedMesh2D, ProjectedTri2D, RenderError, Workspace};
+use super::{profile, ProjectedMesh2D, ProjectedTri2D, RenderError, Workspace};
 use crate::TransparencyMode;
 use glam::DVec3;
 use std::cmp::Reverse;
-use std::ops::Range;
 
-// Even slots contain opaque paint, odd slots apply opacity once.
-// Batch changes within an opaque slot never split a sheet of glass.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Level {
-    layer: usize,
-    batch: usize,
+// Larger levels paint first. A change of transparent coverage never
+// introduces a cut into a continuous opaque field.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Level {
+    Glass(usize),
+    Opaque(usize),
 }
 
 pub(super) struct Piece {
@@ -26,54 +25,7 @@ pub(super) struct Piece {
 pub(super) struct Schedule {
     pub pieces: Vec<Piece>,
     pub fragments: Vec<ProjectedTri2D>,
-    pub sheets: Vec<Sheet>,
 }
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct Sheet {
-    ahead: bool,
-    behind: bool,
-    reverse: bool,
-}
-
-impl Sheet {
-    pub fn split(&self) -> bool {
-        self.reverse || self.ahead && self.behind
-    }
-}
-
-fn sheets(nodes: &[Node], count: usize, work: &Workspace) -> Result<Vec<Sheet>, RenderError> {
-    let mut sheets = work.vec("sheet directions", count)?;
-    sheets.resize(count, Sheet::default());
-    for a in nodes {
-        for &j in &a.nearer {
-            let b = &nodes[j];
-            if a.mesh != b.mesh {
-                sheets[a.mesh].behind = true;
-                sheets[b.mesh].ahead = true;
-            } else if a.front && !b.front {
-                sheets[a.mesh].reverse = true;
-            }
-        }
-    }
-    Ok(sheets)
-}
-
-#[derive(Clone)]
-struct Placement {
-    first: usize,
-    last: usize,
-    batch: usize,
-    pieces: Range<usize>,
-}
-
-impl Placement {
-    fn new() -> Self {
-        Self { first: 0, last: usize::MAX, batch: 0, pieces: 0..0 }
-    }
-}
-
-type Blocker = (Coverage, usize, Option<usize>);
 
 struct Solver<'a> {
     nodes: &'a [Node],
@@ -81,7 +33,7 @@ struct Solver<'a> {
     components: &'a Components,
     work: &'a Workspace,
     plan: Schedule,
-    at: Vec<Placement>,
+    farthest: Vec<usize>,
 }
 
 impl Solver<'_> {
@@ -103,39 +55,31 @@ impl Solver<'_> {
 
     fn coverage(&self, i: usize, j: usize) -> Option<Coverage> {
         let (a, b) = (&self.nodes[i], &self.nodes[j]);
-        if a.glass {
-            if self.components.start[i] != self.components.start[j] {
-                return None;
-            }
-            if self.scope(i) == self.scope(j) {
-                return Some(Coverage::Hidden);
-            }
-            if self.meshes[b.mesh].material.transparency == TransparencyMode::PerFacet {
-                return Some(Coverage::Facets);
-            }
-            let (m, s) = self.scope(j);
-            return Some(Coverage::Sheet(m, s));
+        if a.glass != b.glass {
+            return a.glass.then_some(Coverage::Hidden);
         }
-        if b.glass {
-            let p = &self.at[i];
-            return (p.first < p.last && self.at[j].last >= p.first).then_some(Coverage::Behind(0));
+        // Different components already have a consistent back-to-front order.
+        if self.components.start[i] != self.components.start[j] {
+            return None;
         }
-        let front = (self.at[i].first, self.at[i].batch);
-        let back = (self.at[j].last, self.at[j].batch);
-        (front < back || front == back && self.paint_key(j) < self.paint_key(i)).then_some(Coverage::Hidden)
+        if !a.glass {
+            return (self.paint_key(j) < self.paint_key(i)).then_some(Coverage::Hidden);
+        }
+        if self.scope(i) == self.scope(j) {
+            return Some(Coverage::Hidden);
+        }
+        if self.meshes[b.mesh].material.transparency == TransparencyMode::PerFacet {
+            return Some(Coverage::Facets);
+        }
+        let (m, s) = self.scope(j);
+        Some(Coverage::Sheet(m, s))
     }
 
-    fn blockers(&self, i: usize) -> Result<Vec<Blocker>, RenderError> {
+    fn blockers(&self, i: usize) -> Result<Vec<(Coverage, usize)>, RenderError> {
         let mut out = Vec::new();
-        let stage = "local occluders";
         for &j in &self.nodes[i].nearer {
-            let Some(cover) = self.coverage(i, j) else { continue };
-            if let Coverage::Behind(_) = cover {
-                for p in &self.plan.pieces[self.at[j].pieces.clone()] {
-                    self.work.push(stage, &mut out, (Coverage::Behind(p.level.layer + 1), j, p.fragment))?;
-                }
-            } else {
-                self.work.push(stage, &mut out, (cover, j, None))?;
+            if let Some(cover) = self.coverage(i, j) {
+                self.work.push("local occluders", &mut out, (cover, j))?;
             }
         }
         // Group equal opacity scopes. Process nearby blockers first to
@@ -151,25 +95,17 @@ impl Solver<'_> {
         Ok(out)
     }
 
-    fn partition(&self, i: usize, initial: usize) -> Result<Vec<Cell>, RenderError> {
+    fn partition(&self, i: usize, list: Vec<(Coverage, usize)>) -> Result<Vec<Cell>, RenderError> {
         let a = self.nodes[i].face(self.meshes);
-        let list = self.blockers(i)?;
-        let mut cell = Cell::whole(self.work)?;
-        cell.rank = initial;
+        let cell = Cell::whole(self.work)?;
         let mut ranks = Ranks::default();
         let mut cells = self.work.vec("local cells", 1)?;
         cells.push(cell);
         let mut scratch = Vec::new();
-        for &(cover, j, fragment) in &list {
+        for &(cover, j) in &list {
             let b = &self.nodes[j];
             let crossing = b.nearer.binary_search(&i).is_ok();
-            let face = fragment.map_or_else(
-                || b.face(self.meshes),
-                |k| {
-                    let t = &self.plan.fragments[k];
-                    Face::new(t.p, t.depth_key)
-                },
-            );
+            let face = b.face(self.meshes);
             if cover == Coverage::Hidden {
                 Mask::new(&a, &face, crossing).apply(&mut cells, &mut scratch, self.work)?;
             } else {
@@ -201,109 +137,45 @@ impl Solver<'_> {
     }
 
     fn resolve(&mut self, i: usize, first: usize) -> Result<(), RenderError> {
-        let n = &self.nodes[i];
-        let batch = self.at[i].batch;
-        let before = self.plan.pieces.len();
-        let mut cells = self.partition(i, if n.glass { 0 } else { first })?;
-        let mut near = usize::MAX;
-        let mut far = 0;
+        let glass = self.nodes[i].glass;
+        let level = |rank| if glass { Level::Glass(rank) } else { Level::Opaque(rank) };
+        self.farthest[i] = first;
+        let blockers = self.blockers(i)?;
+        if blockers.is_empty() {
+            return self.emit(i, level(first), None);
+        }
+        let mut cells = self.partition(i, blockers)?;
         for cell in cells.drain(..) {
-            let layer = if n.glass { first + 2 * cell.rank } else { cell.rank };
-            near = near.min(layer);
-            far = far.max(layer);
-            self.emit(i, Level { layer, batch }, Some(&cell))?;
+            let rank = first + cell.rank;
+            self.farthest[i] = self.farthest[i].max(rank);
+            self.emit(i, level(rank), Some(&cell))?;
             self.work.release(cell.vertices);
         }
         self.work.release(cells);
-        if n.glass {
-            self.at[i] = Placement { first: near, last: far, batch, pieces: before..self.plan.pieces.len() };
-        }
         Ok(())
     }
 
-    fn glass_passes(&mut self) -> Result<(), RenderError> {
-        for group in self.components.ranges() {
-            if !self.nodes[group[0]].glass {
-                continue;
-            }
-            let first = group
-                .iter()
-                .flat_map(|&i| self.nodes[i].nearer.iter())
-                .filter(|&&j| self.nodes[j].glass && self.components.start[group[0]] != self.components.start[j])
-                .map(|&j| self.at[j].last + 2)
-                .max()
-                .unwrap_or(1);
-            for &i in group {
-                self.resolve(i, first)?;
-            }
-        }
-        Ok(())
-    }
-
-    // Each nearer sheet gives a lower bound and each farther one an
-    // upper bound. Only inconsistent intervals need local glass masks.
-    fn intervals(&mut self) -> Result<(), RenderError> {
-        let mut targets = self.work.vec("mesh intervals", self.meshes.len())?;
-        targets.resize(self.meshes.len(), (0, usize::MAX));
-        for (i, a) in self.nodes.iter().enumerate().filter(|(_, n)| n.glass) {
-            if self.at[i].pieces.is_empty() {
-                continue;
-            }
-            for &j in &a.nearer {
-                if !self.nodes[j].glass {
-                    self.at[j].last = self.at[j].last.min(self.at[i].first - 1);
-                }
-            }
-        }
-        for (i, a) in self.nodes.iter().enumerate().filter(|(_, n)| !n.glass) {
-            let lo = a
-                .nearer
-                .iter()
-                .filter(|&&j| self.nodes[j].glass && !self.at[j].pieces.is_empty())
-                .map(|&j| self.at[j].last + 1)
-                .max()
-                .unwrap_or(0);
-            self.at[i].first = lo;
-            let (begin, end) = &mut targets[a.mesh];
-            *begin = (*begin).max(lo);
-            *end = (*end).min(self.at[i].last);
-        }
-        for (i, n) in self.nodes.iter().enumerate().filter(|(_, n)| !n.glass) {
-            let (begin, end) = targets[n.mesh];
-            let p = &mut self.at[i];
-            let lo = if begin <= end { begin } else { p.first };
-            (p.first, p.last) = (p.last.min(lo), lo);
-        }
-        self.work.release(targets);
-        Ok(())
-    }
-
-    fn opaque_batch(&self, i: usize) -> usize {
+    fn first_layer(&self, i: usize) -> usize {
         let a = &self.nodes[i];
         a.nearer
             .iter()
             .copied()
-            .filter(|&j| !self.nodes[j].glass && self.components.start[i] != self.components.start[j])
+            .filter(|&j| a.glass == self.nodes[j].glass && self.components.start[i] != self.components.start[j])
             .map(|j| {
                 let b = &self.nodes[j];
-                let split = a.mesh != b.mesh || a.front && !b.front;
-                self.at[j].batch + usize::from(split)
+                // Opaque faces of a single mesh are already ordered back then front.
+                let split = a.glass || a.mesh != b.mesh || a.front && !b.front;
+                self.farthest[j] + usize::from(split)
             })
             .max()
             .unwrap_or(0)
     }
 
-    fn opaque_passes(&mut self) -> Result<(), RenderError> {
+    fn solve(&mut self) -> Result<(), RenderError> {
         for group in self.components.ranges() {
-            if self.nodes[group[0]].glass {
-                continue;
-            }
-            let batch = group.iter().map(|&i| self.opaque_batch(i)).max().unwrap_or(0);
+            let first = group.iter().map(|&i| self.first_layer(i)).max().unwrap_or(0);
             for &i in group {
-                self.at[i].batch = batch;
-            }
-            for &i in group {
-                self.resolve(i, self.at[i].first)?;
+                self.resolve(i, first)?;
             }
         }
         Ok(())
@@ -317,14 +189,10 @@ pub(super) fn schedule(
     work: &Workspace,
     prof: &mut Option<profile::VisibilityProfile>,
 ) -> Result<Schedule, RenderError> {
-    let mut at = work.vec("paint intervals", nodes.len())?;
-    at.resize(nodes.len(), Placement::new());
-    let plan = Schedule {
-        pieces: work.vec("paint sequence", nodes.len())?,
-        fragments: Vec::new(),
-        sheets: sheets(nodes, meshes.len(), work)?,
-    };
-    let mut solver = Solver { nodes, meshes, components, work, plan, at };
+    let mut farthest = work.vec("paint levels", nodes.len())?;
+    farthest.resize(nodes.len(), 0);
+    let plan = Schedule { pieces: work.vec("paint sequence", nodes.len())?, fragments: Vec::new() };
+    let mut solver = Solver { nodes, meshes, components, work, plan, farthest };
     if let Some(p) = prof {
         for group in components.ranges().filter(|g| g.len() > 1) {
             p.face_scc_count += 1;
@@ -332,12 +200,10 @@ pub(super) fn schedule(
             p.cycle_faces += group.len();
         }
     }
-    solver.glass_passes()?;
-    solver.intervals()?;
-    solver.opaque_passes()?;
+    solver.solve()?;
     let mut pieces = std::mem::take(&mut solver.plan.pieces);
     pieces.sort_unstable_by_key(|p| (Reverse(p.level), solver.paint_key(p.source), p.fragment));
     solver.plan.pieces = pieces;
-    work.release(solver.at);
+    work.release(solver.farthest);
     Ok(solver.plan)
 }

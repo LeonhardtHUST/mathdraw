@@ -164,7 +164,7 @@ impl Adjacency {
         ids
     }
 
-    fn fields(self, ids: Vec<usize>, uniform: &[Option<[u8; 3]>]) -> Vec<Field> {
+    fn fields(self, ids: Vec<usize>, uniform: &[Option<[u8; 3]>]) -> Vec<Paint> {
         // A constant component is a path, so its neighbours never have
         // to reserve a mesh slot for it. Equal colours share one path.
         let mut order: Vec<_> = (0..ids.len()).filter(|&i| ids[i] == i && uniform[i].is_none()).collect();
@@ -177,7 +177,7 @@ impl Adjacency {
             }
             paint[i] = Some(Paint::Gradient(slot));
         }
-        ids.into_iter().map(|component| Field { component, paint: paint[component].unwrap() }).collect()
+        ids.into_iter().map(|i| paint[i].unwrap()).collect()
     }
 }
 
@@ -209,15 +209,7 @@ pub(super) enum Paint {
     Solid([u8; 3]),
 }
 
-/// Visible fragments refer to a source field. Connected fields share their
-/// rim, independent components may share a paint but never share rim samples.
-#[derive(Clone, Copy)]
-pub(super) struct Field {
-    pub component: usize,
-    pub paint: Paint,
-}
-
-pub(super) fn partition(fields: &[&ProjectedTri2D]) -> Vec<Field> {
+pub(super) fn partition(fields: &[&ProjectedTri2D]) -> Vec<Paint> {
     let index = Index::projected(fields.iter().copied());
     let mut graph = Adjacency::new(fields, &index);
     let ids = graph.merge_continuous();
@@ -245,9 +237,9 @@ fn separate_supports(
     ids: &[usize],
     uniform: &[Option<[u8; 3]>],
 ) {
-    // Each independent colour field can extend by one bleed width on
-    // either axis. Neither rim may enter the other field's support.
-    let gap = 2. * ScreenTolerancePt::GOURAUD_BLEED_PT;
+    // Keep two distinct gradients out of the same field where the
+    // neighbouring paint masks can overlap.
+    let gap = 2. * ScreenTolerancePt::PAINT_OVERLAP_PT;
     neighbours(fields, index, gap, |i, j| {
         let (a, b) = (ids[i], ids[j]);
         if a == b || uniform[a].is_some() || uniform[b].is_some() {

@@ -3,6 +3,7 @@ pub(crate) mod clip;
 pub(crate) mod decal;
 mod mesh;
 pub(crate) mod order;
+mod outline;
 mod profile;
 mod stroke;
 mod workspace;
@@ -26,7 +27,7 @@ use crate::path2d::{Overlay2DLayer, OverlayNode};
 use crate::raster_proj::{project_label_3d, Label3D, ProjectedRaster2D};
 use crate::silhouette::SilhouettePaths;
 use crate::types::{ColorRgba, MaterialSpec, ShadingMode, StrokeStyle, TuningSpec};
-use crate::{Decal, LineVisibility, Opacity, RenderSpec};
+use crate::{Decal, HiddenStroke, LineVisibility, Opacity, RenderSpec};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
@@ -48,8 +49,7 @@ impl Default for LightingSpec {
 pub struct Curve3D {
     pub points: Vec<DVec3>,
     pub visible_stroke: StrokeStyle,
-    pub hidden_stroke: Option<StrokeStyle>,
-    pub engineering_lines: bool,
+    pub hidden_stroke: Option<HiddenStroke>,
     pub vertex_colors: Option<Vec<ColorRgba>>,
     pub markers: Vec<CurveMarker>,
 }
@@ -59,7 +59,7 @@ pub struct SceneMesh {
     pub mesh: TriMesh3D,
     pub material: MaterialSpec,
     pub silhouette_stroke: Option<StrokeStyle>,
-    pub hidden_silhouette_stroke: Option<StrokeStyle>,
+    pub hidden_silhouette_stroke: Option<HiddenStroke>,
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +67,7 @@ pub enum Ink {
     Polys(std::ops::Range<usize>),
     Raster(usize),
     Curve(usize),
+    Outline(usize),
     Group(Vec<Paint>),
 }
 
@@ -138,7 +139,8 @@ pub struct ProjectedEdge2D {
     pub source_face: u32,
     pub a: DVec2,
     pub b: DVec2,
-    pub depth: f64,
+    /// Screen-affine depth at both endpoints, using the same key as projected faces.
+    pub depth_key: [f64; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -153,11 +155,13 @@ pub struct ProjectedMesh2D {
     pub front_clip_contours: Vec<ClipContour2D>,
     pub back_mesh_edges: Vec<ProjectedEdge2D>,
     pub front_mesh_edges: Vec<ProjectedEdge2D>,
-    pub smooth_silhouettes: SilhouettePaths,
-    pub hidden_smooth_silhouettes: SilhouettePaths,
-    pub silhouette_stroke: Option<StrokeStyle>,
-    pub hidden_silhouette_stroke: Option<StrokeStyle>,
     pub avg_depth: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProjectedOutline2D {
+    pub paths: SilhouettePaths,
+    pub stroke: StrokeStyle,
 }
 
 #[derive(Clone, Debug)]
@@ -182,6 +186,7 @@ pub struct RenderedScene2D {
     pub viewport_pt: (f64, f64),
     pub meshes: Vec<ProjectedMesh2D>,
     pub curves: Vec<ProjectedCurve2D>,
+    pub outlines: Vec<ProjectedOutline2D>,
     pub paint: Vec<Paint>,
     pub wrapped_polys: Vec<ProjectedPoly2D>,
     pub wrapped_rasters: Vec<ProjectedRaster2D>,
@@ -203,6 +208,7 @@ impl RenderedScene2D {
             background: None,
             meshes: vec![],
             curves: vec![],
+            outlines: vec![],
             paint: vec![],
             wrapped_polys: vec![],
             wrapped_rasters: vec![],
@@ -284,7 +290,7 @@ impl Scene3D {
             let Some((p, z)) = ctx.camera.project_point(spec.pos, ctx.viewport_pt) else {
                 return;
             };
-            let (slot, t) = cover.at(p, z);
+            let (slot, t) = cover.at(p, z, None);
             if t > 0. && slot < cover.end {
                 panel.vectors(slot, 1., hidden);
             }
@@ -350,28 +356,14 @@ impl Scene3D {
         let faces = all.iter().map(|s| s.mesh.indices.len()).sum();
         let work = Workspace::new(self.tuning.max_visibility_memory_bytes, faces);
         let mut meshes = work.vec("projected meshes", all.len())?;
-        let needs_sil = all.iter().any(|m| m.silhouette_stroke.is_some() || m.hidden_silhouette_stroke.is_some());
-        let bvhs: Vec<_> = all
-            .iter()
-            .map(|s| needs_sil.then(|| crate::VisibilityContext::build(&[&s.mesh], self.camera, vp, self.tuning)))
-            .collect();
-        lap("outline_index");
         for (i, sm) in all.iter().enumerate() {
-            let refs: Vec<_> = bvhs
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| {
-                    *j == i || Opacity::of(all[*j].material.base_color.a).blocks(options.outline_visibility)
-                })
-                .filter_map(|(j, b)| b.as_ref().map(|ctx| (ctx, i == j)))
-                .collect();
-            let mut projected = project_mesh_2d(i, sm, &refs, self, vp, &work)?;
+            let mut projected = project_mesh_2d(i, sm, self, vp, &work)?;
             if let Some(fog) = options.fog.filter(|f| f.valid()) {
                 mesh::apply_fog(&mut projected, fog, self.camera.is_orthographic());
             }
             meshes.push(projected);
         }
-        lap("projection_outlines");
+        lap("projection");
         if let Some(pr) = prof.as_mut() {
             pr.raw_projected_tris = meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
         }
@@ -421,13 +413,19 @@ impl Scene3D {
             &all_meshes,
             self,
             !self.decals.is_empty()
-                || (!cone_meshes.is_empty() && self.curves.iter().any(|c| c.engineering_lines))
-                || (translucent && (!self.curves.is_empty() || self.markers_3d.iter().any(|m| m.depth_test))),
+                || (translucent
+                    && (!self.curves.is_empty()
+                        || self.markers_3d.iter().any(|m| m.depth_test)
+                        || all_meshes
+                            .iter()
+                            .any(|m| matches!(m.hidden_silhouette_stroke, Some(HiddenStroke::InScene(_)))))),
         );
         lap("cover");
         decal::render(&mut panel, &self.decals, &cover, &self.camera, self.tuning.raster_max_px);
         lap("decal");
-        stroke::render(&mut panel, &self.curves, &meshes, &vis_ctx, &cover, options.curve_visibility, translucent)?;
+        outline::render(&mut panel, &meshes, &all_meshes, &vis_ctx, &cover, options.outline_visibility);
+        lap("outlines");
+        stroke::render(&mut panel, &self.curves, &meshes, &all_meshes, &vis_ctx, &cover, options.curve_visibility)?;
         lap("hlr");
         let fin_t = profile::start_timer(&vis_prof);
         meshes.iter_mut().for_each(order::finish);
@@ -560,7 +558,7 @@ mod scene_ordering_tests {
         assert!(rendered.meshes[1].material.base_color.a < 0.999);
         // Opaque cube's visible silhouettes MUST NOT be occluded by the translucent front wall.
         assert!(
-            !rendered.meshes[0].smooth_silhouettes.is_empty(),
+            rendered.outlines.iter().any(|o| !o.paths.is_empty()),
             "opaque cube behind translucent wall must retain visible silhouettes"
         );
     }
@@ -620,17 +618,24 @@ mod scene_ordering_tests {
             tuning: TuningSpec::default(),
         };
         let rendered = scene.render_2d((240.0, 240.0)).unwrap();
-        assert_eq!(
-            rendered.meshes.len(),
-            4,
-            "nested boxes should split into outer_back, inner_back, inner_front, outer_front"
-        );
-        assert!(rendered.meshes[0].material.base_color.a < 0.999 && rendered.meshes[0].front_tris.is_empty());
-        assert!(rendered.meshes[1].material.base_color.a >= 0.999 && rendered.meshes[1].front_tris.is_empty());
-        assert!(rendered.meshes[2].material.base_color.a >= 0.999 && rendered.meshes[2].back_tris.is_empty());
-        assert!(rendered.meshes[3].material.base_color.a < 0.999 && rendered.meshes[3].back_tris.is_empty());
-        let total_tris: usize = rendered.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
-        assert!(total_tris <= 24, "front/back sheet split must avoid 2D retriangulation, got {total_tris}");
+        let [solid, back, front] = rendered.meshes.as_slice() else { panic!("expected base and two glass sheets") };
+        assert_eq!(solid.material.base_color.a, 1.);
+        assert!(back.front_tris.is_empty() && front.back_tris.is_empty());
+        let area = |tris: &[ProjectedTri2D]| {
+            tris.iter()
+                .map(|t| {
+                    let [a, b, c] = t.p;
+                    0.5 * (b - a).perp_dot(c - a).abs()
+                })
+                .sum::<f64>()
+        };
+        // The front window is intact. The back window has a square hole
+        // exactly the size of the solid box, at 30 pt per world unit.
+        assert!((area(&solid.front_tris) - 48. * 48.).abs() < 1e-6);
+        assert!((area(&front.front_tris) - 120. * 120.).abs() < 1e-6);
+        assert!((area(&back.back_tris) - (120. * 120. - 48. * 48.)).abs() < 1e-6);
+        let total: usize = rendered.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
+        assert!(total <= 36, "only the back pane needs local retriangulation: {total}");
     }
 
     #[test]

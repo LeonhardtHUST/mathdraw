@@ -35,7 +35,7 @@ defaultRender = RenderSpec HiddenLine OpaqueOnly Nothing Nothing
 
 bboxWireframe :: (Pt3, Pt3) -> StrokeStyle -> [CurveNode]
 bboxWireframe ((x0, y0, z0), (x1, y1, z1)) st =
-  let seg a b = CurveNode (Curve3D [a, b] []) st Nothing False Nothing []
+  let seg a b = CurveNode (Curve3D [a, b] []) st Nothing Nothing []
   in [ seg (x0, y0, z0) (x1, y0, z0), seg (x1, y0, z0) (x1, y1, z0)
      , seg (x1, y1, z0) (x0, y1, z0), seg (x0, y1, z0) (x0, y0, z0)
      , seg (x0, y0, z1) (x1, y0, z1), seg (x1, y0, z1) (x1, y1, z1)
@@ -64,7 +64,7 @@ buildDemo = do
   let vp = Viewport 225.0 195.0
       visSil = strokeSolid (rgb 0.14 0.18 0.24) 0.78
       hidSil = strokeDashed (withAlpha 0.45 (rgb 0.22 0.28 0.36)) 0.48 2.4 2.0
-      bothSil = SilhouetteSpec (Just visSil) (Just hidSil)
+      bothSil = SilhouetteSpec (Just visSil) (Just (InScene hidSil))
       bbStroke = strokeDashed (withAlpha 0.48 (rgb 0.46 0.54 0.64)) 0.50 2.5 2.0
       importSpec = MeshImportSpec 35.0 False True
 

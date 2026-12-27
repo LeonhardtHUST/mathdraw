@@ -37,11 +37,10 @@ struct OpaqueSheet<'a> {
 #[derive(Default)]
 struct OpaqueRun<'a> {
     sheets: Vec<OpaqueSheet<'a>>,
-    sils: Vec<(&'a mathdraw_core::silhouette::SilhouettePaths, &'a mathdraw_core::StrokeStyle)>,
 }
 
 fn has_paint_slot(scene: &RenderedScene2D, slot: usize) -> bool {
-    scene.paint.iter().any(|p| p.before == slot)
+    !scene.paint_at(slot).is_empty()
 }
 
 fn collect_real_opaque_tris(sheets: &[OpaqueSheet<'_>]) -> Vec<mathdraw_core::scene::ProjectedTri2D> {
@@ -75,9 +74,6 @@ fn flush_opaque_run(run: &mut OpaqueRun<'_>, content: &mut Content, frame: PdfPa
         }
     }
     run.sheets.clear();
-    for (beziers, style) in run.sils.drain(..) {
-        draw_beziers_stream(content, beziers, style, frame.ox, frame.oy, ctx);
-    }
 }
 
 fn push_or_emit_sheet<'a>(
@@ -123,12 +119,6 @@ fn draw_panel_meshes(
                 draw_edges_stream(content, &mesh.back_mesh_edges, style.style(), ox, oy, ctx);
             }
         }
-        if let Some(hid_sil) =
-            mesh.hidden_silhouette_stroke.as_ref().filter(|_| !mesh.hidden_smooth_silhouettes.is_empty())
-        {
-            flush_opaque_run(&mut run, content, frame, ctx);
-            draw_beziers_stream(content, &mesh.hidden_smooth_silhouettes, hid_sil, ox, oy, ctx);
-        }
         if has_paint_slot(scene, 2 * i + 1) {
             flush_opaque_run(&mut run, content, frame, ctx);
             paint(content, scene, 2 * i + 1, ox, oy, vp, ctx);
@@ -150,14 +140,6 @@ fn draw_panel_meshes(
         if let Some(style) = mesh.material.mesh_edge.as_ref().filter(|_| !mesh.front_mesh_edges.is_empty()) {
             flush_opaque_run(&mut run, content, frame, ctx);
             draw_edges_stream(content, &mesh.front_mesh_edges, style.style(), ox, oy, ctx);
-        }
-        if let Some(sil) = mesh.silhouette_stroke.as_ref().filter(|_| !mesh.smooth_silhouettes.is_empty()) {
-            if mesh.material.base_color.a >= 1.0 {
-                run.sils.push((&mesh.smooth_silhouettes, sil));
-            } else {
-                flush_opaque_run(&mut run, content, frame, ctx);
-                draw_beziers_stream(content, &mesh.smooth_silhouettes, sil, ox, oy, ctx);
-            }
         }
     }
     flush_opaque_run(&mut run, content, frame, ctx);
@@ -225,6 +207,10 @@ fn paint_layers(
                 ctx.begin_group();
                 paint_layers(&mut group, scene, children, 0., 0., vp, ctx);
                 composite(content, group, layer.opacity, ox, oy, vp, ctx);
+            }
+            Ink::Outline(i) => {
+                let outline = &scene.outlines[*i];
+                draw_beziers_stream(content, &outline.paths, &outline.stroke, ox, oy, ctx);
             }
             Ink::Curve(i) => paint_curve(content, &scene.curves[*i], ox, oy, ctx),
         }

@@ -308,7 +308,7 @@ buildDemo = do
       minPt = (-sqrt 1.25, 0.0, potentialVal (-sqrt 1.25) 0.0 + 0.04)
       sc4 = mempty
         { sceneMeshes     = [MeshNode potM idMat4 scalarMat visSil]
-        , sceneCurves     = [CurveNode minRing (strokeSolid (withAlpha 0.85 (rgb 0.10 0.12 0.18)) 1.05) Nothing False Nothing []]
+        , sceneCurves     = [CurveNode minRing (strokeSolid (withAlpha 0.85 (rgb 0.10 0.12 0.18)) 1.05) Nothing Nothing []]
         , sceneMarkers3d  = [Marker3D minPt eqDot 7.5 7.5 Nothing True]
         , sceneOverlays2d = [ov4]
         }

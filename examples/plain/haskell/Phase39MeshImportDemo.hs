@@ -36,7 +36,7 @@ buildDemo = do
   let vp = Viewport 225.0 195.0
       visSil = strokeSolid (rgb 0.14 0.18 0.24) 0.78
       hidSil = strokeDashed (withAlpha 0.45 (rgb 0.22 0.28 0.36)) 0.48 2.4 2.0
-      bothSil = silBoth visSil hidSil
+      bothSil = silBoth visSil (InScene hidSil)
       bbStroke = strokeDashed (withAlpha 0.48 (rgb 0.46 0.54 0.64)) 0.50 2.5 2.0
       importSpec = defaultMeshImport { importNormalizeUnit = True }
 

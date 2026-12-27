@@ -2,9 +2,6 @@ use glam::{DVec2, DVec3};
 
 use crate::camera::CameraSpec;
 use crate::mesh::{MeshVertex, TriMesh3D};
-use crate::silhouette::{
-    extract_crease_edges_hlr_with_tuning_cached, extract_smooth_silhouettes_hlr_with_tuning_cached,
-};
 use crate::types::{ColorRgba, MaterialSpec, ShadingMode};
 
 use super::{order, LightingSpec, ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D, RenderError, SceneMesh, Workspace};
@@ -211,17 +208,21 @@ fn process_mesh_triangle(
     if !acc.record_edges {
         return Ok(());
     }
-    let edges =
-        [(i0, i1, s0, s1, 0.5 * (z0 + z1)), (i1, i2, s1, s2, 0.5 * (z1 + z2)), (i2, i0, s2, s0, 0.5 * (z2 + z0))];
+    let edges = [(i0, i1, s0, s1), (i1, i2, s1, s2), (i2, i0, s2, s0)];
     let mask = sm.mesh.grid_edges.as_ref().and_then(|m| m.get(source_face)).copied().unwrap_or(0);
-    for (i, (ia, ib, sa, sb, ez)) in edges.into_iter().enumerate() {
+    for (i, (ia, ib, sa, sb)) in edges.into_iter().enumerate() {
         if matches!(sm.material.mesh_edge, Some(crate::MeshEdge::ParameterGrid(_))) && mask & (1 << i) == 0 {
             continue;
         }
         acc.record_edge(
             &sm.mesh,
             EdgeKey::new(sm.mesh.topology_id(ia), sm.mesh.topology_id(ib)),
-            ProjectedEdge2D { source_face: source_face as u32, a: sa, b: sb, depth: ez },
+            ProjectedEdge2D {
+                source_face: source_face as u32,
+                a: sa,
+                b: sb,
+                depth_key: [depth_key[i], depth_key[(i + 1) % 3]],
+            },
             front_facing,
             work,
         )?;
@@ -245,12 +246,11 @@ pub(super) fn apply_fog(mesh: &mut ProjectedMesh2D, fog: crate::FogSpec, ortho: 
 pub(super) fn project_mesh_2d(
     source_mesh: usize,
     sm: &SceneMesh,
-    occluders: &[crate::silhouette::Blocker<'_>],
     scene: &super::Scene3D,
     viewport_pt: (f64, f64),
     work: &Workspace,
 ) -> Result<ProjectedMesh2D, RenderError> {
-    let (camera, lighting, tuning) = (&scene.camera, scene.lighting, &scene.tuning);
+    let (camera, lighting) = (&scene.camera, scene.lighting);
     let mut acc = MeshProjectionAcc::new(sm);
     // A ring vertex belongs to several faces. Project once per indexed vertex.
     let mut screen = work.vec("projected vertices", sm.mesh.vertices.len())?;
@@ -260,32 +260,6 @@ pub(super) fn project_mesh_2d(
     }
     work.release(screen);
 
-    let use_smooth =
-        sm.material.shading == ShadingMode::Gouraud && !crate::geometry::rotation::straight_generators(&sm.mesh);
-    let want_sil = sm.silhouette_stroke.is_some() || sm.hidden_silhouette_stroke.is_some();
-    let (smooth_silhouettes, hidden_smooth_silhouettes) = if want_sil {
-        let (mut vis, mut hid) = if use_smooth {
-            extract_smooth_silhouettes_hlr_with_tuning_cached(&sm.mesh, occluders, camera, viewport_pt, tuning)
-        } else {
-            Default::default()
-        };
-        let (c_vis, c_hid) = extract_crease_edges_hlr_with_tuning_cached(
-            &sm.mesh,
-            occluders,
-            camera,
-            viewport_pt,
-            sm.material.crease_angle_deg,
-            tuning,
-            !use_smooth,
-        );
-        vis.append(c_vis);
-        hid.append(c_hid);
-        let vis_out = if sm.silhouette_stroke.is_some() { vis } else { Default::default() };
-        let hid_out = if sm.hidden_silhouette_stroke.is_some() { hid } else { Default::default() };
-        (vis_out, hid_out)
-    } else {
-        (Default::default(), Default::default())
-    };
     let avg_depth = if acc.depth_cnt > 0 { acc.depth_sum / acc.depth_cnt as f64 } else { 0.0 };
 
     let mut surfaces = work.vec("projected surface identities", sm.mesh.surfaces.len())?;
@@ -301,10 +275,6 @@ pub(super) fn project_mesh_2d(
         front_clip_contours: vec![],
         back_mesh_edges: unique_edges(acc.back_mesh_edges, work)?,
         front_mesh_edges: unique_edges(acc.front_mesh_edges, work)?,
-        smooth_silhouettes,
-        hidden_smooth_silhouettes,
-        silhouette_stroke: sm.silhouette_stroke.clone(),
-        hidden_silhouette_stroke: sm.hidden_silhouette_stroke.clone(),
         avg_depth,
     })
 }

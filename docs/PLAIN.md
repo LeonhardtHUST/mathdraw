@@ -240,15 +240,15 @@ strokeDashed     :: Color -> Double -> Double -> Double -> StrokeStyle
 strokeDotted     :: Color -> Double -> Double -> StrokeStyle
 
 silSolid         :: StrokeStyle -> SilhouetteSpec
-silBoth          :: StrokeStyle -> StrokeStyle -> SilhouetteSpec
+silBoth          :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
 noSilhouette     :: SilhouetteSpec
 
 meshNode         :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
 meshNodeAt       :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-curveNode        :: Curve3D -> StrokeStyle -> Maybe StrokeStyle -> Scene3D
-poly3d           :: StrokeStyle -> Maybe StrokeStyle -> [Pt3] -> Scene3D
-seg3d            :: StrokeStyle -> Maybe StrokeStyle -> Pt3 -> Pt3 -> Scene3D
-doubleArrowCurve :: StrokeStyle -> Maybe StrokeStyle -> MarkerKind -> [Pt3] -> Scene3D
+curveNode        :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
+poly3d           :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
+seg3d            :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
+doubleArrowCurve :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
 wrappedNode      :: Wrapped3D -> Scene3D
 labelNode        :: Label3D -> Scene3D
 marker3dNode     :: Marker3D -> Scene3D
@@ -262,7 +262,8 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 
 - `strokeDotted c w gap` sets the dash pattern to `[w, gap]` (dot length equal to stroke width).
 - `meshNode` places a mesh with `matIdentity`; `meshNodeAt xf` sets `nodeTransform = xf` without baking vertices.
-- `curveNode`, `poly3d`, and `seg3d` construct standard non-engineering `CurveNode` values (`curveEngineering = False`, `curveColors = Nothing`, `curveMarkers = []`). For engineering centerlines, per-vertex curve colors, or custom markers, construct `CurveNode` directly.
+- `silBoth vis (AboveFills hid)` draws hidden outlines above the 3D fills. `seg3d vis (Just (InScene hid)) p q` lets the scene attenuate hidden segments. Choose independently for each pen. `curveNode`, `poly3d`, `seg3d` and `doubleArrowCurve` accept `Nothing` to omit hidden segments.
+- `HiddenLine` and `OpaqueOnly` determine which segments use the hidden pen. Set `outlineVisibility = HiddenLine` to count other translucent surfaces as outline blockers. `StrokeStyle` specifies the pen's alpha, width and dash lengths in pt.
 - `doubleArrowCurve vis hid mk pts` places outward-pointing markers at both endpoints of `pts`: it uses native dual-end shaft trimming for `ConeMarker3D` and a zero-alpha reversed companion curve for 2D `ArrowMarker` so the stroke is painted once.
 
 **Note. `meshNode` and `meshNodeAt` return `Scene3D`. Use the `MeshNode` constructor for a node record.**

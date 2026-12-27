@@ -32,6 +32,13 @@ encStroke s = MpMap
     capName CapRound = "Round"
     capName CapSquare = "Square"
 
+encHiddenStroke :: HiddenStroke -> MpVal
+encHiddenStroke hidden =
+  let (placement, stroke) = case hidden of
+        InScene pen    -> ("InScene", pen)
+        AboveFills pen -> ("AboveFills", pen)
+  in MpMap [("placement", MpStr placement), ("stroke", encStroke stroke)]
+
 encMaybe :: (a -> MpVal) -> Maybe a -> MpVal
 encMaybe _ Nothing  = MpNil
 encMaybe f (Just x) = f x
@@ -148,15 +155,14 @@ encMeshNode n = MpMap
   , ("transform", MpArr (map MpFloat (nodeTransform n)))
   , ("material", encMaterial (nodeMaterial n))
   , ("silhouette_stroke", encMaybe encStroke (visibleOutline (nodeSilhouette n)))
-  , ("hidden_silhouette_stroke", encMaybe encStroke (hiddenOutline (nodeSilhouette n)))
+  , ("hidden_silhouette_stroke", encMaybe encHiddenStroke (hiddenOutline (nodeSilhouette n)))
   ]
 
 encCurveNode :: CurveNode -> MpVal
 encCurveNode c = MpMap
   [ ("points", MpArr (map encVec3 (curvePoints (curveGeometry c))))
   , ("visible_stroke", encStroke (curveVisible c))
-  , ("hidden_stroke", encMaybe encStroke (curveHidden c))
-  , ("engineering_lines", MpBool (curveEngineering c))
+  , ("hidden_stroke", encMaybe encHiddenStroke (curveHidden c))
   , ("vertex_colors", encMaybe (MpArr . map encColor) (curveColors c))
   , ("markers", MpArr (map encCurveMarker (curveMarkers c)))
   ]

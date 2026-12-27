@@ -246,13 +246,12 @@ def frames(rpc):
         "transform": [float(i % 5 == 0) for i in range(16)],
         "material": material("Butt"),
         "silhouette_stroke": pen(1.6, color=INK),
-        "hidden_silhouette_stroke": pen(0.8, dash=[4.0, 3.0]),
+        "hidden_silhouette_stroke": {"placement": "InScene", "stroke": pen(0.8, dash=[4.0, 3.0])},
     }
     curve = {
         "points": [[-1.45, 0.0, -0.65], [0.0, 0.0, 0.5], [1.45, 0.0, -0.65]],
-        "engineering_lines": True,
         "visible_stroke": pen(6.0, cap="Square", color=dict(ORANGE, a=0.75)),
-        "hidden_stroke": pen(3.0, dash=[7.0, 4.0]),
+        "hidden_stroke": {"placement": "AboveFills", "stroke": pen(3.0, dash=[7.0, 4.0])},
         "vertex_colors": [ORANGE, INK, BLUE],
         "markers": [
             {"position": t, "kind": {"kind": "Cone3D", "length": 0.22, "radius": 0.08, "color": ORANGE}}
@@ -312,7 +311,6 @@ def colored_coverage(rpc):
             curve = {
                 "points": pts,
                 "visible_stroke": pen(9.0, join, cap, color=INK),
-                "engineering_lines": False,
                 "vertex_colors": colors,
             }
             fields = {

@@ -176,7 +176,6 @@ mod tests {
             points,
             visible_stroke: StrokeStyle::solid(ColorRgba::rgb(1., 0., 0.), 1.),
             hidden_stroke: None,
-            engineering_lines: false,
             vertex_colors: None,
             markers: vec![],
         };

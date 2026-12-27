@@ -1,9 +1,11 @@
 use super::crease_fit::Knot;
+use super::StrokeLayer;
 use crate::tolerance::{angular, ScreenTolerancePt, WorldTolerance};
 use crate::VisibilityContext;
 use glam::{DVec2, DVec3};
 use parry3d_f64::na::{Point3, Vector3};
 use parry3d_f64::query::{Ray, RayCast};
+use std::collections::BTreeMap;
 
 use crate::camera::CameraSpec;
 use crate::mesh::TriMesh3D;
@@ -343,21 +345,32 @@ fn is_own_fallback_visible(
     }
 }
 
-fn is_sample_visible_against(
+// An outline on the visible side of its support can still lie behind
+// another object. Keep the self test when placing the hidden pen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Occlusion {
+    Visible,
+    SelfHidden,
+    External,
+}
+
+fn sample_occlusion(
     sample: IsoSample3D,
     boundary_front: bool,
     bvhs: &[Blocker<'_>],
     camera: &CameraSpec,
     tuning: &TuningSpec,
-) -> bool {
+) -> Occlusion {
     if bvhs.is_empty() {
-        return true;
+        return Occlusion::Visible;
     }
     let dir = camera.view_dir_from(sample.pos);
     if dir.length_squared() < angular::DIRECTION_LEN_SQ_MIN {
-        return true;
+        return Occlusion::Visible;
     }
-    for &(ctx, own) in bvhs {
+    // Resolve the supporting surface first, regardless of scene order.
+    let (support, external) = (bvhs.iter().filter(|v| v.1), bvhs.iter().filter(|v| !v.1));
+    for &(ctx, own) in support.chain(external) {
         let Some((bvh, scale)) = &ctx.bvh else { continue };
         let tol = crate::WorldTolerance::from_scale(*scale, tuning);
         let (origin, eps_d) = sample_ray_origin(sample, own, boundary_front, dir, tol);
@@ -366,10 +379,10 @@ fn is_sample_visible_against(
         if bvh.cast_local_ray(&ray, max_toi, false).is_some()
             && !(own && is_own_fallback_visible(sample, bvh, camera, dir, tol, eps_d))
         {
-            return false;
+            return if own { Occlusion::SelfHidden } else { Occlusion::External };
         }
     }
-    true
+    Occlusion::Visible
 }
 
 fn silhouette_value(n: DVec3, p: DVec3, camera: &CameraSpec) -> f64 {
@@ -391,9 +404,28 @@ fn screen_knot(sample: IsoSample3D, point: DVec2, camera: &CameraSpec) -> Knot {
     Knot { point, tangent: tangent.normalize_or_zero() }
 }
 
-fn flush_run(runs: &mut Vec<Vec<Knot>>, current: &mut Vec<Knot>) {
-    if current.len() >= 2 {
-        runs.push(std::mem::take(current));
+pub(crate) type Outlines = BTreeMap<StrokeLayer, SilhouettePaths>;
+
+pub(crate) struct OutlineView<'a> {
+    pub bvhs: &'a [Blocker<'a>],
+    pub camera: &'a CameraSpec,
+    pub viewport_pt: (f64, f64),
+    pub tuning: &'a TuningSpec,
+    pub layer: &'a dyn Fn(Occlusion, DVec3) -> Option<StrokeLayer>,
+}
+
+fn classify(state: Occlusion, _: DVec3) -> Option<StrokeLayer> {
+    Some(if state == Occlusion::Visible { StrokeLayer::Visible(0) } else { StrokeLayer::Hidden(0) })
+}
+
+fn extract_paths(mut paths: Outlines) -> (Vec<CubicBezier2D>, Vec<CubicBezier2D>) {
+    let mut take = |key| paths.remove(&key).unwrap_or_default().segments;
+    (take(StrokeLayer::Visible(0)), take(StrokeLayer::Hidden(0)))
+}
+
+fn flush_run(runs: &mut Vec<(StrokeLayer, Vec<Knot>)>, layer: Option<StrokeLayer>, current: &mut Vec<Knot>) {
+    if let Some(key) = layer.filter(|_| current.len() >= 2) {
+        runs.push((key, std::mem::take(current)));
     } else {
         current.clear();
     }
@@ -421,16 +453,11 @@ fn push_smooth_sil_crossing(
     }
 }
 
-fn split_vis_hid_subchains(
-    chain: &[IsoSample3D],
-    bvhs: &[Blocker<'_>],
-    camera: &CameraSpec,
-    viewport_pt: (f64, f64),
-    tuning: &TuningSpec,
-) -> (Vec<Vec<Knot>>, Vec<Vec<Knot>>) {
-    let mut runs = [Vec::new(), Vec::new()];
+fn split_runs(chain: &[IsoSample3D], view: &OutlineView<'_>) -> Vec<(StrokeLayer, Vec<Knot>)> {
+    let OutlineView { bvhs, camera, viewport_pt, tuning, layer } = *view;
+    let mut runs = Vec::new();
     let mut current = Vec::<Knot>::new();
-    let mut last = 0;
+    let mut last = None;
     let mut ts = Vec::new();
     let mut crossings = Vec::new();
     for pair in chain.windows(2) {
@@ -465,13 +492,18 @@ fn split_vis_hid_subchains(
             let t = lo + (hi - lo) * (u + v) * 0.5;
             let mid = a.lerp(b, t);
             let boundary_front = boundary.is_some_and(|[ga, gb]| ga + (gb - ga) * t > 0.);
-            let kind = usize::from(!is_sample_visible_against(mid, boundary_front, bvhs, camera, tuning));
+            let state = sample_occlusion(mid, boundary_front, bvhs, camera, tuning);
+            let kind = layer(state, mid.pos);
             let start = screen(u);
             if crossings.contains(&u)
                 || kind != last
                 || current.last().is_some_and(|p| p.point.distance(start.point) > ScreenTolerancePt::CONTOUR_SNAP_PT)
             {
-                flush_run(&mut runs[last], &mut current);
+                flush_run(&mut runs, last, &mut current);
+            }
+            if kind.is_none() {
+                last = None;
+                continue;
             }
             if current.is_empty() {
                 current.push(start);
@@ -484,9 +516,8 @@ fn split_vis_hid_subchains(
             last = kind;
         }
     }
-    flush_run(&mut runs[last], &mut current);
-    let [vis, hid] = runs;
-    (vis, hid)
+    flush_run(&mut runs, last, &mut current);
+    runs
 }
 
 fn simplify_micro_steps(pts: &[DVec2], min_step_pt: f64) -> Vec<DVec2> {
@@ -600,20 +631,15 @@ pub fn extract_smooth_silhouettes_hlr_with_tuning(
     let owned: Vec<_> =
         occluders.iter().map(|m| VisibilityContext::build(&[m], *camera, viewport_pt, *tuning)).collect();
     let refs = cached_blockers(mesh, occluders, &owned);
-    let (visible, hidden) = extract_smooth_silhouettes_hlr_with_tuning_cached(mesh, &refs, camera, viewport_pt, tuning);
-    (visible.segments, hidden.segments)
+    let view = OutlineView { bvhs: &refs, camera, viewport_pt, tuning, layer: &classify };
+    extract_paths(smooth_outlines(mesh, &view))
 }
 
-pub(crate) fn extract_smooth_silhouettes_hlr_with_tuning_cached(
-    mesh: &TriMesh3D,
-    bvhs: &[Blocker<'_>],
-    camera: &CameraSpec,
-    viewport_pt: (f64, f64),
-    tuning: &TuningSpec,
-) -> (SilhouettePaths, SilhouettePaths) {
+pub(crate) fn smooth_outlines(mesh: &TriMesh3D, view: &OutlineView<'_>) -> Outlines {
+    let (camera, tuning) = (view.camera, view.tuning);
     if crate::geometry::rotation::straight_generators(mesh) {
         let horizon = collect_crease_segments_3d(mesh, 180., Some(camera), true);
-        return project_edges(mesh, &horizon, bvhs, camera, viewport_pt, tuning);
+        return project_edges(mesh, &horizon, view);
     }
     let mut segs_3d = Vec::new();
     for &[i0, i1, i2] in &mesh.indices {
@@ -628,24 +654,18 @@ pub(crate) fn extract_smooth_silhouettes_hlr_with_tuning_cached(
     }
 
     let chains_3d = chain_3d_segments(&segs_3d, crate::WorldTolerance::for_mesh(mesh).weld_eps);
-    let mut vis_beziers = SilhouettePaths::default();
-    let mut hid_beziers = SilhouettePaths::default();
+    let mut paths = Outlines::new();
     let corner_cos = tuning.sil_corner_split_deg.clamp(0.0, 180.0).to_radians().cos();
     let step_pt = tuning.sil_simplify_pt.max(0.0);
     for chain in &chains_3d {
-        let (vis_runs, hid_runs) = split_vis_hid_subchains(chain, bvhs, camera, viewport_pt, tuning);
-        for run in vis_runs {
-            let run_2d: Vec<_> = run.iter().map(|k| k.point).collect();
-            let cleaned = trim_cusp_hairpins(&run_2d, step_pt);
-            vis_beziers.push_run(|out| fit_catmull_rom_beziers(&cleaned, corner_cos, out));
-        }
-        for run in hid_runs {
-            let run_2d: Vec<_> = run.iter().map(|k| k.point).collect();
-            let cleaned = simplify_micro_steps(&run_2d, step_pt);
-            hid_beziers.push_run(|out| fit_catmull_rom_beziers(&cleaned, corner_cos, out));
+        for (key, run) in split_runs(chain, view) {
+            let pts: Vec<_> = run.iter().map(|k| k.point).collect();
+            let cleaned =
+                if key.hidden() { simplify_micro_steps(&pts, step_pt) } else { trim_cusp_hairpins(&pts, step_pt) };
+            paths.entry(key).or_default().push_run(|out| fit_catmull_rom_beziers(&cleaned, corner_cos, out));
         }
     }
-    (vis_beziers, hid_beziers)
+    paths
 }
 
 /// Extracts smooth zero-isocontour (n . v = 0) silhouette curves as cubic Beziers,
@@ -843,22 +863,18 @@ pub fn extract_crease_edges_hlr_with_tuning(
     let meshes = if occluders.is_empty() { &fallback } else { occluders };
     let owned: Vec<_> = meshes.iter().map(|m| VisibilityContext::build(&[m], *camera, viewport_pt, *tuning)).collect();
     let refs = cached_blockers(mesh, meshes, &owned);
-    let (visible, hidden) =
-        extract_crease_edges_hlr_with_tuning_cached(mesh, &refs, camera, viewport_pt, crease_angle_deg, tuning, false);
-    (visible.segments, hidden.segments)
+    let view = OutlineView { bvhs: &refs, camera, viewport_pt, tuning, layer: &classify };
+    extract_paths(crease_outlines(mesh, &view, crease_angle_deg, false))
 }
 
-pub(crate) fn extract_crease_edges_hlr_with_tuning_cached(
+pub(crate) fn crease_outlines(
     mesh: &TriMesh3D,
-    bvhs: &[Blocker<'_>],
-    camera: &CameraSpec,
-    viewport_pt: (f64, f64),
+    view: &OutlineView<'_>,
     crease_angle_deg: f64,
-    tuning: &TuningSpec,
     faceted: bool,
-) -> (SilhouettePaths, SilhouettePaths) {
-    let segs = collect_crease_segments_3d(mesh, crease_angle_deg, faceted.then_some(camera), false);
-    project_edges(mesh, &segs, bvhs, camera, viewport_pt, tuning)
+) -> Outlines {
+    let segs = collect_crease_segments_3d(mesh, crease_angle_deg, faceted.then_some(view.camera), false);
+    project_edges(mesh, &segs, view)
 }
 
 /// Traverse physical edges, stopping at junctions and constraint transitions.
@@ -930,30 +946,16 @@ fn fit_edge_run(run: &[Knot], smooth: bool, corner_cos: f64, out: &mut Vec<Cubic
     }
 }
 
-fn project_edges(
-    mesh: &TriMesh3D,
-    segs: &[CreaseSeg3D],
-    bvhs: &[Blocker<'_>],
-    camera: &CameraSpec,
-    viewport_pt: (f64, f64),
-    tuning: &TuningSpec,
-) -> (SilhouettePaths, SilhouettePaths) {
-    if segs.is_empty() {
-        return Default::default();
-    }
+fn project_edges(mesh: &TriMesh3D, segs: &[CreaseSeg3D], view: &OutlineView<'_>) -> Outlines {
     let chains = chain_crease_segments_3d(segs, mesh);
-    let corner_cos = tuning.sil_corner_split_deg.max(75.0).clamp(0.0, 180.0).to_radians().cos();
-    let mut vis_out = SilhouettePaths::default();
-    let mut hid_out = SilhouettePaths::default();
-    for (chain, is_smooth) in &chains {
-        let (vis_runs, hid_runs) = split_vis_hid_subchains(chain, bvhs, camera, viewport_pt, tuning);
-        for (runs, paths) in [(vis_runs, &mut vis_out), (hid_runs, &mut hid_out)] {
-            for run in runs {
-                paths.push_run(|out| fit_edge_run(&run, *is_smooth, corner_cos, out));
-            }
+    let corner_cos = view.tuning.sil_corner_split_deg.max(75.0).clamp(0.0, 180.0).to_radians().cos();
+    let mut paths = Outlines::new();
+    for (chain, smooth) in &chains {
+        for (key, run) in split_runs(chain, view) {
+            paths.entry(key).or_default().push_run(|out| fit_edge_run(&run, *smooth, corner_cos, out));
         }
     }
-    (vis_out, hid_out)
+    paths
 }
 
 #[cfg(test)]

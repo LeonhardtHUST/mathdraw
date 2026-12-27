@@ -8,7 +8,7 @@ use mathdraw_core::PathCmd;
 use serde::{Deserialize, Serialize};
 
 use crate::display_list::DisplayPathCmd;
-use crate::polyline::dp_simplify_idx;
+use mathdraw_core::geometry::polyline::dp_simplify_idx;
 
 const CORNER_COS: f64 = 0.65;
 const CORNER_SPAN: f64 = 4.0;

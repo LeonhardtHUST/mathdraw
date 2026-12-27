@@ -32,7 +32,6 @@ fn curve(a: P, b: P) -> Curve3D {
         points: vec![a, b],
         visible_stroke: StrokeStyle::solid(ColorRgba::rgb(1., 0., 0.), 1.),
         hidden_stroke: None,
-        engineering_lines: false,
         vertex_colors: None,
         markers: vec![],
     }
@@ -197,7 +196,7 @@ fn clipped_hlr() {
     let mesh = &mut scene.meshes[0];
     mesh.mesh = TriMesh3D::sphere(SphereSpec { center: P::ZERO, radius: 1., u_segs: 96, v_segs: 48 });
     mesh.silhouette_stroke = Some(stroke.clone());
-    mesh.hidden_silhouette_stroke = Some(stroke);
+    mesh.hidden_silhouette_stroke = Some(HiddenStroke::AboveFills(stroke));
     scene.camera = CameraSpec::perspective_with_clip(P::new(3., 4., 5.), P::ZERO, 22., 6.6, 20.);
     let now = std::time::Instant::now();
     let panel = scene.render_2d(VP).unwrap();
@@ -206,8 +205,7 @@ fn clipped_hlr() {
         std::hint::black_box(scene.render_2d(VP).unwrap());
     });
     println!("clip HLR hot {hot:.3} ms");
-    let mesh = &panel.meshes[0];
-    let curves = mesh.smooth_silhouettes.iter().chain(&mesh.hidden_smooth_silhouettes);
+    let curves = panel.outlines.iter().flat_map(|o| &o.paths);
     let mut lines = 0;
     let mut curved = 0;
     for c in curves {
@@ -219,5 +217,8 @@ fn clipped_hlr() {
             curved += 1;
         }
     }
-    println!("clip HLR projected={} linear={lines} curved={curved}", mesh.front_tris.len() + mesh.back_tris.len());
+    println!(
+        "clip HLR projected={} linear={lines} curved={curved}",
+        panel.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum::<usize>()
+    );
 }

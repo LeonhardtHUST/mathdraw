@@ -97,8 +97,8 @@ buildVivianiPanel = do
       cylSil = SilhouetteSpec (Just (StrokeStyle (Color 0.55 0.28 0.10 0.80) 0.65 [] JoinRound CapRound 4)) Nothing
 
       visStroke = StrokeStyle crimson 1.6 [] JoinRound CapRound 4
-      hidStroke = Just (StrokeStyle (withAlpha 0.75 crimson) 1.0 [1.15, 1.15] JoinRound CapRound 4)
-      ssiCurves = [CurveNode br visStroke hidStroke False Nothing [] | br <- branches]
+      hidStroke = Just (InScene (StrokeStyle (withAlpha 0.75 crimson) 1.0 [1.15, 1.15] JoinRound CapRound 4))
+      ssiCurves = [CurveNode br visStroke hidStroke Nothing [] | br <- branches]
 
       cam = CameraSpec (6.8, -6.2, 3.8) (0.2, 0.0, 0.0) 34.0 Nothing Nothing Nothing
       view = ViewSpec cam defaultLighting defaultRender Nothing

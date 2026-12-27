@@ -322,12 +322,12 @@ buildRightPanel vp = do
 
       mkAxis p0 p1 col =
         let vis = strokeSolid col 1.25
-            hid = Just (strokeDashed (withAlpha 0.32 col) 0.75 2.4 2.0)
+            hid = Just (InScene (strokeDashed (withAlpha 0.32 col) 0.75 2.4 2.0))
             tip = CurveMarker 1.0 (ConeMarker3D 0.11 0.36 col ConeAlignChord)
-        in mempty { sceneCurves = [CurveNode (Curve3D [p0, p1] []) vis hid False Nothing [tip]] }
+        in mempty { sceneCurves = [CurveNode (Curve3D [p0, p1] []) vis hid Nothing [tip]] }
 
       mkTick p0 p1 col =
-        seg3d (strokeSolid col 0.85) (Just (strokeDashed (withAlpha 0.25 col) 0.50 1.8 1.6)) p0 p1
+        seg3d (strokeSolid col 0.85) (Just (InScene (strokeDashed (withAlpha 0.25 col) 0.50 1.8 1.6))) p0 p1
 
       xAxis = mkAxis (-3.75, 0.0, 0.0) (4.35, 0.0, 0.0) colX
       yAxis = mkAxis (0.0, -3.75, 0.0) (0.0, 5.35, 0.0) colY

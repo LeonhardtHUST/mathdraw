@@ -375,9 +375,9 @@ buildUvCurves = buildUvCurvesScaled 12 7 1.0
 buildUvCurvesScaled :: Int -> Int -> Double -> Double -> Double -> [Double] -> [Double] -> Pt3 -> Pt3 -> Scene3D
 buildUvCurvesScaled nLon nLat lwScale s zc us vsInterior pNorth pSouth =
   let visLine = strokeSolid (rgba 0.05 0.10 0.18 0.62) (0.72 * lwScale)
-      hidLine = Just (strokeSolid (rgba 0.05 0.10 0.18 0.24) (0.45 * lwScale))
+      hidLine = Just (InScene (strokeSolid (rgba 0.05 0.10 0.18 0.24) (0.45 * lwScale)))
       eqVis   = strokeSolid (rgba 0.04 0.08 0.14 0.92) (1.35 * lwScale)
-      eqHid   = Just (strokeSolid (rgba 0.04 0.08 0.14 0.36) (0.80 * lwScale))
+      eqHid   = Just (InScene (strokeSolid (rgba 0.04 0.08 0.14 0.36) (0.80 * lwScale)))
       shiftZ (x, y, z) = (x, y, z - zc)
       meridians =
         [ let ph = -pi + 2.0 * pi * fromIntegral k / fromIntegral nLon

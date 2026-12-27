@@ -209,6 +209,22 @@ fn triangulate(
     }
     Ok(())
 }
+impl ProjectedEdge2D {
+    fn key_at(&self, t: f64) -> f64 {
+        let [a, b] = self.depth_key;
+        a + t * (b - a)
+    }
+
+    fn span(&self, lo: f64, hi: f64) -> Self {
+        Self {
+            a: self.a.lerp(self.b, lo),
+            b: self.a.lerp(self.b, hi),
+            depth_key: [self.key_at(lo), self.key_at(hi)],
+            source_face: self.source_face,
+        }
+    }
+}
+
 // A newly cut diagonal is not a mesh edge. Keep only collinear spans
 // of a surviving fragment along its source edge.
 fn edge_spans(
@@ -238,7 +254,7 @@ fn edge_spans(
         }
     }
     spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    let emit = |a, b| ProjectedEdge2D { a: e.a + dir * a, b: e.a + dir * b, ..*e };
+    let emit = |a, b| e.span(a / length, b / length);
     let mut current = None;
     for &(a, b) in &spans {
         match current {
@@ -442,6 +458,7 @@ fn local_cell(cell: [glam::Vec2; 2], uv: [DVec2; 3], d: &crate::Decal) -> bool {
 }
 
 struct Blocker {
+    source_mesh: usize,
     marker: bool,
     cells: Vec<[glam::Vec2; 2]>,
     face_surfaces: Vec<Option<crate::surface::SurfaceId>>,
@@ -571,6 +588,7 @@ impl Cover {
         }
         let before = 2 * i + usize::from(front);
         self.blockers.push(Blocker {
+            source_mesh: mesh.source_mesh,
             marker,
             cells,
             face_surfaces,
@@ -747,13 +765,13 @@ impl Cover {
         self.blockers.iter().rev().find(|b| b.alpha >= 1. && b.covers(q, z, &mut ids)).is_some_and(|b| b.marker)
     }
 
-    pub(crate) fn at(&self, p: DVec2, depth: f64) -> (usize, f32) {
+    pub(crate) fn at(&self, p: DVec2, depth: f64, visible_support: Option<usize>) -> (usize, f32) {
         let mut slot = self.end;
         let mut transmission = 1.;
         let z = if self.perspective { depth.recip() } else { -depth };
         let mut ids = Vec::new();
         for b in &self.blockers {
-            if b.covers(p, z, &mut ids) {
+            if Some(b.source_mesh) != visible_support && b.covers(p, z, &mut ids) {
                 slot = slot.min(b.before);
                 transmission *= 1. - b.alpha;
             }
@@ -875,14 +893,10 @@ mod self_intersection_tests {
                 shading: ShadingMode::Gouraud,
                 cel_bands: None,
             },
-            silhouette_stroke: None,
-            hidden_silhouette_stroke: None,
             back_tris: side(false),
             front_tris: side(true),
             back_mesh_edges: Vec::new(),
             front_mesh_edges: Vec::new(),
-            smooth_silhouettes: crate::silhouette::SilhouettePaths::default(),
-            hidden_smooth_silhouettes: crate::silhouette::SilhouettePaths::default(),
             back_clip_contours: Vec::new(),
             front_clip_contours: Vec::new(),
             avg_depth: 7.0,

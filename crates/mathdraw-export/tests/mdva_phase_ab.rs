@@ -68,16 +68,19 @@ fn build_test_curves(angle_rad: f64) -> Vec<Curve3D> {
                 })
                 .collect(),
             visible_stroke: visible_ring,
-            hidden_stroke: Some(hidden_ring),
-            engineering_lines: false,
+            hidden_stroke: Some(mathdraw_core::HiddenStroke::InScene(hidden_ring)),
             vertex_colors: None,
             markers: vec![],
         },
         Curve3D {
             points: vec![P::new(-1.5, -0.3, -0.2), P::new(0.0, 0.0, -0.2), P::new(1.5, 0.3, -0.2)],
             visible_stroke: StrokeStyle::dashed(ColorRgba::rgb(0.15, 0.25, 0.85), 1.2, 5.0, 3.0),
-            hidden_stroke: Some(StrokeStyle::dashed(ColorRgba::rgb(0.75, 0.15, 0.45), 1.0, 4.0, 2.5)),
-            engineering_lines: false,
+            hidden_stroke: Some(mathdraw_core::HiddenStroke::InScene(StrokeStyle::dashed(
+                ColorRgba::rgb(0.75, 0.15, 0.45),
+                1.0,
+                4.0,
+                2.5,
+            ))),
             vertex_colors: None,
             markers: vec![],
         },
@@ -208,7 +211,7 @@ fn build_rotating_scene(angle_rad: f64, transparency: TransparencyMode, with_ove
                 mesh,
                 material,
                 silhouette_stroke: Some(sil_stroke),
-                hidden_silhouette_stroke: Some(hid_stroke),
+                hidden_silhouette_stroke: Some(mathdraw_core::HiddenStroke::InScene(hid_stroke)),
             },
         ],
         curves: build_test_curves(angle_rad),
@@ -808,8 +811,6 @@ fn square_scene() -> RenderedScene2D {
         .unwrap();
     mesh.front_clip_contours.clear();
     mesh.back_tris.clear();
-    mesh.silhouette_stroke = None;
-    mesh.hidden_silhouette_stroke = None;
     mesh.material.base_color.a = 1.;
     mesh.material.shading = ShadingMode::Gouraud;
     let mut first = mesh.front_tris[0].clone();
@@ -874,7 +875,7 @@ fn animated_grid(mode: CoordMode, compress_frames: bool) -> Vec<u8> {
     mesh.material.mesh_edge = Some(MeshEdge::ParameterGrid(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
     let [a, b, c] = mesh.front_tris[0].p;
     mesh.front_mesh_edges =
-        [(a, b), (b, c), (c, a)].map(|(a, b)| ProjectedEdge2D { source_face: 0, a, b, depth: 0. }).to_vec();
+        [(a, b), (b, c), (c, a)].map(|(a, b)| ProjectedEdge2D { source_face: 0, a, b, depth_key: [0.; 2] }).to_vec();
     let spec = MdvaSpec { coord_mode: mode, compress_frames, expected_frames: 17, gop_size: 1, ..Default::default() };
     let mut writer = MdvaWriter::new(Cursor::new(vec![]), spec).unwrap();
     for i in 0..17 {

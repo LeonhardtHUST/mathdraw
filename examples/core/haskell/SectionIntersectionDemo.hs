@@ -82,14 +82,14 @@ mkMaterial col = MaterialSpec
   , matShading        = Gouraud
   }
 
-renderSplitPanel :: CameraSpec -> Color -> Color -> Vec3 -> SplitResult -> Draw Box2D
-renderSplitPanel cam negCol posCol posShift cutRes =
+renderSplitPanel :: (StrokeStyle -> HiddenStroke) -> CameraSpec -> Color -> Color -> Vec3 -> SplitResult -> Draw Box2D
+renderSplitPanel place cam negCol posCol posShift cutRes =
   let lighting   = LightingSpec (1.3, 1.5, 2.4) 0.36 0.64
       renderSpec = RenderSpec HiddenLine HiddenLine Nothing Nothing
       view       = ViewSpec cam lighting renderSpec Nothing
       negOutline = SilhouetteSpec
         (Just (StrokeStyle (Color 0.08 0.16 0.30 0.92) 0.28 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.96 0.86 0.36 0.82) 0.24 [1.5, 1.1] JoinRound CapRound 4))
+        (Just (place (StrokeStyle (Color 0.96 0.86 0.36 0.82) 0.24 [1.5, 1.1] JoinRound CapRound 4)))
       posOutline = SilhouetteSpec
         (Just (StrokeStyle (Color 0.42 0.18 0.06 0.92) 0.28 [] JoinRound CapRound 4))
         Nothing
@@ -101,8 +101,8 @@ renderSplitPanel cam negCol posCol posShift cutRes =
         }
   in renderScene view (Viewport 210.0 210.0) scene
 
-buildDemo :: FilePath -> FilePath -> Draw ()
-buildDemo outPdf outSvg = do
+buildDemo :: (StrokeStyle -> HiddenStroke) -> FilePath -> FilePath -> Draw ()
+buildDemo place outPdf outSvg = do
   let splitSpec = SplitSpec SolverManifold 32.0
 
   -- Panel 1: Oblique plane section of a genus-1 torus.
@@ -130,38 +130,34 @@ buildDemo outPdf outSvg = do
       cam2 = CameraSpec (6.2, -5.6, 3.8) (0.20, 0.0, 0.08) 34.0 Nothing Nothing Nothing
       cam3 = CameraSpec (6.2, -5.6, 4.0) (0.0,  0.0, 0.22) 34.0 Nothing Nothing Nothing
 
-  p1 <- renderSplitPanel cam1 (Color 0.18 0.44 0.74 0.94) (Color 0.92 0.56 0.22 0.90) (0.20, 0.12, 0.58) torusRes
-  p2 <- renderSplitPanel cam2 (Color 0.20 0.52 0.46 0.94) (Color 0.88 0.42 0.34 0.90) (0.62, 0.00, 0.36) coneCylRes
-  p3 <- renderSplitPanel cam3 (Color 0.28 0.38 0.68 0.94) (Color 0.90 0.64 0.24 0.90) (0.00, 0.00, 0.56) saddleRes
+  p1 <- renderSplitPanel place cam1 (Color 0.18 0.44 0.74 0.94) (Color 0.92 0.56 0.22 0.90) (0.20, 0.12, 0.58) torusRes
+  p2 <- renderSplitPanel place cam2 (Color 0.20 0.52 0.46 0.94) (Color 0.88 0.42 0.34 0.90) (0.62, 0.00, 0.36) coneCylRes
+  p3 <- renderSplitPanel place cam3 (Color 0.28 0.38 0.68 0.94) (Color 0.90 0.64 0.24 0.90) (0.00, 0.00, 0.56) saddleRes
 
   let page = hcat [p1, strutX 12.0, p2, strutX 12.0, p3]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
   shipoutSvg outSvg page
 
-renderPreview :: IO ()
-renderPreview = do
-  createDirectoryIfMissing True "review"
+renderFiles :: (StrokeStyle -> HiddenStroke) -> FilePath -> FilePath -> IO ()
+renderFiles place outPdf outSvg = do
+  createDirectoryIfMissing True (takeDirectory outPdf)
+  createDirectoryIfMissing True (takeDirectory outSvg)
   sock <- fmap (fromMaybe "/tmp/mathdraw-daemon.sock") (lookupEnv "MATHDRAW_SOCKET")
-  res <- runMathDraw sock $
-    buildDemo "review/core_section_intersection_demo.pdf" "review/core_section_intersection_demo.svg"
+  res <- runMathDraw sock (buildDemo place outPdf outSvg)
   case res of
     Left err -> do
       putStrLn ("MathDraw error: " ++ show err)
       exitFailure
-    Right () -> putStrLn "Rendered review/core_section_intersection_demo.{pdf,svg} via mathdraw-daemon"
+    Right () -> putStrLn ("Rendered " ++ outPdf ++ " and " ++ outSvg)
+
+renderPreview :: IO ()
+renderPreview =
+  renderFiles InScene "review/core_section_intersection_demo.pdf" "review/core_section_intersection_demo.svg"
 
 main :: IO ()
 main = do
   args <- getArgs
   case args of
-    [outPdf, outSvg] -> do
-      createDirectoryIfMissing True (takeDirectory outPdf)
-      createDirectoryIfMissing True (takeDirectory outSvg)
-      sock <- fmap (fromMaybe "/tmp/mathdraw-daemon.sock") (lookupEnv "MATHDRAW_SOCKET")
-      res <- runMathDraw sock (buildDemo outPdf outSvg)
-      case res of
-        Left err -> do
-          putStrLn ("MathDraw error: " ++ show err)
-          exitFailure
-        Right () -> putStrLn ("Rendered " ++ outPdf ++ " and " ++ outSvg)
+    ["--above-fills", pdf, svg] -> renderFiles AboveFills pdf svg
+    [pdf, svg] -> renderFiles InScene pdf svg
     _ -> renderPreview

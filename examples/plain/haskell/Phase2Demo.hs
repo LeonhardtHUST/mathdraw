@@ -76,7 +76,7 @@ buildVivianiPanel = do
       cylSil = silSolid (strokeSolid (rgba 0.55 0.28 0.10 0.80) 0.65)
 
       visStroke = strokeSolid crimson 1.6
-      hidStroke = Just (strokeDashed (withAlpha 0.75 crimson) 1.0 1.15 1.15)
+      hidStroke = Just (InScene (strokeDashed (withAlpha 0.75 crimson) 1.0 1.15 1.15))
       ssiCurves = mconcat [curveNode br visStroke hidStroke | br <- branches]
 
       cam = CameraSpec (6.8, -6.2, 3.8) (0.2, 0.0, 0.0) 34.0 Nothing Nothing Nothing

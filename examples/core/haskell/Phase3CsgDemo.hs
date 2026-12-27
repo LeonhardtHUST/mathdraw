@@ -61,7 +61,7 @@ buildCsgPanel col mesh =
         }
       sil = SilhouetteSpec
         (Just (StrokeStyle (Color 0.10 0.16 0.26 0.92) 0.80 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.98 0.88 0.36 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.98 0.88 0.36 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4)))
       cam = CameraSpec (5.8, -5.2, 4.2) (0.2, 0.0, 0.0) 34.0 Nothing Nothing Nothing
       scene = mempty { sceneMeshes = [MeshNode mesh identityMat4 mat sil] }
       view = ViewSpec cam defaultLightingSpec defaultRenderSpec Nothing
@@ -96,7 +96,7 @@ buildCsgDemo outPdf outSvg outGlb = do
         }
       lowerSil = SilhouetteSpec
         (Just (StrokeStyle (Color 0.08 0.18 0.34 0.92) 0.80 [] JoinRound CapRound 4))
-        (Just (StrokeStyle (Color 0.98 0.88 0.36 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4))
+        (Just (InScene (StrokeStyle (Color 0.98 0.88 0.36 0.92) 0.72 [2.3, 1.725] JoinRound CapRound 4)))
       upperMat = MaterialSpec
         { matBaseColor      = Color 0.92 0.62 0.26 0.86
         , matBackColor      = Nothing

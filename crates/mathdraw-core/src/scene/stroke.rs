@@ -2,6 +2,7 @@
 //! transition so its cap cannot overpaint the face or the rim of a foreground surface.
 use super::*;
 use crate::tolerance::parametric;
+use crate::visibility::StrokeLayer;
 use i_overlay::mesh::float::{outline::offset::OutlineOffset, style::OutlineStyle};
 
 pub(super) struct Boundary {
@@ -10,13 +11,10 @@ pub(super) struct Boundary {
     half_width: f64,
 }
 
-pub(super) fn boundaries(meshes: &[ProjectedMesh2D], needed: bool) -> Vec<Boundary> {
+fn boundaries(meshes: &[ProjectedMesh2D], raw: &[&SceneMesh]) -> Vec<Boundary> {
     let mut out = Vec::new();
-    if !needed {
-        return out;
-    }
     for mesh in meshes.iter().filter(|m| Opacity::of(m.material.base_color.a) == Opacity::Opaque) {
-        let half_width = mesh.silhouette_stroke.as_ref().map_or(0., |s| 0.5 * f64::from(s.width_pt));
+        let half_width = raw[mesh.source_mesh].silhouette_stroke.as_ref().map_or(0., |s| 0.5 * f64::from(s.width_pt));
         let triangles = mesh.front_tris.iter().chain(&mesh.back_tris).map(|t| t.p).collect::<Vec<_>>();
         for rim in dissolve_tris_to_contours(&triangles) {
             let path: Vec<_> = rim.iter().map(|p| p.to_array()).collect();
@@ -122,22 +120,23 @@ pub(super) fn render(
     panel: &mut RenderedScene2D,
     curves: &[Curve3D],
     meshes: &[ProjectedMesh2D],
+    raw: &[&SceneMesh],
     ctx: &crate::VisibilityContext,
     cover: &order::Cover,
     policy: LineVisibility,
-    translucent: bool,
 ) -> Result<(), crate::surface::TransformError> {
     let mut remaining = crate::ScreenTolerancePt::MAX_COLOR_DASH_INTERVALS;
     let rims = std::sync::OnceLock::new();
     let mut foreground = Vec::new();
     for curve in curves {
-        let slots = route(curve, ctx, cover, policy, translucent);
-        for ((before, hidden), segments) in slots {
-            let visible_stroke = if hidden {
-                let Some(style) = curve.hidden_stroke.clone() else {
+        let slots = route(curve, ctx, cover, policy);
+        for (layer, segments) in slots {
+            let before = layer.before();
+            let visible_stroke = if layer.hidden() {
+                let Some(style) = curve.hidden_stroke.as_ref() else {
                     continue;
                 };
-                style
+                style.style().clone()
             } else {
                 curve.visible_stroke.clone()
             };
@@ -150,7 +149,7 @@ pub(super) fn render(
                 vec![]
             } else {
                 stroke_clip(
-                    rims.get_or_init(|| boundaries(meshes, true)),
+                    rims.get_or_init(|| boundaries(meshes, raw)),
                     curve,
                     &segments,
                     visible_stroke.width_pt,
@@ -158,7 +157,7 @@ pub(super) fn render(
                 )
             };
             let projected = ProjectedCurve2D { segments, visible_clip, visible_stroke };
-            if before == cover.end && !hidden {
+            if before == cover.end && !layer.hidden() {
                 foreground.push(projected);
             } else {
                 panel.curve(before, projected);
@@ -171,12 +170,11 @@ pub(super) fn render(
     Ok(())
 }
 
-type Layer = (usize, bool);
-type Runs = std::collections::BTreeMap<Layer, Vec<CurveSegment2D>>;
+type Runs = std::collections::BTreeMap<StrokeLayer, Vec<CurveSegment2D>>;
 
 #[derive(Default)]
 struct StrokeRun {
-    layer: Option<Layer>,
+    layer: Option<StrokeLayer>,
     length: f64,
     tail: DVec2,
 }
@@ -184,10 +182,10 @@ struct StrokeRun {
 impl StrokeRun {
     // Preserve the phase across changes of paint layer, including a return
     // to an earlier layer. Never bridge a short gap left in another layer.
-    fn push(&mut self, runs: &mut Runs, layer: Layer, piece: crate::hlr::HlrColorPiece) {
+    fn push(&mut self, runs: &mut Runs, layer: StrokeLayer, piece: crate::hlr::HlrColorPiece) {
         let (a, b, visible, color) = piece;
         let contiguous = self.tail.distance(a) < crate::ScreenTolerancePt::CONTOUR_SNAP_PT;
-        if !contiguous || self.layer.is_none_or(|last| last.1 != layer.1) {
+        if !contiguous || self.layer.is_none_or(|last| last.hidden() != layer.hidden()) {
             self.length = 0.;
         }
         let segments = runs.entry(layer).or_default();
@@ -205,13 +203,53 @@ impl StrokeRun {
     }
 }
 
-fn route(
+// Return the paint slot just below the first transmitting surface.
+// An opaque blocker stops all in-scene ink.
+pub(super) fn through_glass(
+    mid: DVec3,
+    ctx: &crate::VisibilityContext,
+    cover: &order::Cover,
+    visible_support: Option<usize>,
+) -> Option<usize> {
+    let (p, z) = ctx.camera.project_point(mid, ctx.viewport_pt)?;
+    let (before, transmission) = cover.at(p, z, visible_support);
+    (before < cover.end && transmission > 0.).then_some(before)
+}
+
+pub(super) fn hidden_layer(
+    pen: &HiddenStroke,
+    cover: &order::Cover,
+    in_scene: impl FnOnce() -> Option<usize>,
+) -> Option<StrokeLayer> {
+    match pen {
+        HiddenStroke::InScene(_) => in_scene(),
+        HiddenStroke::AboveFills(_) => Some(cover.end),
+    }
+    .map(StrokeLayer::Hidden)
+}
+
+fn curve_layer(
     curve: &Curve3D,
+    visible: bool,
+    mid: DVec3,
     ctx: &crate::VisibilityContext,
     cover: &order::Cover,
     policy: LineVisibility,
-    translucent: bool,
-) -> Runs {
+) -> Option<StrokeLayer> {
+    if cover.behind_marker(mid, ctx) {
+        return None;
+    }
+    if visible {
+        return Some(StrokeLayer::Visible(cover.end));
+    }
+    let slot = through_glass(ctx.ray_origin(mid), ctx, cover, None);
+    if policy == LineVisibility::OpaqueOnly && slot.is_some() {
+        return slot.map(StrokeLayer::Visible);
+    }
+    hidden_layer(curve.hidden_stroke.as_ref()?, cover, || slot)
+}
+
+fn route(curve: &Curve3D, ctx: &crate::VisibilityContext, cover: &order::Cover, policy: LineVisibility) -> Runs {
     use crate::hlr::{lerp_rgba, split_curve_segment};
     let (points, cols) = crate::markers::trim_shaft(curve, ctx);
     let mut pieces = Vec::new();
@@ -226,23 +264,9 @@ fn route(
                 (c(lo), c(hi))
             });
             let mid = pair[0].lerp(pair[1], (lo + hi) * 0.5);
-            if (vis || curve.engineering_lines) && cover.behind_marker(mid, ctx) {
-                run.push(&mut slots, (cover.end, false), (a, b, false, color));
-                continue;
-            }
-            let (slot, t) = if translucent && !vis {
-                ctx.camera
-                    .project_point(ctx.ray_origin(mid), ctx.viewport_pt)
-                    .map_or((cover.end, 0.), |(p, z)| cover.at(p, z))
-            } else {
-                (cover.end, 0.)
-            };
-            let visible = vis || (policy == LineVisibility::OpaqueOnly && t > 0. && slot < cover.end);
-            let engineering = curve.engineering_lines && t == 0. && curve.hidden_stroke.is_some();
-            let routed = !visible && ((slot < cover.end && t > 0.) || engineering);
-            let color = if engineering && routed { None } else { color };
-            let layer = (if t > 0. { slot } else { cover.end }, routed);
-            run.push(&mut slots, layer, (a, b, visible || routed, color));
+            let target = curve_layer(curve, vis, mid, ctx, cover, policy);
+            let layer = target.unwrap_or(StrokeLayer::Visible(cover.end));
+            run.push(&mut slots, layer, (a, b, target.is_some(), color));
         }
     }
     slots

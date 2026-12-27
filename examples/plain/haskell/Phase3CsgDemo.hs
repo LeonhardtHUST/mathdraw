@@ -25,7 +25,7 @@ buildCsgPanel col mesh =
         |> (\m -> m { matCreaseAngleDeg = 35.0 })
       sil = silBoth
         (strokeSolid (rgba 0.10 0.16 0.26 0.92) 0.80)
-        (strokeDashed (rgba 0.98 0.88 0.36 0.92) 0.72 2.3 1.725)
+        (InScene (strokeDashed (rgba 0.98 0.88 0.36 0.92) 0.72 2.3 1.725))
       cam = CameraSpec (5.8, -5.2, 4.2) (0.2, 0.0, 0.0) 34.0 Nothing Nothing Nothing
       scene = meshNode mesh mat sil
       view = defaultView |> withCamera cam |> withLighting csgLighting
@@ -53,7 +53,7 @@ buildCsgDemo outPdf outSvg outGlb = do
         |> (\m -> m { matCreaseAngleDeg = 35.0 })
       lowerSil = silBoth
         (strokeSolid (rgba 0.08 0.18 0.34 0.92) 0.80)
-        (strokeDashed (rgba 0.98 0.88 0.36 0.92) 0.72 2.3 1.725)
+        (InScene (strokeDashed (rgba 0.98 0.88 0.36 0.92) 0.72 2.3 1.725))
       upperMat = defaultMaterial
         |> withBaseColor (rgba 0.92 0.62 0.26 0.86)
         |> withSpecular 0.26

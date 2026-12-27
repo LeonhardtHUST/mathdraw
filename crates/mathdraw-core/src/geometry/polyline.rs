@@ -19,7 +19,7 @@ fn max_line_error(pts: &[V]) -> (f64, usize) {
 
 /// Douglas-Peucker indices. Bound the error of each complete chord,
 /// including all the original samples between its endpoints.
-pub(crate) fn dp_simplify_idx(pts: &[V], err_sq: f64) -> Vec<usize> {
+pub fn dp_simplify_idx(pts: &[V], err_sq: f64) -> Vec<usize> {
     if pts.len() < 3 {
         return (0..pts.len()).collect();
     }
@@ -34,4 +34,20 @@ pub(crate) fn dp_simplify_idx(pts: &[V], err_sq: f64) -> Vec<usize> {
         }
     }
     out
+}
+
+/// Simplify a closed ring with no privileged closing edge. Start the
+/// two chains at a distant vertex so a collinear knot at the seam can go.
+pub fn simplify_ring(mut ring: Vec<V>, error: f64) -> Vec<V> {
+    let Some(&p) = ring.first() else { return ring };
+    let (start, _) = ring
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+        .unwrap();
+    ring.rotate_left(start);
+    ring.push(ring[0]);
+    let mut indices = dp_simplify_idx(&ring, error.powi(2));
+    indices.pop();
+    indices.into_iter().map(|i| ring[i]).collect()
 }

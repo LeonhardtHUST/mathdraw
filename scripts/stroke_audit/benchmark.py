@@ -25,7 +25,7 @@ def fixture(case, version):
     if case == "colored":
         pts = [[math.cos(t / 45), math.sin(t / 45), t / 600 - 1] for t in range(1200)]
         colors = [dict(COLOR, r=t / 1200) for t in range(1200)]
-        curve = {"points": pts, "visible_stroke": pen, "engineering_lines": False, "vertex_colors": colors}
+        curve = {"points": pts, "visible_stroke": pen, "vertex_colors": colors}
         scene = {"curves": [curve], "meshes": [], "decals": []}
         return "RenderWith", {"view": VIEW, "scene": scene, "viewport_pt": [360.0, 360.0]}
     if case == "dashes":

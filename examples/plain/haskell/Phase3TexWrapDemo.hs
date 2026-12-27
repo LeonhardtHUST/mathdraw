@@ -61,7 +61,7 @@ buildTexWrapPanel = do
   let cylMat = demoMat |> withBaseColor (rgba 0.78 0.84 0.90 0.72) |> withSpecular 0.24 |> withShading Gouraud
       cylSil = silBoth
         (strokeSolid (rgba 0.14 0.22 0.32 0.92) 0.80)
-        (strokeDashed (rgba 0.98 0.88 0.36 0.90) 0.68 2.3 1.725)
+        (InScene (strokeDashed (rgba 0.98 0.88 0.36 0.90) 0.68 2.3 1.725))
       barMat = demoMat |> withBaseColor coral |> withSpecular 0.28 |> withShading Gouraud
       barSil = silSolid (strokeSolid (rgb 0.45 0.16 0.14) 0.75)
       cam = defaultCamera { camEye = (5.4, -4.4, 2.2), camTarget = (0.1, 0.0, 0.0), camFovDeg = 34.0 }

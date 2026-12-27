@@ -71,7 +71,6 @@ pub(super) enum Coverage {
     Hidden,
     Facets,
     Sheet(usize, usize),
-    Behind(usize),
 }
 
 pub(super) struct Mask {
@@ -278,7 +277,6 @@ impl Ranks {
                 match group[0].scope {
                     Coverage::Facets => cell.rank += count,
                     Coverage::Sheet(..) => cell.rank += 1,
-                    Coverage::Behind(level) => cell.rank = cell.rank.max(level),
                     Coverage::Hidden => unreachable!(),
                 }
             }

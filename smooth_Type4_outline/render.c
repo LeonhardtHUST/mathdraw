@@ -1,4 +1,4 @@
-// Render a page-space crop at an integer number of pixels per point.
+// Render a page-space crop at a given number of pixels per point.
 #include <mupdf/fitz.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,9 +14,11 @@ int main(int argc, char **argv)
                 FZ_VERSION, argv[0]);
         return 1;
     }
-    int scale = atoi(argv[3]);
-    int x = atoi(argv[4]) * scale, y = atoi(argv[5]) * scale;
-    int w = atoi(argv[6]) * scale, h = atoi(argv[7]) * scale;
+    float scale = strtof(argv[3], NULL);
+    float x = strtof(argv[4], NULL), y = strtof(argv[5], NULL);
+    float w = strtof(argv[6], NULL), h = strtof(argv[7], NULL);
+    if (!(scale > 0 && w > 0 && h > 0)) return 1;
+    fz_matrix transform = fz_scale(scale, scale);
     fz_context *ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
     if (!ctx) return 1;
     fz_register_document_handlers(ctx);
@@ -24,11 +26,12 @@ int main(int argc, char **argv)
     fz_try(ctx) {
         fz_document *doc = fz_open_document(ctx, argv[1]);
         fz_page *page = fz_load_page(ctx, doc, 0);
-        fz_irect bounds = {x, y, x + w, y + h};
+        fz_rect crop = {x, y, x + w, y + h};
+        fz_irect bounds = fz_round_rect(fz_transform_rect(crop, transform));
         fz_pixmap *pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), bounds, NULL, 0);
         fz_clear_pixmap_with_value(ctx, pix, 255);
         fz_device *dev = fz_new_draw_device(ctx, fz_identity, pix);
-        fz_run_page(ctx, page, dev, fz_scale(scale, scale), NULL);
+        fz_run_page(ctx, page, dev, transform, NULL);
         fz_close_device(ctx, dev);
         fz_save_pixmap_as_png(ctx, pix, argv[2]);
         fz_drop_device(ctx, dev);

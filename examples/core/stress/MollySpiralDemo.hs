@@ -69,9 +69,9 @@ defaultRender = RenderSpec
 defaultTextSpec :: TextSpec
 defaultTextSpec = TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10
 
-poly3d :: StrokeStyle -> Maybe StrokeStyle -> [Pt3] -> Scene3D
+poly3d :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
 poly3d vis hid pts =
-  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid False Nothing []] }
+  mempty { sceneCurves = [CurveNode (Curve3D pts []) vis hid Nothing []] }
 
 sampleNumSurface
   :: (Double -> Double -> Pt3)

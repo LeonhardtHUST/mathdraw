@@ -257,8 +257,7 @@ buildDemo = do
       arcNode = CurveNode
         { curveGeometry    = arcC
         , curveVisible     = strokeSolid (rgb 0.78 0.14 0.18) 1.45
-        , curveHidden      = Just (strokeDashed (withAlpha 0.55 (rgb 0.78 0.14 0.18)) 1.0 2.6 2.0)
-        , curveEngineering = False
+        , curveHidden      = Just (InScene (strokeDashed (withAlpha 0.55 (rgb 0.78 0.14 0.18)) 1.0 2.6 2.0))
         , curveColors      = Nothing
         , curveMarkers     =
             [ CurveMarker 0.0 (ScreenMarker svgDiamond 7.0 7.0 Nothing)
@@ -267,7 +266,7 @@ buildDemo = do
             ]
         }
       rightScene = Scene3D
-        { sceneMeshes     = [MeshNode sph identityMat4 sphMat (SilhouetteSpec (Just visSil) (Just hidSil))]
+        { sceneMeshes     = [MeshNode sph identityMat4 sphMat (SilhouetteSpec (Just visSil) (Just (InScene hidSil)))]
         , sceneCurves     = [arcNode]
         , sceneWrapped    = []
         , sceneLabels     = []

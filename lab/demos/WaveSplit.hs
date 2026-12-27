@@ -16,7 +16,7 @@ figure =
       highMat = (glossyMaterial (withAlpha 0.92 (rgb 0.90 0.54 0.20))) { C.matTransparency = C.PerSheetGroup }
       lowSil = C.SilhouetteSpec
         (Just (strokeOf (rgb 0.08 0.18 0.34) 0.45))
-        (Just (dashedStroke (rgb 0.92 0.82 0.34) 0.32 [1.8, 1.3]))
+        (Just (C.InScene (dashedStroke (rgb 0.92 0.82 0.34) 0.32 [1.8, 1.3])))
       highSil = C.SilhouetteSpec (Just (strokeOf (rgb 0.44 0.20 0.06) 0.45)) Nothing
       cam = cameraFrom (5.6, -5.0, 3.6) (0.35, 0.0, 0.26) 34.0
       vp = C.Viewport 400.0 270.0

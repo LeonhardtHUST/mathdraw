@@ -1,4 +1,4 @@
-//! Precise outlines and local colour support for clipped Gouraud meshes.
+//! Exact outlines and paint masks for clipped Gouraud meshes.
 use crate::scene::{ccw_tri_2d, order, ProjectedTri2D};
 use crate::tolerance::ScreenTolerancePt;
 use crate::types::ColorRgba;
@@ -9,9 +9,15 @@ use i_overlay::core::overlay::ShapeType;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::overlay::{FloatOverlay, OverlayOptions};
 use i_overlay::i_float::adapter::FloatPointAdapter;
-use i_overlay::mesh::float::outline::offset::OutlineOffset;
-use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
 use std::collections::BTreeMap;
+
+#[path = "paint_coverage.rs"]
+mod paint_coverage;
+use paint_coverage::Footprints;
+
+#[path = "shading_domain.rs"]
+mod shading_domain;
+use shading_domain::Domain;
 
 #[path = "shading_regions.rs"]
 mod shading_regions;
@@ -23,22 +29,23 @@ pub struct ClipContour2D {
     pub points: Vec<DVec2>,
 }
 
-/// Ordered affine colour fields and their boundary colours. Off-clip
-/// support is generated only while writing a PDF, never in a scene.
+/// One complete colour field. Its extension is only used for sampling,
+/// never for visibility or for determining which pixels are covered.
 pub struct GouraudMesh {
     pub clip: Vec<ClipContour2D>,
     pub tris: Vec<ProjectedTri2D>,
-    pub rim: Vec<Rim>,
+    pub support: Vec<ProjectedTri2D>,
 }
 
-/// A constant field needs only a path and a colour. Varying fields use
-/// independent connected meshes, all read by the same shading operation.
+/// A constant field needs only a path. Each nonuniform field is sampled once.
 pub enum GouraudPaint {
     Solid([u8; 3]),
-    Mesh(Vec<GouraudMesh>),
+    Mesh(GouraudMesh),
 }
 
 pub struct GouraudRegion {
+    /// Visible area plus support on the unpainted side of a shared edge.
+    /// The first gradient uses the entire layer clip.
     pub clip: Vec<ClipContour2D>,
     pub paint: GouraudPaint,
 }
@@ -47,20 +54,6 @@ pub struct GouraudRegion {
 pub struct GouraudLayer {
     pub clip: Vec<ClipContour2D>,
     pub regions: Vec<GouraudRegion>,
-}
-
-/// Expand the colour support once, merging adjacent islands of the same
-/// colour. The original rings still determine the exact visible fill.
-pub fn solid_support(clip: &[ClipContour2D]) -> Vec<ClipContour2D> {
-    let style = OutlineStyle::new(ScreenTolerancePt::GOURAUD_BLEED_PT)
-        .line_join(LineJoin::Round(ScreenTolerancePt::RIM_ARC_STEP_RAD));
-    let rings: Vec<Vec<_>> = clip.iter().map(|c| c.points.iter().map(|v| v.to_array()).collect()).collect();
-    rings
-        .outline(&style)
-        .into_iter()
-        .flatten()
-        .map(|ring| ClipContour2D { points: ring.into_iter().map(DVec2::from_array).collect() })
-        .collect()
 }
 
 // Split a long edge at the endpoints of its shorter neighbours before
@@ -73,15 +66,14 @@ struct Junctions {
 }
 
 impl Junctions {
-    fn new(triangles: &[[[f64; 2]; 3]]) -> Self {
-        let mut points: Vec<_> = triangles.iter().flatten().copied().map(DVec2::from_array).collect();
+    fn new(mut points: Vec<DVec2>) -> Self {
         points.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
         points.dedup();
         let tree = order::BvhIndex::build((0..points.len()).collect(), |i| (points[i], points[i]));
         Self { points, tree, hits: Vec::new() }
     }
 
-    fn edge(&mut self, a: DVec2, b: DVec2, opposite: DVec2, path: &mut Vec<[f64; 2]>) {
+    fn edge(&mut self, a: DVec2, b: DVec2, opposite: Option<DVec2>, path: &mut Vec<[f64; 2]>) {
         path.push(a.to_array());
         let delta = b - a;
         let length = delta.length();
@@ -93,14 +85,14 @@ impl Junctions {
         let along = |i: usize| dir.dot(points[i] - a);
         self.hits.retain(|&i| {
             let t = along(i);
-            t > eps && t < length - eps && points[i] != opposite && dir.perp_dot(points[i] - a).abs() <= eps
+            t > eps && t < length - eps && Some(points[i]) != opposite && dir.perp_dot(points[i] - a).abs() <= eps
         });
         self.hits.sort_unstable_by(|&i, &j| along(i).total_cmp(&along(j)));
         path.extend(self.hits.iter().map(|&i| points[i].to_array()));
     }
 
     // Intersections created by the union stay on its integer grid. At an
-    // input vertex, use the source coordinate for both the rim and the face
+    // input vertex, use the source coordinate for both the boundary and the face
     // so a second, independent PDF quantization cannot separate them.
     fn original(&mut self, p: [f64; 2], adapter: &FloatPointAdapter<[f64; 2], i32>) -> DVec2 {
         let key = adapter.float_to_int(&p);
@@ -116,8 +108,13 @@ impl Junctions {
     }
 }
 
-pub(crate) fn outline(tris: &[ProjectedTri2D]) -> Vec<ClipContour2D> {
-    let triangles: Vec<_> = tris.iter().filter_map(|t| ccw_tri_2d(t.p[0], t.p[1], t.p[2])).collect();
+/// Exact union of projected facets, including holes and collinear knots.
+pub fn outline(tris: &[ProjectedTri2D]) -> Vec<ClipContour2D> {
+    union(tris.iter())
+}
+
+fn union<'a>(tris: impl Iterator<Item = &'a ProjectedTri2D>) -> Vec<ClipContour2D> {
+    let triangles: Vec<_> = tris.filter_map(|t| ccw_tri_2d(t.p[0], t.p[1], t.p[2])).collect();
     if triangles.is_empty() {
         return Vec::new();
     }
@@ -127,14 +124,14 @@ pub(crate) fn outline(tris: &[ProjectedTri2D]) -> Vec<ClipContour2D> {
     // Even a straight outline can have several different colour gradients.
     opts.preserve_output_collinear = true;
     let mut overlay = FloatOverlay::new_custom(adapter.clone(), opts, Default::default(), 3 * triangles.len());
-    let mut junctions = Junctions::new(&triangles);
+    let mut junctions = Junctions::new(triangles.iter().flatten().copied().map(DVec2::from_array).collect());
     let mut path = Vec::new();
     for tri in triangles {
         path.clear();
         let [a, b, c] = tri.map(DVec2::from_array);
-        junctions.edge(a, b, c, &mut path);
-        junctions.edge(b, c, a, &mut path);
-        junctions.edge(c, a, b, &mut path);
+        junctions.edge(a, b, Some(c), &mut path);
+        junctions.edge(b, c, Some(a), &mut path);
+        junctions.edge(c, a, Some(b), &mut path);
         overlay = overlay.unsafe_add_contour(&path, ShapeType::Subject);
     }
     overlay
@@ -177,174 +174,16 @@ fn edge_colors(tris: &[ProjectedTri2D], ids: &[usize], a: DVec2, b: DVec2) -> Re
     colors.ok_or(RenderError::InvalidVisibilityRegion)
 }
 
-/// One directed boundary segment with real ink on its left.
-#[derive(Clone, Copy)]
-struct Segment {
-    a: DVec2,
-    b: DVec2,
-    normal: DVec2,
-}
-
-impl Segment {
-    fn new(a: DVec2, b: DVec2) -> Self {
-        Self { a, b, normal: (a - b).perp().normalize_or_zero() }
-    }
-
-    fn faces(self, other: Self) -> bool {
-        self.normal.dot(other.a - self.a).max(self.normal.dot(other.b - self.a)) > ScreenTolerancePt::CONTOUR_SNAP_PT
-    }
-
-    fn distance(self, p: DVec2) -> f64 {
-        let ab = self.b - self.a;
-        let t = ((p - self.a).dot(ab) / ab.length_squared()).clamp(0., 1.);
-        p.distance(self.a + t * ab)
-    }
-
-    fn support(self, edges: &[Self], ids: &[usize], colors: [ColorRgba; 2]) -> Rim {
-        let d = self.normal.perp();
-        let mut directions = [self.normal - d, self.normal + d];
-        let mut angle = [1., 1.];
-        let mut width = ScreenTolerancePt::GOURAUD_BLEED_PT;
-        let mid = self.a.midpoint(self.b);
-        for &i in ids {
-            let other = edges[i];
-            if !self.faces(other) || !other.faces(self) {
-                continue;
-            }
-            // At a contact, the two incident edges divide their exterior
-            // wedge along its bisector, independent of loop traversal.
-            let contact = if self.a == other.b {
-                Some(0)
-            } else if self.b == other.a {
-                Some(1)
-            } else {
-                None
-            };
-            if let Some(k) = contact {
-                let cos = self.normal.dot(other.normal);
-                if cos < angle[k] {
-                    angle[k] = cos;
-                    directions[k] = self.normal + other.normal;
-                }
-                continue;
-            }
-            // Choose the largest dyadic displacement short of the facing rim.
-            // Width is a geometric attribute of this edge, never a layer count.
-            let clearance = other.distance(mid);
-            while width >= clearance && width > ScreenTolerancePt::GOURAUD_MIN_BLEED_PT {
-                width *= 0.5;
-            }
-        }
-        let directions = directions.map(|v| (v / v.abs().max_element()).round());
-        Rim { ends: [self.a, self.b], knots: Vec::new(), directions, width, colors }
-    }
-}
-
-pub struct Rim {
-    ends: [DVec2; 2],
-    knots: Vec<DVec2>,
-    directions: [DVec2; 2],
-    pub width: f64,
-    colors: [ColorRgba; 2],
-}
-
-fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Result<Vec<Rim>, RenderError> {
-    let index = order::Index::projected(tris);
-    let mut edges = Vec::new();
-    let mut loops = Vec::with_capacity(clip.len());
-    for c in clip {
-        let start = edges.len();
-        for (&a, &b) in c.points.iter().zip(c.points.iter().cycle().skip(1)) {
-            if a != b {
-                edges.push(Segment::new(a, b));
-            }
-        }
-        loops.push(start..edges.len());
-    }
-    let nearby = order::BvhIndex::build((0..edges.len()).collect(), |i| {
-        let Segment { a, b, .. } = edges[i];
-        (a.min(b), a.max(b))
-    });
-    let pad = DVec2::splat(ScreenTolerancePt::GOURAUD_BLEED_PT);
-    let mut ids = Vec::new();
-    let mut rim: Vec<Rim> = Vec::with_capacity(edges.len());
-    for range in loops {
-        let mut deviation = 0.;
-        let start = rim.len();
-        for &edge in &edges[range] {
-            let (lo, hi) = (edge.a.min(edge.b), edge.a.max(edge.b));
-            index.touching(lo, hi, &mut ids);
-            let colors = edge_colors(tris, &ids, edge.a, edge.b)?;
-            nearby.query(lo - pad, hi + pad, &mut ids);
-            let next = edge.support(&edges, &ids, colors);
-            if !rim[start..].last_mut().is_some_and(|r| r.extend(&next, &mut deviation)) {
-                rim.push(next);
-                deviation = 0.;
-            }
-        }
-    }
-    Ok(rim)
-}
-
-impl Rim {
-    // Only the outer edge may become a chord. The boundary shared with
-    // the colour field must have the same subdivisions on both sides.
-    fn extend(&mut self, next: &Self, deviation: &mut f64) -> bool {
-        let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a];
-        let constant = [rgba(self.colors[0]); 2];
-        if self.colors.map(rgba) != constant || next.colors.map(rgba) != constant {
-            return false;
-        }
-        let [a, b] = self.ends;
-        let [start, c] = next.ends;
-        let d = c - a;
-        if b != start || d.dot(b - a) <= 0. || d.dot(c - b) <= 0. {
-            return false;
-        }
-        let directions = [self.directions[0], next.directions[1]];
-        let normal = Segment::new(a, c).normal;
-        if d.dot(directions[0]) > 0.
-            || d.dot(directions[1]) < 0.
-            || directions.iter().any(|&v| normal.dot(v) < ScreenTolerancePt::RIM_MIN_PROJECTION)
-        {
-            return false;
-        }
-        // The previous chord lies between its endpoints' signed distances
-        // from the new chord. Adding the sag bounds every omitted vertex.
-        let sag = normal.dot(b - a);
-        let width = self.width.min(next.width);
-        if sag < 0. || sag + *deviation > width * ScreenTolerancePt::RIM_CHORD_ERROR {
-            return false;
-        }
-        *deviation += sag;
-        self.knots.push(b);
-        self.ends[1] = c;
-        self.directions = directions;
-        self.width = width;
-        true
-    }
-
-    /// A fan along the original inner edges, followed by the outer edge.
-    /// Additional knots exist only along a run with constant endpoint RGB.
-    pub fn strip(&self, width: DVec2) -> impl Iterator<Item = ProjectedTri2D> + '_ {
-        let [a, b] = self.ends;
-        let u = a + self.directions[0] * width;
-        let v = b + self.directions[1] * width;
-        let [ca, cb] = self.colors;
-        let knots = self.knots.iter().copied();
-        std::iter::once(a)
-            .chain(knots.clone())
-            .zip(knots.chain([b]))
-            .map(move |(p, q)| ProjectedTri2D::from_display([p, u, q], [ca, ca, cb]))
-            .chain([ProjectedTri2D::from_display([u, b, v], [ca, cb, cb])])
-    }
-}
-
 impl GouraudMesh {
-    pub fn new(tris: Vec<ProjectedTri2D>) -> Result<Self, RenderError> {
+    pub fn new(tris: Vec<ProjectedTri2D>, bounds: [DVec2; 2]) -> Result<Self, RenderError> {
+        let domain = Domain::covering(&tris, bounds);
+        Self::in_domain(tris, &domain)
+    }
+
+    fn in_domain(tris: Vec<ProjectedTri2D>, domain: &Domain) -> Result<Self, RenderError> {
         let clip = outline(&tris);
-        let rim = rims(&tris, &clip)?;
-        Ok(Self { tris, clip, rim })
+        let support = domain.extend(&tris, &clip)?;
+        Ok(Self { tris, clip, support })
     }
 }
 
@@ -371,51 +210,64 @@ fn colour_fields<'a>(
 
 #[derive(Default)]
 struct Region {
-    mask: Vec<ProjectedTri2D>,
-    components: BTreeMap<usize, Vec<ProjectedTri2D>>,
+    mask: Vec<usize>,
+    tris: Vec<ProjectedTri2D>,
 }
 
 impl Region {
-    fn finish(self, group: Paint) -> Result<GouraudRegion, RenderError> {
+    fn finish(self, group: Paint, area: &Footprints, domain: &Domain) -> Result<GouraudRegion, RenderError> {
         let paint = match group {
             Paint::Solid(rgb) => GouraudPaint::Solid(rgb),
-            Paint::Gradient(_) => {
-                let meshes = self.components.into_values().map(GouraudMesh::new).collect::<Result<_, _>>()?;
-                GouraudPaint::Mesh(meshes)
-            }
+            Paint::Gradient(_) => GouraudPaint::Mesh(GouraudMesh::in_domain(self.tris, domain)?),
         };
-        Ok(GouraudRegion { clip: outline(&self.mask), paint })
+        // The first paint supplies all samples within the layer clip.
+        let clip = if self.mask.is_empty() && matches!(group, Paint::Solid(_)) {
+            vec![domain.boundary()]
+        } else {
+            area.clip(group, &self.mask)
+        };
+        Ok(GouraudRegion { clip, paint })
     }
 }
 
-fn prepare(mut layer: order::CoverageLayer, outer: Option<&[ProjectedTri2D]>) -> Result<GouraudLayer, RenderError> {
-    let clip = outline(outer.unwrap_or(&layer.tris));
+fn prepare(
+    mut layer: order::CoverageLayer,
+    outer: Option<&[ProjectedTri2D]>,
+    bounds: [DVec2; 2],
+) -> Result<GouraudLayer, RenderError> {
+    let source = outer.unwrap_or(&layer.tris);
+    let clip = outline(source);
+    let domain = Domain::covering(source, bounds);
     let fields = colour_fields(&layer.tris, &mut layer.sources, outer);
     let layout = shading_regions::partition(&fields);
     let mut regions = BTreeMap::<_, Region>::new();
-    for (tri, field) in fields.into_iter().zip(&layout).rev() {
-        if let Paint::Gradient(_) = field.paint {
-            let r = regions.entry(field.paint).or_default();
-            r.components.entry(field.component).or_default().push(tri.clone());
+    for (tri, &paint) in fields.into_iter().zip(&layout).rev() {
+        let region = regions.entry(paint).or_default();
+        if matches!(paint, Paint::Gradient(_)) {
+            region.tris.push(tri.clone());
         }
     }
-    // The first paint already lies on top of the undercoat. All other
-    // paints have to respect the boundaries of their visible fragments.
-    for (tri, owner) in layer.tris.into_iter().zip(layer.sources) {
-        let paint = layout[owner].paint;
-        if paint != Paint::Gradient(0) {
-            regions.entry(paint).or_default().mask.push(tri);
+    let paints: Vec<_> = layer.sources.iter().map(|&i| layout[i]).collect();
+    let first = regions.keys().next().copied();
+    for (i, &paint) in paints.iter().enumerate() {
+        if Some(paint) != first {
+            regions.get_mut(&paint).unwrap().mask.push(i);
         }
     }
-    let regions = regions.into_iter().map(|(paint, r)| r.finish(paint)).collect::<Result<_, _>>()?;
+    let area = Footprints::new(&layer.tris, &paints);
+    let regions = regions.into_iter().map(|(paint, r)| r.finish(paint, &area, &domain)).collect::<Result<_, _>>()?;
     Ok(GouraudLayer { clip, regions })
 }
 
 /// Resolve opacity before partitioning along discontinuities in the RGB field.
-pub fn gouraud_layers(tris: &[ProjectedTri2D], per_facet: bool) -> Result<Vec<GouraudLayer>, RenderError> {
+pub fn gouraud_layers(
+    tris: &[ProjectedTri2D],
+    per_facet: bool,
+    bounds: [DVec2; 2],
+) -> Result<Vec<GouraudLayer>, RenderError> {
     order::coverage_layers(tris, !per_facet)?
         .into_iter()
-        .map(|visible| prepare(visible, (!per_facet).then_some(tris)))
+        .map(|visible| prepare(visible, (!per_facet).then_some(tris), bounds))
         .collect()
 }
 
@@ -424,7 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn polygon_clip_preserves_exact_vertices_and_adds_bleed_skirt() {
+    fn polygon_clip_preserves_exact_vertices_and_supplies_the_boundary_colour() {
         let n = 12;
         let r = 20.0_f64;
         let c = ColorRgba::new(0.8, 0.3, 0.2, 1.0);
@@ -443,12 +295,12 @@ mod tests {
             });
         }
         let orig_len = tris.len();
-        let mesh = GouraudMesh::new(tris).unwrap();
+        let mesh = GouraudMesh::new(tris, [DVec2::splat(-25.), DVec2::splat(25.)]).unwrap();
         let contours = mesh.clip;
         assert_eq!(contours.len(), 1);
         assert_eq!(contours[0].points.len(), n);
         assert_eq!(mesh.tris.len(), orig_len);
-        assert_eq!(mesh.rim.len(), n);
+        assert!(mesh.support.iter().all(|tri| tri.vertex_colors.map(ColorRgba::rgb8) == [c.rgb8(); 3]));
         for p in &contours[0].points {
             assert!((p.length() - r).abs() < 1e-6);
         }
@@ -477,14 +329,14 @@ mod tests {
                 front_facing: true,
             },
         ];
-        let mesh = GouraudMesh::new(tris).unwrap();
+        let mesh = GouraudMesh::new(tris, [DVec2::splat(-25.), DVec2::splat(25.)]).unwrap();
         let contours = mesh.clip;
         assert_eq!(contours.len(), 1);
         assert_eq!(contours[0].points.len(), 4);
     }
 
     #[test]
-    fn bleed_skirt_samples_frontmost_triangle_at_shared_rim_vertex() {
+    fn sample_frontmost_triangle_along_shared_edge() {
         let dark = ColorRgba::new(0.05, 0.05, 0.05, 1.0);
         let bright = ColorRgba::new(0.95, 0.80, 0.15, 1.0);
         // Painter's order: dark back cap (index 0) behind bright lit cone wall (index 1),
@@ -512,7 +364,7 @@ mod tests {
         let sampled = edge_colors(&tris, &[0, 1], DVec2::ZERO, DVec2::new(10., 0.)).unwrap()[0];
         assert!(
             sampled.r > 0.8 && sampled.g > 0.7,
-            "bleed skirt must sample frontmost lit triangle color, got {sampled:?}"
+            "boundary must sample frontmost lit triangle color, got {sampled:?}"
         );
     }
 }

@@ -387,19 +387,6 @@ fn emit_svg_chained_beziers(
     let _ = writeln!(out, "<path d=\"{}\" {}/>", d, attrs);
 }
 
-fn emit_svg_mesh_visible_silhouettes(out: &mut String, mesh: &ProjectedMesh2D, ox: f32, oy: f32, page_h: f32) {
-    let Some(ref sil) = mesh.silhouette_stroke else {
-        return;
-    };
-    emit_svg_chained_beziers(out, &mesh.smooth_silhouettes, sil, ox, oy, page_h);
-}
-
-fn emit_svg_mesh_hidden_silhouettes(out: &mut String, mesh: &ProjectedMesh2D, ox: f32, oy: f32, page_h: f32) {
-    if let Some(ref hid_style) = mesh.hidden_silhouette_stroke {
-        emit_svg_chained_beziers(out, &mesh.hidden_smooth_silhouettes, hid_style, ox, oy, page_h);
-    }
-}
-
 fn emit_svg_polyline(out: &mut String, points: &[glam::DVec2], attrs: &str, ox: f32, oy: f32, page_h: f32) {
     if points.len() < 2 {
         return;
@@ -543,6 +530,10 @@ fn paint_layers(out: &mut String, idx: usize, panel: &ViewportPanel<'_>, page: f
             }
             Ink::Raster(i) => emit_svg_wrapped_rasters(out, idx, &scene.wrapped_rasters, *i, ox, oy, page),
             Ink::Group(children) => paint_layers(out, idx, panel, page, children),
+            Ink::Outline(i) => {
+                let outline = &scene.outlines[*i];
+                emit_svg_chained_beziers(out, &outline.paths, &outline.stroke, ox, oy, page);
+            }
             Ink::Curve(i) => emit_svg_curve(out, idx, panel, ox, oy, page, *i),
         }
         if layer.opacity < 1. {
@@ -642,7 +633,7 @@ fn emit_svg_mesh_slot<'a>(
 ) {
     let whole_obj =
         mesh.material.transparency == TransparencyMode::WholeObjectGroup && mesh.material.base_color.a < 1.0;
-    if panel.scene.paint.iter().any(|p| p.before == 2 * mi) {
+    if !panel.scene.paint_at(2 * mi).is_empty() {
         flush_svg_opaque(out, opaque_buf, bevel_pt, vp);
         paint(out, idx, panel, vp.page_h, 2 * mi);
     }
@@ -660,11 +651,7 @@ fn emit_svg_mesh_slot<'a>(
             opaque_buf,
         );
     }
-    if mesh.hidden_silhouette_stroke.is_some() && !mesh.hidden_smooth_silhouettes.is_empty() {
-        flush_svg_opaque(out, opaque_buf, bevel_pt, vp);
-        emit_svg_mesh_hidden_silhouettes(out, mesh, vp.ox, vp.oy, vp.page_h);
-    }
-    if panel.scene.paint.iter().any(|p| p.before == 2 * mi + 1) {
+    if !panel.scene.paint_at(2 * mi + 1).is_empty() {
         flush_svg_opaque(out, opaque_buf, bevel_pt, vp);
         paint(out, idx, panel, vp.page_h, 2 * mi + 1);
     }
@@ -684,10 +671,6 @@ fn emit_svg_mesh_slot<'a>(
             vp,
             opaque_buf,
         );
-    }
-    if mesh.silhouette_stroke.is_some() && !mesh.smooth_silhouettes.is_empty() {
-        flush_svg_opaque(out, opaque_buf, bevel_pt, vp);
-        emit_svg_mesh_visible_silhouettes(out, mesh, vp.ox, vp.oy, vp.page_h);
     }
 }
 
@@ -833,13 +816,13 @@ mod tests {
             mathdraw_core::scene::ProjectedEdge2D {
                 a: DVec2::new(0.0, 0.0),
                 b: DVec2::new(10.0, 0.0),
-                depth: 0.0,
+                depth_key: [0.; 2],
                 source_face: 0,
             },
             mathdraw_core::scene::ProjectedEdge2D {
                 a: DVec2::new(10.0, 0.0),
                 b: DVec2::new(10.0, 10.0),
-                depth: 0.0,
+                depth_key: [0.; 2],
                 source_face: 0,
             },
         ];

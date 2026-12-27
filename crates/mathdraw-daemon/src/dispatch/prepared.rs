@@ -33,7 +33,7 @@ fn scene_bytes(scene: &Scene3DRef) -> usize {
         .map(|m| {
             material_bytes(&m.material)
                 + m.silhouette_stroke.as_ref().map_or(0, |s| heap(&s.dash_pt))
-                + m.hidden_silhouette_stroke.as_ref().map_or(0, |s| heap(&s.dash_pt))
+                + m.hidden_silhouette_stroke.as_ref().map_or(0, |s| heap(&s.style().dash_pt))
         })
         .sum::<usize>();
     let curves = scene
@@ -44,7 +44,7 @@ fn scene_bytes(scene: &Scene3DRef) -> usize {
                 + heap(&c.markers)
                 + c.vertex_colors.as_ref().map_or(0, heap)
                 + heap(&c.visible_stroke.dash_pt)
-                + c.hidden_stroke.as_ref().map_or(0, |s| heap(&s.dash_pt))
+                + c.hidden_stroke.as_ref().map_or(0, |s| heap(&s.style().dash_pt))
         })
         .sum::<usize>();
     fn overlay_ref_heap(l: &crate::protocol::Overlay2DLayerRef) -> usize {

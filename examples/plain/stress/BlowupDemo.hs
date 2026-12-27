@@ -90,13 +90,13 @@ buildScene native = do
 
       -- Constant-u curves (skip u = 0 which is drawn separately as the thick exceptional divisor)
       uCurves =
-        [ poly3d meshVis (Just meshHid)
+        [ poly3d meshVis (Just (InScene meshHid))
             [blowupPt u (vMin + (vMax - vMin) * fromIntegral k / 64.0) | k <- [0 .. 64 :: Int]]
         | u <- uVals, abs u > 1.0e-6
         ]
       -- Constant-v rulings (straight lines in 3D, exactly on the surface)
       vCurves =
-        [ poly3d meshVis (Just meshHid)
+        [ poly3d meshVis (Just (InScene meshHid))
             [blowupPt (-rMax + 2.0 * rMax * fromIntegral k / 32.0) v | k <- [0 .. 32 :: Int]]
         | v <- vVals
         ]
@@ -104,7 +104,7 @@ buildScene native = do
   -- 3. Exceptional divisor along u = 0 (single unified segment, no manual split)
   let excPts = [blowupPt 0.0 (vMin + (vMax - vMin) * fromIntegral k / 48.0) | k <- [0 .. 48 :: Int]]
       excNode = poly3d (strokeSolid (rgb 0.16 0.16 0.18) 1.05)
-                       (Just (strokeSolid (rgba 0.16 0.16 0.18 0.55) 1.05))
+                       (Just (InScene (strokeSolid (rgba 0.16 0.16 0.18 0.55) 1.05)))
                        excPts
 
   -- 4. Projection arrow \pi_1 from bottomPoint - 0.6*Z down to planeCenter + 0.6*Z
@@ -118,7 +118,6 @@ buildScene native = do
                 (Curve3D [(0.0, 0.0, zTop), (0.0, 0.0, zBot)] [])
                 arrowPen
                 Nothing
-                False
                 Nothing
                 [CurveMarker 1.0 arrow]
             ]

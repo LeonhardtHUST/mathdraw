@@ -100,7 +100,7 @@ buildRevolveGlossPanel = do
         |> (\m -> m { matShininess = 48.0, matCreaseAngleDeg = 20.0 })
       torusSil = silBoth
         (strokeSolid (rgb 0.07 0.14 0.28) 0.78)
-        (strokeDashed (rgb 0.82 0.93 1.00) 0.85 2.1 1.9)
+        (InScene (strokeDashed (rgb 0.82 0.93 1.00) 0.85 2.1 1.9))
       coneSil = silSolid (strokeSolid (rgb 0.38 0.20 0.05) 0.72)
       cam = CameraSpec (4.6, -4.2, 2.8) (0.0, 0.0, 0.0) 34.0 Nothing Nothing Nothing
         |> withClip 0.1 120.0
@@ -228,7 +228,7 @@ buildCreaseBoolPanel = do
         |> (\m -> m { matShininess = 36.0, matCreaseAngleDeg = 22.0 })
       carvedSil = silBoth
         (strokeSolid (rgb 0.08 0.16 0.30) 0.80)
-        (strokeDashed (rgb 0.42 0.50 0.62) 0.55 2.4 1.8)
+        (InScene (strokeDashed (rgb 0.42 0.50 0.62) 0.55 2.4 1.8))
       cam = CameraSpec (4.6, -4.0, 2.6) (0.0, 0.0, 0.0) 34.0 Nothing Nothing Nothing
       fineTuning = defaultTuning
         { tunSilCornerSplitDeg = 30.0

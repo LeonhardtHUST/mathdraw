@@ -69,8 +69,7 @@ fn line(points: Vec<P>) -> Curve3D {
     Curve3D {
         points,
         visible_stroke: StrokeStyle::solid(ColorRgba::rgb(1., 0., 0.), 1.),
-        hidden_stroke: Some(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 0.5)),
-        engineering_lines: false,
+        hidden_stroke: Some(HiddenStroke::InScene(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 0.5))),
         markers: vec![],
         vertex_colors: None,
     }
@@ -215,16 +214,70 @@ fn outline_policy_is_independent_of_hidden_style_in_both_shading_modes() {
         let mut cover = sheet(1., 0.5, 2);
         cover.mesh = cover.mesh.scale(P::splat(1.2)).expect("scale");
         let mut s = scene(vec![base, cover], vec![]);
-        let count = |p: &RenderedScene2D| p.meshes.iter().map(|m| m.smooth_silhouettes.len()).sum::<usize>();
+        let count = |p: &RenderedScene2D| {
+            p.outlines.iter().filter(|o| o.stroke.width_pt == 1.).map(|o| o.paths.len()).sum::<usize>()
+        };
         let before = count(&s.render_2d(VP).unwrap());
         assert!(before > 0);
-        s.meshes[0].hidden_silhouette_stroke = Some(style);
+        s.meshes[0].hidden_silhouette_stroke = Some(HiddenStroke::InScene(StrokeStyle { width_pt: 0.6, ..style }));
         assert_eq!(count(&s.render_2d(VP).unwrap()), before);
         let hidden = s
             .render_with(VP, RenderSpec { outline_visibility: LineVisibility::HiddenLine, ..Default::default() })
             .unwrap();
         assert_eq!(count(&hidden), 0);
-        assert!(hidden.meshes.iter().any(|m| !m.hidden_smooth_silhouettes.is_empty()));
+        assert!(hidden.outlines.iter().any(|o| o.stroke.width_pt == 0.6 && !o.paths.is_empty()));
+    }
+}
+
+#[test]
+fn a_smooth_outline_behind_glass_is_not_obscured_by_its_own_support() {
+    // On a convex object the interpolated horizon lies just inside the
+    // polygonal silhouette. Its adjacent front faces are not occluders.
+    for alpha in [0.96, 1.] {
+        let mut ball = sheet(0., alpha, 1);
+        ball.mesh = TriMesh3D::sphere(SphereSpec { center: P::ZERO, radius: 1., u_segs: 48, v_segs: 28 });
+        ball.material.shading = ShadingMode::Gouraud;
+        let pen = StrokeStyle::dashed(ColorRgba::rgb(0.82, 0.93, 1.), 0.85, 2.1, 1.9);
+        ball.hidden_silhouette_stroke = Some(HiddenStroke::InScene(pen));
+        let mut glass = sheet(2., 0.65, 2);
+        glass.mesh = glass.mesh.scale(P::new(2., 2., 1.)).unwrap();
+        let mut s = scene(vec![ball, glass], vec![]);
+        s.camera = CameraSpec::perspective(P::new(1.6, -0.9, 6.), P::ZERO, 34.);
+        let spec = RenderSpec { outline_visibility: LineVisibility::HiddenLine, ..Default::default() };
+        let panel = s.render_with(VP, spec).unwrap();
+        let slots: Vec<_> = panel.paint.iter().map(|p| p.before).collect();
+        let glass_slot = panel.meshes.iter().position(|m| m.material.base_color.a == 0.65).unwrap() * 2 + 1;
+        assert_eq!(slots, [glass_slot], "ball alpha {alpha}");
+    }
+}
+
+#[test]
+fn curves_and_outlines_place_each_hidden_pen_at_the_same_depth() {
+    let mut base = sheet(0., 1., 1);
+    let pen = StrokeStyle::dashed(ColorRgba::new(0.7, 0.4, 0.2, 0.6), 0.4, 2., 1.);
+    base.hidden_silhouette_stroke = Some(HiddenStroke::InScene(pen.clone()));
+    let mut glass = sheet(1., 0.5, 2);
+    glass.mesh = glass.mesh.scale(P::splat(1.2)).unwrap();
+    let mut s = scene(vec![base, glass], vec![]);
+    let mut curve = line(vec![P::new(-0.5, 0., 0.3), P::new(0.5, 0., 0.3)]);
+    curve.hidden_stroke = Some(HiddenStroke::AboveFills(pen.clone()));
+    s.curves.push(curve);
+    let spec = RenderSpec { outline_visibility: LineVisibility::HiddenLine, ..Default::default() };
+    for outline_in_scene in [true, false] {
+        let panel = s.render_with(VP, spec).unwrap();
+        let before_glass = 3;
+        let above_fills = 4;
+        assert_eq!(panel.paint.len(), 2);
+        assert_eq!(panel.paint[0].before, before_glass);
+        assert_eq!(panel.paint[1].before, above_fills);
+        assert_eq!(matches!(panel.paint[0].ink, Ink::Outline(0)), outline_in_scene);
+        assert_eq!(matches!(panel.paint[1].ink, Ink::Curve(0)), outline_in_scene);
+        for style in [&panel.outlines[0].stroke, &panel.curves[0].visible_stroke] {
+            assert_eq!(style.color.a, pen.color.a);
+            assert_eq!(style.dash_pt, pen.dash_pt);
+        }
+        assert!(panel.paint.iter().all(|p| p.opacity == 1.));
+        std::mem::swap(&mut s.meshes[0].hidden_silhouette_stroke, &mut s.curves[0].hidden_stroke);
     }
 }
 
@@ -363,7 +416,7 @@ fn assert_pole_outline(m: SceneMesh, tip: P) {
         s.camera = cam;
         let apex = cam.project_point(tip, VP).unwrap().0;
         let panel = s.render_2d(VP).unwrap();
-        let outline = &panel.meshes[0].smooth_silhouettes;
+        let outline = &panel.outlines[0].paths;
         let hits = outline.iter().flat_map(|b| [b.p0, b.p3]).filter(|p| p.distance(apex) < 1e-6).count();
         assert_eq!(hits, 2, "both outline generators must meet at the apex, eye={cam:?}");
     }
@@ -410,7 +463,7 @@ fn smooth_cone_and_marker_outlines_meet_at_the_true_pole() {
 fn curve_on_an_intersection_is_not_layered_behind_its_own_support() {
     let mut s = scene(vec![sheet(0.002, 0.5, 1), sheet(1., 0.4, 2)], vec![]);
     let mut c = line(vec![-P::X * 0.75, P::X * 0.75]);
-    c.hidden_stroke = Some(StrokeStyle::dashed(ColorRgba::rgb(1., 0., 0.), 1., 3., 2.));
+    c.hidden_stroke = Some(HiddenStroke::InScene(StrokeStyle::dashed(ColorRgba::rgb(1., 0., 0.), 1., 3., 2.)));
     s.curves.push(c);
     let panel = s.render_2d(VP).unwrap();
     assert_eq!(panel.paint.len(), 1);
@@ -471,7 +524,7 @@ fn lifted_print_tracks_host_side_but_respects_other_walls() {
 fn long_edges_cross_multiple_thin_occluders_without_curves() {
     let mut base = sheet(0., 1., 1);
     base.silhouette_stroke = Some(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 1.));
-    base.hidden_silhouette_stroke = base.silhouette_stroke.clone();
+    base.hidden_silhouette_stroke = base.silhouette_stroke.clone().map(HiddenStroke::AboveFills);
     let mut meshes = vec![base];
     for x in [-0.5, 0.5] {
         let mut blocker = sheet(0.001, 1., meshes.len() as u64 + 1);
@@ -482,25 +535,25 @@ fn long_edges_cross_multiple_thin_occluders_without_curves() {
         meshes.push(blocker);
     }
     let panel = scene(meshes, vec![]).render_2d(VP).unwrap();
-    let back = panel.meshes.iter().find(|m| m.silhouette_stroke.is_some()).unwrap();
+    assert_eq!(panel.outlines.len(), 2);
     let length = |paths: &[CubicBezier2D]| paths.iter().map(|p| p.p0.distance(p.p3)).sum::<f64>();
-    assert!((length(&back.hidden_smooth_silhouettes) - 40.).abs() < 1e-6);
-    assert!((length(&back.smooth_silhouettes) - 360.).abs() < 1e-6);
+    assert!((length(&panel.outlines[0].paths) - 40.).abs() < 1e-6);
+    assert!((length(&panel.outlines[1].paths) - 360.).abs() < 1e-6);
 }
 
 #[test]
-fn engineering_overlay_is_opt_in_and_painted_before_foreground_strokes() {
+fn hidden_pen_above_fills_precedes_visible_curves() {
     for alpha in [0., 0.5, 1.] {
         let mut s = scene(vec![sheet(1., alpha, 1)], vec![]);
         let mut axis = line(vec![-P::X * 0.5, P::X * 0.5]);
-        axis.engineering_lines = true;
+        axis.hidden_stroke = Some(HiddenStroke::AboveFills(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 0.5)));
         s.curves = vec![line(vec![P::Z * 2., P::Z * 2. + P::Y]), axis];
         let panel = s.render_2d(VP).unwrap();
         assert_eq!(panel.curves.len(), 2);
         assert!(panel.curves.iter().all(|c| c.segments.iter().all(|seg| seg.visible)));
         if alpha > 0. {
             assert_eq!(panel.curves[0].visible_stroke.width_pt, 0.5);
-            assert_eq!(panel.paint[0].before, if alpha == 1. { 2 } else { 1 });
+            assert_eq!(panel.paint[0].before, 2);
         }
         s.curves[1].hidden_stroke = None;
         let panel = s.render_2d(VP).unwrap();
@@ -673,7 +726,7 @@ fn verify_grid_fragments(alpha: f32) {
 }
 
 #[test]
-fn a_small_opaque_cone_occludes_both_solid_and_engineering_ink() {
+fn a_small_opaque_cone_occludes_both_hidden_pen_placements() {
     let mut arrow = line(vec![P::Y, P::ZERO]);
     arrow.markers.push(markers::CurveMarker {
         position: 1.,
@@ -684,10 +737,10 @@ fn a_small_opaque_cone_occludes_both_solid_and_engineering_ink() {
             align: Default::default(),
         },
     });
-    for engineering in [false, true] {
+    for placement in [HiddenStroke::InScene, HiddenStroke::AboveFills] {
         let mut s = scene(vec![], vec![]);
         let mut axis = line(vec![-P::Y, P::Y * 0.5]);
-        axis.engineering_lines = engineering;
+        axis.hidden_stroke = Some(placement(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 0.5)));
         axis.visible_stroke.width_pt = 2.;
         s.curves = vec![axis, arrow.clone()];
         let panel = s.render_2d(VP).unwrap();
@@ -844,5 +897,82 @@ fn decal_clips_to_surviving_host_surface_after_boolean_cut() {
 fn region_ring(ring: &[V]) -> Region2Data {
     Region2Data {
         components: vec![ProfileRegion { outer: ring.iter().map(|v| v.to_array()).collect(), holes: vec![] }],
+    }
+}
+
+#[test]
+fn a_folded_opaque_grid_hides_its_own_far_edges() {
+    let mut mesh = sheet(0., 1., 1);
+    mesh.material.mesh_edge = Some(MeshEdge::ParameterGrid(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
+    // Orthographic view of a folded strip. The front quad covers the far
+    // vertical edge at x=0, while its two vertical sides must remain visible.
+    mesh.mesh = TriMesh3D::from_param_grid(ParamSurfaceGrid {
+        u_count: 3,
+        v_count: 2,
+        u_range: (0., 1.),
+        v_range: (0., 1.),
+        points: [-1., 1.].into_iter().flat_map(|y| [[0., y, -1.], [-1., y, 1.], [1., y, 1.]]).collect(),
+        normals: vec![[0., 0., 1.]; 6],
+        u_periodic: false,
+        v_periodic: false,
+    });
+    let panel = scene(vec![mesh], vec![]).render_2d(VP).unwrap();
+    let mut sides = Vec::new();
+    for m in &panel.meshes {
+        for edge in m.front_mesh_edges.iter().chain(&m.back_mesh_edges) {
+            if (edge.a.x - edge.b.x).abs() < 0.01 {
+                sides.push(edge.a.x.round() as i32);
+            }
+        }
+    }
+    sides.sort();
+    sides.dedup();
+    assert_eq!(sides, [70, 170]);
+}
+
+#[test]
+fn fully_clipped_mesh_does_not_reappear_in_front_of_an_opaque_cycle() {
+    // The inclined plane cuts both parallel sheets, making a depth cycle.
+    // The rear sheet has no surviving area anywhere in the view.
+    let front = sheet(1., 1., 0);
+    let rear = sheet(-1., 1., 1);
+    let mut slope = sheet(0., 1., 2);
+    for v in &mut slope.mesh.vertices {
+        v.pos.z = 2. * v.pos.x;
+    }
+    let front_id = front.mesh.surface_ids()[0].0;
+    let slope_id = slope.mesh.surface_ids()[0].0;
+    let s = scene(vec![front, slope, rear], vec![]);
+    let panel = s.render_2d(VP).unwrap();
+    for (x, id) in [(-0.75, front_id), (0.75, slope_id)] {
+        let (p, _) = s.camera.project_point(P::new(x, 0.1, 0.), VP).unwrap();
+        assert_eq!(sample_ink(&panel, p).last(), Some(&id));
+    }
+}
+
+#[test]
+fn crossing_glass_never_splits_the_opaque_base_into_separate_composites() {
+    // A tilted window intersects a solid panel. Painting separate halves
+    // of the panel around the window leaks the page along the shared edge.
+    for perspective in [false, true] {
+        let panel = sheet(0., 1., 0);
+        let mut window = sheet(0., 0.3, 1);
+        for v in &mut window.mesh.vertices {
+            v.pos.z = v.pos.x;
+        }
+        let base = panel.mesh.surface_ids()[0].0;
+        let glass = window.mesh.surface_ids()[0].0;
+        let mut s = scene(vec![window, panel], vec![]);
+        if perspective {
+            s.camera = CameraSpec::perspective(P::Z * 6., P::ZERO, 45.);
+        }
+        let drawing = s.render_2d(VP).unwrap();
+        let mut opaque = drawing.meshes.iter().filter(|m| m.surface_ids[0].0 == base);
+        assert_eq!(opaque.next().unwrap().front_tris.len(), 2);
+        assert!(opaque.next().is_none(), "one continuous base must use one clip");
+        for (x, expected) in [(-0.4, vec![base]), (0.4, vec![base, glass])] {
+            let q = s.camera.project_point(P::new(x, 0.1, 0.), VP).unwrap().0;
+            assert_eq!(sample_ink(&drawing, q), expected, "glass only in front, x={x}");
+        }
     }
 }

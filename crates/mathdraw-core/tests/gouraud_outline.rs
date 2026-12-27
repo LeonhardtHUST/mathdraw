@@ -6,13 +6,15 @@ use mathdraw_core::{
     ColorRgba,
 };
 
+const WINDOW: [P; 2] = [P::splat(-100.), P::splat(100.)];
+
 fn grey(value: f32) -> ColorRgba {
     ColorRgba::rgb(value, value, value)
 }
 
 fn with_support(tris: Vec<Tri>) -> Vec<Tri> {
-    let mesh = GouraudMesh::new(tris).unwrap();
-    mesh.rim.iter().flat_map(|edge| edge.strip(P::splat(edge.width))).chain(mesh.tris).collect()
+    let mesh = GouraudMesh::new(tris, WINDOW).unwrap();
+    mesh.support.into_iter().chain(mesh.tris).collect()
 }
 
 // The last covering triangle supplies the interpolated shading sample.
@@ -31,6 +33,70 @@ fn sample(tris: &[Tri], q: P) -> f64 {
 }
 
 #[test]
+fn coverage_is_defined_at_low_zoom_even_when_a_pixel_spans_both_sides_of_a_fold() {
+    // At 1/8 px per point the centre can be 4 pt past a covered edge.
+    // A narrow channel still needs colour even when both banks constrain it.
+    let p = P::new;
+    let faces = vec![
+        Tri::from_display([p(0., 0.), p(20., 0.), p(10., 8.)], [grey(0.5); 3]),
+        Tri::from_display([p(0., -3.), p(20., -3.), p(10., -10.)], [grey(0.5); 3]),
+    ];
+    let tris = with_support(faces);
+    for q in [p(9., -1.5), p(10., 11.9), p(-3.5, 0.), p(23.5, -3.)] {
+        assert!((sample(&tris, q) - 0.5).abs() < 0.001, "uncovered pixel at {q}");
+    }
+}
+
+#[test]
+fn sampling_a_small_ring_covers_the_window_without_filling_its_hole() {
+    let p = P::new;
+    let corners = |r: f64| [p(-r, -r), p(r, -r), p(r, r), p(-r, r)];
+    let (outer, inner) = (corners(3.), corners(1.));
+    let mut tris = Vec::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        for points in [[outer[i], outer[j], inner[i]], [inner[j], outer[j], inner[i]]] {
+            let colors = points.map(|v| grey(if v.abs().max_element() > 2. { 0.2 } else { 0.8 }));
+            tris.push(Tri::from_display(points, colors));
+        }
+    }
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, WINDOW).unwrap();
+    let layer = &layers[0];
+    assert_eq!(layer.clip.len(), 2, "the hole must survive independently of the sampling domain");
+    assert_eq!(layer.regions.len(), 1);
+    let GouraudPaint::Mesh(mesh) = &layer.regions[0].paint else { panic!("missing gradient") };
+    for q in corners(99.) {
+        assert!((sample(&mesh.support, q) - 0.2).abs() < 0.001);
+    }
+    assert!((sample(&mesh.support, P::ZERO) - 0.8).abs() < 0.001);
+    let area: f64 = mesh
+        .support
+        .iter()
+        .map(|tri| {
+            let [a, b, c] = tri.p;
+            (b - a).perp_dot(c - a).abs() * 0.5
+        })
+        .sum();
+    assert!((area - (WINDOW[1] - WINDOW[0]).element_product()).abs() < 0.001);
+}
+
+#[test]
+fn an_oblique_edge_covers_the_pixel_centre_near_a_sharp_turn() {
+    // The clip can contain a corner of a pixel whose centre is outside
+    // the face. Check both ends of the same edge under a full rotation.
+    for degrees in 0..360 {
+        let normal = P::from_angle(f64::from(degrees).to_radians());
+        let tangent = normal.perp();
+        let face = Tri::from_display([-10. * tangent, 10. * tangent, -6. * normal], [grey(0.5); 3]);
+        let tris = with_support(vec![face]);
+        for x in [-8., 8.] {
+            let p = x * tangent + 0.32 * normal;
+            assert!((sample(&tris, p) - 0.5).abs() < 0.001, "{degrees} degrees, {x}");
+        }
+    }
+}
+
+#[test]
 fn grazing_contact_does_not_transfer_colour_across_a_vertex() {
     // The two surfaces share a point only. Every incident edge still owns its colour.
     let tris = vec![
@@ -44,7 +110,7 @@ fn grazing_contact_does_not_transfer_colour_across_a_vertex() {
 
 #[test]
 fn narrow_opening_preserves_both_nearby_rim_colours() {
-    // Two opposing edges are closer than the support width. Check both
+    // Two opposing edges are closer than one pixel. Check both
     // sides so neither path order can hide an incorrect colour overwrite.
     let p = P::new;
     let tris = vec![
@@ -76,8 +142,8 @@ fn band(lo: f64, hi: f64, luma: f32) -> [Tri; 2] {
 }
 
 fn mesh_tris(region: &GouraudRegion) -> impl Iterator<Item = &Tri> {
-    let GouraudPaint::Mesh(meshes) = &region.paint else { panic!("lost gradient") };
-    meshes.iter().flat_map(|m| &m.tris)
+    let GouraudPaint::Mesh(mesh) = &region.paint else { panic!("lost gradient") };
+    mesh.tris.iter()
 }
 
 #[test]
@@ -91,7 +157,7 @@ fn a_thin_intervening_facet_cannot_bring_the_light_rim_into_the_dark_field() {
         }
     }
     for faces in [bands.clone(), bands.into_iter().rev().collect()] {
-        let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false).unwrap();
+        let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
         assert_eq!(layers.len(), 1);
         let dark = layers[0].regions.iter().find(|m| mesh_tris(m).any(|t| t.vertex_colors[0].r == 0.)).unwrap();
         assert!(mesh_tris(dark).all(|t| t.vertex_colors[0].r == 0.), "unrelated colours have intersecting support");
@@ -109,7 +175,7 @@ fn occlusion_fragments_share_one_original_affine_field() {
         let x = 5. * f64::from(n);
         fields.push(Tri::from_display([p(x, -2.), p(x + 2., -2.), p(x, 102.)], [grey(1.), grey(0.9), grey(0.8)]));
     }
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&fields, false).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&fields, false, WINDOW).unwrap();
     let ink: Vec<_> = layers[0].regions.iter().flat_map(mesh_tris).collect();
     assert_eq!(ink.len(), fields.len(), "coverage cuts must not tessellate the original ink");
     let field = ink.into_iter().find(|t| t.p == base.p).unwrap();
@@ -117,16 +183,19 @@ fn occlusion_fragments_share_one_original_affine_field() {
 }
 
 #[test]
-fn constant_rim_compacts_without_moving_clip_or_uncovering_the_arc() {
+fn a_uniform_disc_needs_one_fill_and_preserves_every_boundary_knot() {
     let n = 128;
     let point = |i: usize| P::from_angle(std::f64::consts::TAU * (i % n) as f64 / n as f64);
     let tris = (0..n).map(|i| Tri::from_display([P::ZERO, 5. * point(i), 5. * point(i + 1)], [grey(0.5); 3])).collect();
-    let mesh = GouraudMesh::new(tris).unwrap();
+    let mesh = GouraudMesh::new(tris, WINDOW).unwrap();
     assert_eq!(mesh.clip.len(), 1);
     assert_eq!(mesh.clip[0].points.len(), n);
     assert_eq!(mesh.tris.len(), n);
-    assert!(mesh.rim.len() < n / 2, "one support per input edge on a uniform arc");
-    let support: Vec<_> = mesh.rim.iter().flat_map(|r| r.strip(P::splat(r.width))).collect();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&mesh.tris, false, WINDOW).unwrap();
+    assert_eq!(layers[0].regions.len(), 1);
+    assert!(matches!(layers[0].regions[0].paint, GouraudPaint::Solid([128, 128, 128])));
+    assert_eq!(layers[0].clip[0].points.len(), n);
+    let support = mesh.support;
     for i in 0..n {
         for q in [point(i), point(i).midpoint(point(i + 1))] {
             assert!((sample(&support, 5.05 * q) - 0.5).abs() < 0.001);
@@ -144,8 +213,8 @@ fn a_constant_rim_keeps_every_edge_it_shares_with_the_surface() {
     let fill = [grey(0.5), grey(0.5), grey(0.8)];
     let edges = ring.iter().copied().zip(ring.iter().copied().cycle().skip(1));
     let faces = edges.clone().map(|(p, q)| Tri::from_display([p, q, P::new(0., 10.)], fill)).collect();
-    let mesh = GouraudMesh::new(faces).unwrap();
-    let rim: Vec<_> = mesh.rim.iter().flat_map(|r| r.strip(P::splat(r.width))).collect();
+    let mesh = GouraudMesh::new(faces, WINDOW).unwrap();
+    let rim = mesh.support;
     for (p, q) in edges {
         assert!(rim.iter().any(|tri| tri.p.contains(&p) && tri.p.contains(&q)), "missing {p} to {q}");
     }
@@ -155,8 +224,8 @@ fn a_constant_rim_keeps_every_edge_it_shares_with_the_surface() {
 fn rim_and_mesh_use_identical_positions_after_the_outline_union() {
     let p = [P::new(0.2432, 0.1017), P::new(73.115, 48.876), P::new(67.9175, 58.3218)];
     let tri = Tri::from_display(p, [grey(0.9), grey(0.7), grey(0.5)]);
-    let mesh = GouraudMesh::new(vec![tri]).unwrap();
-    let rim: Vec<_> = mesh.rim.iter().flat_map(|edge| edge.strip(P::splat(edge.width))).collect();
+    let mesh = GouraudMesh::new(vec![tri], WINDOW).unwrap();
+    let rim = mesh.support;
     for v in p {
         assert!(rim.iter().any(|tri| tri.p.contains(&v)), "the outline moved {v} before encoding");
     }
@@ -172,7 +241,7 @@ fn nearby_islands_of_one_solid_colour_share_their_paint() {
             band(lo, lo + 1. / 64., 0.25)
         })
         .collect();
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, true).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, true, WINDOW).unwrap();
     assert_eq!(layers.len(), 1);
     assert_eq!(layers[0].clip.len(), 12);
     assert_eq!(layers[0].regions.len(), 1);
@@ -188,10 +257,14 @@ fn split_edges_do_not_cut_holes_into_a_continuous_surface() {
     let mut tris = vec![tri(a, b, c)];
     let stops = [0., 0.15, 0.29, 0.38, 0.71, 0.89, 1.].map(|w| a.lerp(c, w));
     tris.extend(stops.windows(2).map(|w| tri(w[0], w[1], d)));
-    let mesh = GouraudMesh::new(tris).unwrap();
+    let mesh = GouraudMesh::new(tris, WINDOW).unwrap();
     assert_eq!(mesh.clip.len(), 1, "internal edges produced false holes");
     assert_eq!(mesh.clip[0].points.len(), 4);
-    assert_eq!(mesh.rim.len(), 4);
+    for t in &mesh.support {
+        for &k in &stops[1..stops.len() - 1] {
+            assert!(!t.p.contains(&k), "internal split leaked into the boundary");
+        }
+    }
 }
 
 #[test]
@@ -206,9 +279,69 @@ fn a_hidden_diagonal_needs_no_new_rim_on_either_side() {
         Tri::from_display([u, v, w], [grey(0.7); 3]),
         Tri::from_display([u, w, x], [grey(0.7); 3]),
     ];
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false).unwrap();
-    let GouraudPaint::Mesh(meshes) = &layers[0].regions[0].paint else { panic!("missing gradient") };
-    assert_eq!(meshes.len(), 1, "a cover must not break up the underlying colour field");
-    assert_eq!(meshes[0].tris.len(), 2);
-    assert_eq!(meshes[0].rim.len(), 4);
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
+    let GouraudPaint::Mesh(mesh) = &layers[0].regions[0].paint else { panic!("missing gradient") };
+    assert_eq!(mesh.tris.len(), 2, "a cover must not break up the underlying colour field");
+    assert_eq!(mesh.clip.len(), 1);
+    assert_eq!(mesh.clip[0].points.len(), 4);
+    assert!(mesh.clip[0].points.iter().all(|p| [a, b, c, d].contains(p)));
+}
+
+fn covers(region: &GouraudRegion, p: P) -> bool {
+    let mut inside = false;
+    for ring in &region.clip {
+        for (&a, &b) in ring.points.iter().zip(ring.points.iter().cycle().skip(1)) {
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn adjoining_facets(split: f64) -> Vec<GouraudRegion> {
+    // The panel is exposed above and below the two rows. Its colour
+    // must never appear in a partial pixel between the two rows.
+    let mut faces = band(-2., 2., 0.02).to_vec();
+    for t in &mut faces {
+        for (p, c) in t.p.iter().zip(&mut t.vertex_colors) {
+            c.g = p.x as f32 / 8.;
+        }
+    }
+    faces.extend(band(-1., 0., 0.5));
+    for (x0, x1, luma) in [(0., split, 0.25), (split, 8., 0.75)] {
+        let mut section = band(0., 1., luma);
+        for p in section.iter_mut().flat_map(|t| &mut t.p) {
+            p.x = x0 + p.x * (x1 - x0) / 8.;
+        }
+        faces.extend(section);
+    }
+    mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap().remove(0).regions
+}
+
+fn solid(regions: &[GouraudRegion], level: u8) -> &GouraudRegion {
+    regions.iter().find(|r| matches!(r.paint, GouraudPaint::Solid(c) if c == [level; 3])).unwrap()
+}
+
+#[test]
+fn two_foreground_colours_share_one_antialiased_boundary() {
+    let regions = adjoining_facets(2.);
+    let under = solid(&regions, 128);
+    let over = solid(&regions, 191);
+    for y in [-0.1, 0.1] {
+        let p = P::new(5., y);
+        assert!(covers(under, p), "unrelated backing exposed at {p}");
+        assert_eq!(covers(over, p), y > 0., "wrong edge at {p}");
+    }
+}
+
+#[test]
+fn a_junction_changes_the_owner_along_a_single_edge() {
+    let regions = adjoining_facets(5.);
+    let lower = solid(&regions, 128);
+    // On one side the upper-left paint is already present. On the
+    // other, the lower paint must extend under the upper-right paint.
+    assert!(!covers(lower, P::new(3., 0.1)), "overpainted the earlier region");
+    assert!(covers(lower, P::new(6., 0.1)), "missed the later neighbour");
+    assert!(!covers(lower, P::new(6., -1.1)), "overpainted the panel");
 }

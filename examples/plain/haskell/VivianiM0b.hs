@@ -27,7 +27,7 @@ buildPanel cylLower cylUpper badge mat =
       scene = mconcat
         [ meshNode cylLower mat sil
         , meshNodeAt (matTranslate (0.0, 0.0, 0.65)) cylUpper mat sil
-        , curveNode (vivianiCurve 240) vis (Just hid)
+        , curveNode (vivianiCurve 240) vis (Just (InScene hid))
         , wrappedNode badge
         ]
   in renderScene defaultView (Viewport 200.0 220.0) scene

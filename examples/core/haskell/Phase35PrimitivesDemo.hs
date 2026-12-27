@@ -198,7 +198,7 @@ buildDemo = do
   let vp = Viewport 220.0 195.0
       hidSil = strokeDashed (withAlpha 0.62 (rgb 0.20 0.28 0.38)) 0.55 2.5 2.0
       visSil = strokeSolid (rgb 0.14 0.19 0.26) 0.90
-      bothSil = SilhouetteSpec (Just visSil) (Just hidSil)
+      bothSil = SilhouetteSpec (Just visSil) (Just (InScene hidSil))
 
   -- Panel 1: High-res smooth translucent rotated ellipsoid + curve-surface intersection drop lines
   sph0   <- meshSphere (SphereSpec (0.0, 0.0, 0.0) 1.0 72 48)
@@ -215,8 +215,7 @@ buildDemo = do
         [ CurveNode
             (segment3d (hx, hy, hz) (hx, hy, -1.22))
             (strokeDashed (rgb 0.08 0.48 0.38) 1.05 2.6 1.8)
-            (Just (strokeDashed (withAlpha 0.45 (rgb 0.08 0.48 0.38)) 0.85 2.6 1.8))
-            False
+            (Just (InScene (strokeDashed (withAlpha 0.45 (rgb 0.08 0.48 0.38)) 0.85 2.6 1.8)))
             Nothing
             []
         | (hx, hy, hz) <- hits
@@ -227,7 +226,6 @@ buildDemo = do
               (segment3d (x1, y1, -1.22) (x2, y2, -1.22))
               (strokeSolid (withAlpha 0.85 (rgb 0.12 0.44 0.36)) 0.95)
               Nothing
-              False
               Nothing
               []
           ]
@@ -269,8 +267,7 @@ buildDemo = do
       rayNode = CurveNode
         ray
         (strokeSolid (withAlpha 0.96 crimson) 1.45)
-        (Just (strokeDashed (withAlpha 0.68 crimson) 1.05 2.8 2.0))
-        False
+        (Just (InScene (strokeDashed (withAlpha 0.68 crimson) 1.05 2.8 2.0)))
         Nothing
         []
       leftScene = mempty

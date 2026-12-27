@@ -118,7 +118,7 @@ buildSugarBox = do
         |> withBaseColor (withAlpha 0.60 (rgb 0.62 0.38 0.14))
         |> withSpecular 0.04
       wallEdge = strokeSolid (rgb 0.18 0.10 0.04) 0.85
-      wallEdgeHid = Just (strokeSolid (withAlpha 0.28 (rgb 0.24 0.15 0.06)) 0.50)
+      wallEdgeHid = Just (InScene (strokeSolid (withAlpha 0.28 (rgb 0.24 0.15 0.06)) 0.50))
 
       -- Explicit crisp edges of the open-top box
       boxCorners =

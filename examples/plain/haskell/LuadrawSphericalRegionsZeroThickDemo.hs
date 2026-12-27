@@ -287,7 +287,7 @@ buildScene eye rad nEdge (a, b, c, d) (objABD, objABC, objADC, objBCD) = do
       noSil = SilhouetteSpec Nothing Nothing
 
       seamVis = strokeSolid (rgb 0.08 0.08 0.08) 1.35
-      seamHid = Just (strokeSolid (rgb 0.04 0.04 0.04) 0.90)
+      seamHid = Just (InScene (strokeSolid (rgb 0.04 0.04 0.04) 0.90))
       edgePairs = [(a, b), (a, c), (a, d), (b, c), (b, d), (c, d)]
       seamCurves =
         [ curveNode (Curve3D (sphericalEdgeClosed (rad + 0.004) nEdge p q) []) seamVis seamHid

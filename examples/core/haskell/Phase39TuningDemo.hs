@@ -170,7 +170,7 @@ buildRevolveGlossPanel = do
         }
       torusSil = SilhouetteSpec
         (Just (strokeSolid (rgb 0.07 0.14 0.28) 0.78))
-        (Just (strokeDashed (rgb 0.82 0.93 1.00) 0.85 2.1 1.9))
+        (Just (InScene (strokeDashed (rgb 0.82 0.93 1.00) 0.85 2.1 1.9)))
       coneSil = SilhouetteSpec
         (Just (strokeSolid (rgb 0.38 0.20 0.05) 0.72))
         Nothing
@@ -326,7 +326,7 @@ buildCreaseBoolPanel = do
         }
       carvedSil = SilhouetteSpec
         (Just (strokeSolid (rgb 0.08 0.16 0.30) 0.80))
-        (Just (strokeDashed (rgb 0.42 0.50 0.62) 0.55 2.4 1.8))
+        (Just (InScene (strokeDashed (rgb 0.42 0.50 0.62) 0.55 2.4 1.8)))
       cam = CameraSpec (4.6, -4.0, 2.6) (0.0, 0.0, 0.0) 34.0 Nothing Nothing Nothing
       fineTuning = defaultTuningSpec
         { tunSilCornerSplitDeg = 30.0

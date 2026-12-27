@@ -303,7 +303,7 @@ impl Chart<'_> {
                 continue;
             };
 
-            let (_, alpha) = view.cover.at(p, z);
+            let (_, alpha) = view.cover.at(p, z, None);
             if alpha > 0. {
                 intervals.push((lo, hi, alpha));
             }

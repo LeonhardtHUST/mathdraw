@@ -377,10 +377,6 @@ fn lower_panel_mesh<S: DisplaySink>(
         )?;
     }
 
-    if let Some(ref hid) = mesh.hidden_silhouette_stroke {
-        lower_chained_beziers(&mesh.hidden_smooth_silhouettes, hid, xf, sink)?;
-    }
-
     lower_paint_slot(panel, xf, 2 * mi + 1, sink)?;
 
     if whole_obj {
@@ -420,9 +416,6 @@ fn lower_panel_mesh<S: DisplaySink>(
         )?;
     }
 
-    if let Some(ref vis) = mesh.silhouette_stroke {
-        lower_chained_beziers(&mesh.smooth_silhouettes, vis, xf, sink)?;
-    }
     Ok(())
 }
 
@@ -538,6 +531,10 @@ fn lower_paint_layers<S: DisplaySink>(
             }
             Ink::Group(children) => {
                 lower_paint_layers(panel, xf, children, sink)?;
+            }
+            Ink::Outline(i) => {
+                let outline = &scene.outlines[*i];
+                lower_chained_beziers(&outline.paths, &outline.stroke, xf, sink)?;
             }
             Ink::Curve(i) => {
                 lower_curve(&scene.curves[*i], xf, sink)?;
