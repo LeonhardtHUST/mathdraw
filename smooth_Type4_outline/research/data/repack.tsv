@@ -1,0 +1,5 @@
+sample	input_bytes	object_streams_bytes	reflate9_and_objects_bytes	linearized_bytes
+sphere_eversion_sample_s35	2399366	2373962	2520721	2386943
+19-borromean-seifert	1802523	1801304	1909347	1802665
+21-six-hundred-cell	1040746	1037559	1109943	1039971
+23-halvorsen-attractor	1688690	1687389	1752529	1688736

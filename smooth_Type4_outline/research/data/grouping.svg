@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="940" height="408" viewBox="0 0 940 408" role="img" aria-labelledby="title desc">
+  <title id="title">64 个菱形，16 次着色，两种分组的包围框相差 9.09 倍</title>
+  <desc id="desc">两侧的底图相同。只突出显示其中一组的四个菱形。左侧分散的四个菱形需要 536 乘 406 点的包围框，右侧相邻的四个只需 176 乘 136 点。</desc>
+  <defs>
+    <path id="diamond" d="M-28 0 0 -23 28 0 0 23Z"/>
+    <g id="row">
+      <use xlink:href="#diamond"/><use xlink:href="#diamond" x="120"/>
+      <use xlink:href="#diamond" x="240"/><use xlink:href="#diamond" x="360"/>
+      <use xlink:href="#diamond" x="480"/><use xlink:href="#diamond" x="600"/>
+      <use xlink:href="#diamond" x="720"/><use xlink:href="#diamond" x="840"/>
+    </g>
+    <g id="all" fill="#bdcbd9">
+      <use xlink:href="#row"/><use xlink:href="#row" y="90"/>
+      <use xlink:href="#row" y="180"/><use xlink:href="#row" y="270"/>
+      <use xlink:href="#row" y="360"/><use xlink:href="#row" y="450"/>
+      <use xlink:href="#row" y="540"/><use xlink:href="#row" y="630"/>
+    </g>
+  </defs>
+  <rect width="940" height="408" rx="12" fill="#f6f9fc"/>
+  <path d="M470 22V385" stroke="#cdd9e3"/>
+  <g font-family="Noto Sans CJK SC, Microsoft YaHei, sans-serif" text-anchor="middle" fill="#162d44">
+    <g font-size="21" font-weight="bold">
+      <text x="235" y="37">分散的 4 个菱形</text>
+      <text x="705" y="37">相邻的 4 个菱形</text>
+    </g>
+    <g transform="translate(54.4 350) scale(.43 -.43)" fill="#b14915">
+      <use xlink:href="#all"/>
+      <rect x="-28" y="-23" width="536" height="406" fill="#ffb25f" fill-opacity=".2" stroke="#c05a21" stroke-width="4"/>
+      <use xlink:href="#diamond"/><use xlink:href="#diamond" x="480"/>
+      <use xlink:href="#diamond" y="360"/><use xlink:href="#diamond" x="480" y="360"/>
+    </g>
+    <g transform="translate(524.4 350) scale(.43 -.43)" fill="#016e62">
+      <use xlink:href="#all"/>
+      <rect x="-28" y="-23" width="176" height="136" fill="#4ddabc" fill-opacity=".2" stroke="#028574" stroke-width="4"/>
+      <use xlink:href="#diamond"/><use xlink:href="#diamond" x="120"/>
+      <use xlink:href="#diamond" y="90"/><use xlink:href="#diamond" x="120" y="90"/>
+    </g>
+    <g font-size="17">
+      <text x="235" y="63" fill="#99411a">536 × 406 pt</text>
+      <text x="705" y="63" fill="#00665b">176 × 136 pt</text>
+      <text x="235" y="390">16 组包围框面积合计为 4.71 页</text>
+      <text x="705" y="390">16 组包围框面积合计为 0.52 页</text>
+    </g>
+  </g>
+</svg>

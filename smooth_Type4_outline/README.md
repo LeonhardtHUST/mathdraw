@@ -1,5 +1,7 @@
 # PDF Type 4 渐变轮廓平滑
 
+**后续调研**　[轮廓、体积与阅读器重绘速度](research/README.md) 对照发布版、`a71982a` 和 `1fb2e76`，附[开源项目与论文](research/SOURCES.md)、[两份等大的对照 PDF 和复验方法](research/MEASUREMENTS.md)。当前合成规则见[架构手册](../docs/ARCHITECTURE.md#pdf-和-svg-合成)。下文及 `after/` 记录首次平滑验收时的实现和样本。
+
 正式导出器已经采用维护者验收通过的 `t64all` 分区方法。连续渐变仍可合批，遮挡边和颜色突变的共边具有独立的矢量裁剪路径。三份正式 PDF 都保留 Type 4 着色，图像对象数为零。没有改示例、增加描边、修改 Haskell Core 或升级 RPC。
 
 ## 样本

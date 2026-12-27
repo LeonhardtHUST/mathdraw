@@ -1,0 +1,8 @@
+sample	streams	base	empty	local	box_pt2	cuts	saved_pct	cuts_8pt	saved_pct_8pt	best50_pct_8pt
+sphere_eversion_sample_s2	892	24	4	864	9632069.623	668	55.93	381	55.4	13.72
+sphere_eversion_sample_s35	582	24	19	539	10074648.087	336	53.26	274	52.81	14.14
+sphere_eversion_sample_s375	312	14	8	290	4436370.58	190	44.11	114	44.04	33.03
+18-cylinder-geodesics	10	3	0	7	104279.352	6	12.87	2	7.83	7.83
+19-borromean-seifert	18	1	0	17	1463057.618	16	17.3	11	14.24	14.24
+21-six-hundred-cell	67	1	0	66	4219396.617	62	12.3	38	5.5	5.5
+23-halvorsen-attractor	24	1	0	23	1908762.348	21	11.91	12	9.53	9.53
