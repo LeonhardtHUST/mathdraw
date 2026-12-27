@@ -27,7 +27,7 @@ use self::drawing::{
     draw_beziers_stream, draw_colored_curve_segment, draw_edges_stream, draw_filled_poly_stream, draw_polylines_stream,
     draw_wrapped_raster_stream, emit_clip_contours_pdf, emit_sheet_tris, whole_object, PdfPanelFrame,
 };
-use self::resources::{compress_zlib, write_page_resources, write_pdf_indirect_objects, PdfRenderCtx};
+use self::resources::{write_page_resources, write_pdf_indirect_objects, PdfRenderCtx};
 
 struct OpaqueSheet<'a> {
     flat: Option<&'a mathdraw_core::scene::ProjectedMesh2D>,
@@ -391,10 +391,10 @@ pub fn write_vector_pdf_with_options(
     pdf.catalog(catalog_id).pages(pages_id);
     pdf.pages(pages_id).kids([page_id]).count(1);
     write_page_resources(&mut pdf, page_id, pages_id, content_id, Rect::new(0.0, 0.0, page_w_pt, page_h_pt), &ctx);
-    write_pdf_indirect_objects(&mut pdf, &ctx)?;
+    write_pdf_indirect_objects(&mut pdf, &mut ctx)?;
 
-    let page_bytes = compress_zlib(&page_content.finish())?;
-    pdf.stream(content_id, &page_bytes).filter(Filter::FlateDecode);
+    let page_bytes = ctx.flate.compress(&page_content.finish())?;
+    pdf.stream(content_id, page_bytes).filter(Filter::FlateDecode);
     let out = pdf.finish();
     if let Some(t) = export_t {
         eprintln!(

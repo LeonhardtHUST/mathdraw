@@ -80,7 +80,10 @@ fn translucent_sphere_keeps_both_coverings_in_direct_and_raw_pdf() {
             assert_eq!(data.matches("/I true").count(), 2);
             check_sphere_opacity(&page_ops(&bytes), 2);
             let count = data.matches("/ShadingType 4").count();
-            assert_eq!(count, 2, "one shading per opacity application for {shading:?}");
+            // Each flat face is exactly expressible by its path. Only the
+            // interpolated sphere requires shading resources.
+            let expected = if shading == ShadingMode::Gouraud { 2 } else { 0 };
+            assert_eq!(count, expected, "{shading:?}");
         }
     }
 }

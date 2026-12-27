@@ -1,7 +1,7 @@
 //! A compositing pass separates two possible positions of opaque paint.
 //! Only an inversion in the projected overlap can require a geometric cut.
 use super::face_order::Components;
-use super::face_partition::{Cell, Coverage, Mask};
+use super::face_partition::{Cell, Coverage, Mask, Ranks};
 use super::face_pool::Node;
 use super::{profile, Face, ProjectedMesh2D, ProjectedTri2D, RenderError, Workspace};
 use crate::TransparencyMode;
@@ -107,8 +107,14 @@ impl Solver<'_> {
             if self.components.start[i] != self.components.start[j] {
                 return None;
             }
+            if self.scope(i) == self.scope(j) {
+                return Some(Coverage::Hidden);
+            }
+            if self.meshes[b.mesh].material.transparency == TransparencyMode::PerFacet {
+                return Some(Coverage::Facets);
+            }
             let (m, s) = self.scope(j);
-            return Some(if self.scope(i) == (m, s) { Coverage::Hidden } else { Coverage::Count(m, s) });
+            return Some(Coverage::Sheet(m, s));
         }
         if b.glass {
             let p = &self.at[i];
@@ -145,12 +151,16 @@ impl Solver<'_> {
         Ok(out)
     }
 
-    fn apply(&self, i: usize, list: &[Blocker], cell: Cell) -> Result<Vec<Cell>, RenderError> {
+    fn partition(&self, i: usize, initial: usize) -> Result<Vec<Cell>, RenderError> {
         let a = self.nodes[i].face(self.meshes);
+        let list = self.blockers(i)?;
+        let mut cell = Cell::whole(self.work)?;
+        cell.rank = initial;
+        let mut ranks = Ranks::default();
         let mut cells = self.work.vec("local cells", 1)?;
         cells.push(cell);
         let mut scratch = Vec::new();
-        for &(cover, j, fragment) in list {
+        for &(cover, j, fragment) in &list {
             let b = &self.nodes[j];
             let crossing = b.nearer.binary_search(&i).is_ok();
             let face = fragment.map_or_else(
@@ -160,50 +170,18 @@ impl Solver<'_> {
                     Face::new(t.p, t.depth_key)
                 },
             );
-            Mask::new(&a, &face, crossing, cover).apply(&mut cells, &mut scratch, self.work)?;
+            if cover == Coverage::Hidden {
+                Mask::new(&a, &face, crossing).apply(&mut cells, &mut scratch, self.work)?;
+            } else {
+                ranks.include(&a, &face, crossing, cover, self.work)?;
+            }
             if cells.is_empty() {
                 break;
             }
         }
         self.work.release(scratch);
-        Ok(cells)
-    }
-
-    // A triangulated sheet is one opacity operation. Discard the auxiliary
-    // cuts through a convex cell whenever the entire cell gets the same rank.
-    fn assign_ranks(&self, i: usize, list: &[Blocker], cells: Vec<Cell>) -> Result<Vec<Cell>, RenderError> {
-        if list.is_empty() {
-            return Ok(cells);
-        }
-        let mut out = self.work.vec("ranked cells", cells.len())?;
-        let mut cells = cells;
-        for mut cell in cells.drain(..) {
-            let mut parts = self.apply(i, list, cell.copy(self.work)?)?;
-            if let Some(rank) = parts.first().map(|p| p.rank).filter(|&r| parts.iter().all(|p| p.rank == r)) {
-                cell.rank = rank;
-                self.work.push("ranked cells", &mut out, cell)?;
-                for part in parts.drain(..) {
-                    self.work.release(part.vertices);
-                }
-            } else {
-                self.work.release(cell.vertices);
-                self.work.append("ranked cells", &mut out, parts)?;
-                continue;
-            }
-            self.work.release(parts);
-        }
-        self.work.release(cells);
-        Ok(out)
-    }
-
-    fn partition(&self, i: usize, initial: usize) -> Result<Vec<Cell>, RenderError> {
-        let list = self.blockers(i)?;
-        let boundary = list.partition_point(|b| b.0 == Coverage::Hidden);
-        let mut cell = Cell::whole(self.work)?;
-        cell.rank = initial;
-        let cells = self.apply(i, &list[..boundary], cell)?;
-        let cells = self.assign_ranks(i, &list[boundary..], cells)?;
         self.work.release(list);
+        ranks.assign(&a, &mut cells, self.work)?;
         Ok(cells)
     }
 

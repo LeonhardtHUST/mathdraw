@@ -965,6 +965,32 @@ mod self_intersection_tests {
     }
 
     #[test]
+    fn a_partial_translucent_fold_keeps_the_uncovered_neighbours_in_one_layer() {
+        // A small flap covers only the lower right corner of a smooth quad.
+        // A global depth per triangle would split the rest of the diagonal
+        // into separately antialiased alpha groups.
+        let work = Workspace::new(usize::MAX, 3);
+        let p = DVec2::new;
+        let [a, b, c, d] = [p(0., 0.), p(10., 0.), p(10., 10.), p(0., 10.)];
+        let blue = ColorRgba::new(0., 0., 1., 0.5);
+        let red = ColorRgba::new(1., 0., 0., 0.5);
+        let tris = [
+            mk_tri([a, b, c], [5.; 3], true, blue),
+            mk_tri([a, c, d], [5.; 3], true, blue),
+            mk_tri([b, p(10., 3.), p(7., 0.)], [2.; 3], false, red),
+        ];
+        let mut meshes = work.vec("test", 1).unwrap();
+        meshes.push(sheet(&work, 0, crate::TransparencyMode::PerFacet, &tris));
+        let layers = order(meshes, &work, &mut None).unwrap();
+        let area = |m: &ProjectedMesh2D| {
+            m.front_tris.iter().map(|t| Face::new(t.p, t.depth_key).area.abs() * 0.5).sum::<f64>()
+        };
+        assert_eq!(layers.len(), 2);
+        assert!((area(&layers[0]) - 4.5).abs() < ScreenTolerancePt::OVERLAP_AREA_PT2);
+        assert!((area(&layers[1]) - 100.).abs() < ScreenTolerancePt::OVERLAP_AREA_PT2);
+    }
+
+    #[test]
     fn near_flank_stays_with_the_front_center_across_an_intervening_sheet() {
         // Two disjoint portions of one sheet lie on opposite sides of a
         // second sheet. A third, unobstructed flank belongs with the near side.

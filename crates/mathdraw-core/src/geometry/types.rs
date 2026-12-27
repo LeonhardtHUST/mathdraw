@@ -109,6 +109,10 @@ impl ColorRgba {
     pub const fn with_alpha(self, a: f32) -> Self {
         Self { a, ..self }
     }
+
+    pub fn rgb8(self) -> [u8; 3] {
+        [self.r, self.g, self.b].map(|v| (v.clamp(0., 1.) * 255.).round() as u8)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

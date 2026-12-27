@@ -2,7 +2,7 @@
 //! Computes bounds, normalization, and quantization in `f64` against the exact
 //! `/Decode` values that will be serialized into the PDF dictionary.
 use glam::DVec2;
-use mathdraw_core::clip_contour::{GouraudLayer, GouraudMesh};
+use mathdraw_core::clip_contour::GouraudMesh;
 use mathdraw_core::scene::ProjectedTri2D;
 use mathdraw_core::{ColorRgba, ScreenTolerancePt};
 
@@ -95,9 +95,9 @@ fn format_pdf_f32(v: f32) -> String {
     format!("{v}")
 }
 
-fn bounds(tris: &[ProjectedTri2D]) -> (DVec2, DVec2) {
+fn bounds<'a>(tris: impl Iterator<Item = &'a ProjectedTri2D>) -> (DVec2, DVec2) {
     let inf = DVec2::splat(f64::INFINITY);
-    tris.iter().flat_map(|t| t.p).fold((inf, -inf), |(lo, hi), p| (lo.min(p), hi.max(p)))
+    tris.flat_map(|t| t.p).fold((inf, -inf), |(lo, hi), p| (lo.min(p), hi.max(p)))
 }
 
 fn quantize_coord_f64(val: f64, min_v: f64, max_v: f64, bits: CoordBits) -> u64 {
@@ -110,12 +110,34 @@ fn quantize_coord_f64(val: f64, min_v: f64, max_v: f64, bits: CoordBits) -> u64 
 // Flag, two big endian coordinates and three colour components.
 type Record = [u8; 12];
 
+// The link opposite corner k is a possible strip continuation. Both
+// endpoint records must match, including colour, at the chosen precision.
+fn shared_edges(faces: &[[Record; 3]]) -> Vec<[Option<usize>; 3]> {
+    let mut edges = std::collections::HashMap::<_, (usize, usize)>::new();
+    let mut links = vec![[None; 3]; faces.len()];
+    for (i, v) in faces.iter().enumerate() {
+        for k in 0..3 {
+            let (a, b) = (v[(k + 1) % 3], v[(k + 2) % 3]);
+            if a == b {
+                continue;
+            }
+            let key = (a.min(b), a.max(b));
+            if let Some((j, o)) = edges.remove(&key) {
+                links[i][k] = Some(j);
+                links[j][o] = Some(i);
+            } else {
+                edges.insert(key, (i, k));
+            }
+        }
+    }
+    links
+}
+
 struct Encoder {
     data: MeshShadingStream,
     decode: [f64; 4],
     bits: CoordBits,
     tail: Option<[Record; 3]>,
-    previous: Record,
 }
 
 impl Encoder {
@@ -123,7 +145,7 @@ impl Encoder {
         let (x0, x1, a, b) = serializable_axis_bounds(lo.x, hi.x);
         let (y0, y1, c, d) = serializable_axis_bounds(lo.y, hi.y);
         let data = MeshShadingStream { bits_per_coord: bits.bits(), decode_f32: [a, b, c, d], bytes: Vec::new() };
-        Self { data, decode: [x0, x1, y0, y1], bits, tail: None, previous: [0; 12] }
+        Self { data, decode: [x0, x1, y0, y1], bits, tail: None }
     }
 
     fn vertex(&self, p: DVec2, c: ColorRgba) -> Record {
@@ -134,24 +156,15 @@ impl Encoder {
         let mut r = [0; 12];
         r[1..=n].copy_from_slice(&x[8 - n..]);
         r[1 + n..=2 * n].copy_from_slice(&y[8 - n..]);
-        let rgb = [c.r, c.g, c.b].map(|v| (v.clamp(0., 1.) * 255.).round() as u8);
+        let rgb = c.rgb8();
         r[1 + 2 * n..4 + 2 * n].copy_from_slice(&rgb);
         r
     }
 
-    // PNG Up is especially compact when only one coordinate byte changes.
-    // Use the unfiltered record for an unrelated vertex.
+    // Packed records go directly to Flate. A predictor row for every
+    // vertex forces the reader to refill its input buffer one vertex at a time.
     fn write(&mut self, r: Record) {
-        let n = 4 + 2 * self.bits.bytes_per_coord();
-        let changed = (1..n).filter(|&i| r[i] != self.previous[i]).count();
-        let up = changed <= 3;
-        self.data.bytes.push(if up { 2 } else { 0 });
-        if up {
-            self.data.bytes.extend((0..n).map(|i| r[i].wrapping_sub(self.previous[i])));
-        } else {
-            self.data.bytes.extend_from_slice(&r[..n]);
-        }
-        self.previous = r;
+        self.data.bytes.extend_from_slice(&r[..4 + 2 * self.bits.bytes_per_coord()]);
     }
 
     // ISO 32000 Type 4 flags 1 and 2 reuse BC or AC respectively.
@@ -176,10 +189,9 @@ impl Encoder {
         self.tail = Some(vertices);
     }
 
-    fn run(&mut self, tris: &[ProjectedTri2D], offset: DVec2, colors: impl Fn(&ProjectedTri2D) -> [ColorRgba; 3]) {
+    fn flat(&mut self, tris: &[ProjectedTri2D], offset: DVec2) {
         for (i, t) in tris.iter().enumerate() {
-            let c = colors(t);
-            let mut vertices = std::array::from_fn(|k| self.vertex(t.p[k] + offset, c[k]));
+            let mut vertices = t.p.map(|p| self.vertex(p + offset, t.color));
             // A cyclic permutation preserves winding and leaves a shared
             // edge in the tail when starting a new strip.
             if let Some(next) = tris.get(i + 1) {
@@ -206,44 +218,94 @@ impl Encoder {
         DVec2::new(aligned(x1 - x0), aligned(y1 - y0))
     }
 
+    // Only non-overlapping faces of one continuous field may change
+    // order. Prefer neighbours with fewer remaining exits, then source ID.
+    fn mesh(&mut self, tris: &[ProjectedTri2D], origin: DVec2) {
+        let faces: Vec<_> =
+            tris.iter().map(|t| std::array::from_fn(|k| self.vertex(t.p[k] + origin, t.vertex_colors[k]))).collect();
+        let links = shared_edges(&faces);
+        let mut live = vec![true; faces.len()];
+        for first in 0..faces.len() {
+            let mut i = first;
+            self.tail = None;
+            while live[i] {
+                live[i] = false;
+                let degree = |j: usize| links[j].iter().flatten().filter(|&&n| live[n]).count();
+                let mut v = faces[i];
+                if self.tail.is_none() {
+                    let best = links[i]
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, &j)| j.filter(|&j| live[j]).map(|j| (degree(j), j, k)))
+                        .min();
+                    v.rotate_left(best.map_or(0, |(_, _, k)| k));
+                }
+                self.triangle(v);
+                let last = self.tail.unwrap()[2];
+                let next = links[i]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&j| live[j] && faces[j].contains(&last))
+                    .min_by_key(|&j| (degree(j), j));
+                let Some(j) = next else { break };
+                i = j;
+            }
+        }
+    }
+
     fn region(&mut self, mesh: &GouraudMesh, offset: DVec2) {
         for edge in &mesh.rim {
-            self.run(&edge.strip(self.support_width(edge.width)), offset, |t| t.vertex_colors);
+            for t in edge.strip(self.support_width(edge.width)) {
+                self.triangle(std::array::from_fn(|k| self.vertex(t.p[k] + offset, t.vertex_colors[k])));
+            }
         }
         // Real ink always covers support.
-        self.run(&mesh.tris, offset, |t| t.vertex_colors);
+        self.mesh(&mesh.tris, offset);
     }
 }
 
-/// Pack disjoint colour regions side by side. A translation selects one
-/// region in the shared resource without ever copying its interior data.
-pub(super) fn encode_gouraud_stream_bits(
-    layer: &GouraudLayer,
-    offset: DVec2,
-    bits: CoordBits,
-) -> (MeshShadingStream, f32) {
-    let inf = DVec2::splat(f64::INFINITY);
-    let (lo, hi) =
-        layer.regions.iter().map(|m| bounds(&m.tris)).fold((inf, -inf), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+/// Keep a colour field in page coordinates. Every sh operator consumes
+/// its whole stream, even for geometry outside the active clip.
+pub(super) fn encode_gouraud_stream_bits(meshes: &[GouraudMesh], offset: DVec2, bits: CoordBits) -> MeshShadingStream {
+    let (lo, hi) = bounds(meshes.iter().flat_map(|mesh| &mesh.tris));
     let pad = ScreenTolerancePt::GOURAUD_BLEED_PT.ceil();
-    let stride = (hi.x - lo.x).ceil() + 2. * pad;
-    let shift = |k: usize| DVec2::X * (k as f64 * stride) + offset;
-    let (lo, hi) = layer.regions.iter().enumerate().fold((inf, -inf), |(lo, hi), (i, m)| {
-        let (a, b) = bounds(&m.tris);
-        (lo.min(a + shift(i)), hi.max(b + shift(i)))
-    });
-    let mut enc = Encoder::new(lo - pad, hi + pad, bits);
-    for (i, mesh) in layer.regions.iter().enumerate() {
-        enc.region(mesh, shift(i));
+    let mut enc = Encoder::new(lo + offset - pad, hi + offset + pad, bits);
+    for mesh in meshes {
+        enc.region(mesh, offset);
     }
-    (enc.data, stride as f32)
+    enc.data
 }
 
 /// A flat mesh keeps the same color at all three corners of each facet.
 pub(super) fn encode_flat_stream_bits(tris: &[ProjectedTri2D], ox: f64, oy: f64, bits: CoordBits) -> MeshShadingStream {
-    let (lo, hi) = bounds(tris);
+    let (lo, hi) = bounds(tris.iter());
     let offset = DVec2::new(ox, oy);
     let mut enc = Encoder::new(lo + offset, hi + offset, bits);
-    enc.run(tris, offset, |t| [t.color; 3]);
+    enc.flat(tris, offset);
     enc.data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_faces_on_one_sheet_use_their_shared_edges() {
+        let mut encoder = Encoder::new(DVec2::ZERO, DVec2::new(6., 1.), CoordBits::Bits24);
+        let point = |i: usize| DVec2::new((i / 2) as f64, (i % 2) as f64);
+        let tris: Vec<_> = [0, 2, 4, 6, 8, 1, 3, 5, 7, 9]
+            .map(|i| {
+                let p = [i, i + 1, i + 2].map(point);
+                ProjectedTri2D::from_display(p, p.map(|q| ColorRgba::rgb(q.x as f32 / 6., q.y as f32, 0.)))
+            })
+            .into();
+        encoder.mesh(&tris, DVec2::ZERO);
+        // Three independent vertices to start and one for each neighbour.
+        let bytes = encoder.data.bytes;
+        assert_eq!(bytes.len(), (tris.len() + 2) * 10);
+        let (records, _) = bytes.as_chunks::<10>();
+        assert!(records[..3].iter().all(|record| record[0] == 0));
+        assert!(records[3..].iter().all(|record| matches!(record[0], 1 | 2)));
+    }
 }

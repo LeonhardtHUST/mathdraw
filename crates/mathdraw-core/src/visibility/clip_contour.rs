@@ -5,11 +5,17 @@ use crate::types::ColorRgba;
 use crate::RenderError;
 use glam::DVec2;
 use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay::ShapeType;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::overlay::{FloatOverlay, OverlayOptions};
+use i_overlay::i_float::adapter::FloatPointAdapter;
+use i_overlay::mesh::float::outline::offset::OutlineOffset;
+use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
+use std::collections::BTreeMap;
 
 #[path = "shading_regions.rs"]
 mod shading_regions;
+use shading_regions::Paint;
 
 /// One polygon loop in an even-odd clip path.
 #[derive(Clone, Debug)]
@@ -25,10 +31,89 @@ pub struct GouraudMesh {
     pub rim: Vec<Rim>,
 }
 
+/// A constant field needs only a path and a colour. Varying fields use
+/// independent connected meshes, all read by the same shading operation.
+pub enum GouraudPaint {
+    Solid([u8; 3]),
+    Mesh(Vec<GouraudMesh>),
+}
+
+pub struct GouraudRegion {
+    pub clip: Vec<ClipContour2D>,
+    pub paint: GouraudPaint,
+}
+
 /// One opacity application. The entire visible domain is clipped once.
 pub struct GouraudLayer {
     pub clip: Vec<ClipContour2D>,
-    pub regions: Vec<GouraudMesh>,
+    pub regions: Vec<GouraudRegion>,
+}
+
+/// Expand the colour support once, merging adjacent islands of the same
+/// colour. The original rings still determine the exact visible fill.
+pub fn solid_support(clip: &[ClipContour2D]) -> Vec<ClipContour2D> {
+    let style = OutlineStyle::new(ScreenTolerancePt::GOURAUD_BLEED_PT)
+        .line_join(LineJoin::Round(ScreenTolerancePt::RIM_ARC_STEP_RAD));
+    let rings: Vec<Vec<_>> = clip.iter().map(|c| c.points.iter().map(|v| v.to_array()).collect()).collect();
+    rings
+        .outline(&style)
+        .into_iter()
+        .flatten()
+        .map(|ring| ClipContour2D { points: ring.into_iter().map(DVec2::from_array).collect() })
+        .collect()
+}
+
+// Split a long edge at the endpoints of its shorter neighbours before
+// integer conversion. Rounding AC and AB + BC separately can turn a shared
+// edge into a very long, thin hole even when B is exactly on AC.
+struct Junctions {
+    points: Vec<DVec2>,
+    tree: order::BvhIndex,
+    hits: Vec<usize>,
+}
+
+impl Junctions {
+    fn new(triangles: &[[[f64; 2]; 3]]) -> Self {
+        let mut points: Vec<_> = triangles.iter().flatten().copied().map(DVec2::from_array).collect();
+        points.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+        points.dedup();
+        let tree = order::BvhIndex::build((0..points.len()).collect(), |i| (points[i], points[i]));
+        Self { points, tree, hits: Vec::new() }
+    }
+
+    fn edge(&mut self, a: DVec2, b: DVec2, opposite: DVec2, path: &mut Vec<[f64; 2]>) {
+        path.push(a.to_array());
+        let delta = b - a;
+        let length = delta.length();
+        let dir = delta / length;
+        let eps = (length * crate::tolerance::parametric::BARY_EPS).min(ScreenTolerancePt::CONTOUR_SNAP_PT);
+        let pad = DVec2::splat(eps);
+        self.tree.query(a.min(b) - pad, a.max(b) + pad, &mut self.hits);
+        let points = &self.points;
+        let along = |i: usize| dir.dot(points[i] - a);
+        self.hits.retain(|&i| {
+            let t = along(i);
+            t > eps && t < length - eps && points[i] != opposite && dir.perp_dot(points[i] - a).abs() <= eps
+        });
+        self.hits.sort_unstable_by(|&i, &j| along(i).total_cmp(&along(j)));
+        path.extend(self.hits.iter().map(|&i| points[i].to_array()));
+    }
+
+    // Intersections created by the union stay on its integer grid. At an
+    // input vertex, use the source coordinate for both the rim and the face
+    // so a second, independent PDF quantization cannot separate them.
+    fn original(&mut self, p: [f64; 2], adapter: &FloatPointAdapter<[f64; 2], i32>) -> DVec2 {
+        let key = adapter.float_to_int(&p);
+        let q = DVec2::from_array(p);
+        let step = DVec2::splat(adapter.inv_scale());
+        self.tree.query(q - step, q + step, &mut self.hits);
+        self.hits
+            .iter()
+            .map(|&i| self.points[i])
+            .filter(|v| adapter.float_to_int(&v.to_array()) == key)
+            .min_by(|a, b| a.distance_squared(q).total_cmp(&b.distance_squared(q)))
+            .unwrap_or(q)
+    }
 }
 
 pub(crate) fn outline(tris: &[ProjectedTri2D]) -> Vec<ClipContour2D> {
@@ -36,15 +121,27 @@ pub(crate) fn outline(tris: &[ProjectedTri2D]) -> Vec<ClipContour2D> {
     if triangles.is_empty() {
         return Vec::new();
     }
-    // Even a straight outline can have several different colour gradients.
+    // Every knot comes from these triangles and is inside the adapter's bounds.
+    let adapter = FloatPointAdapter::<[f64; 2], i32>::with_iter_conservative(triangles.iter().flatten());
     let mut opts = OverlayOptions::default();
+    // Even a straight outline can have several different colour gradients.
     opts.preserve_output_collinear = true;
-    let paths: Vec<_> = triangles.iter().map(|t| t.as_slice()).collect();
-    FloatOverlay::with_subj_custom(&paths, opts, Default::default())
+    let mut overlay = FloatOverlay::new_custom(adapter.clone(), opts, Default::default(), 3 * triangles.len());
+    let mut junctions = Junctions::new(&triangles);
+    let mut path = Vec::new();
+    for tri in triangles {
+        path.clear();
+        let [a, b, c] = tri.map(DVec2::from_array);
+        junctions.edge(a, b, c, &mut path);
+        junctions.edge(b, c, a, &mut path);
+        junctions.edge(c, a, b, &mut path);
+        overlay = overlay.unsafe_add_contour(&path, ShapeType::Subject);
+    }
+    overlay
         .overlay(OverlayRule::Union, FillRule::NonZero)
         .into_iter()
         .flatten()
-        .map(|ring| ClipContour2D { points: ring.into_iter().map(DVec2::from_array).collect() })
+        .map(|ring| ClipContour2D { points: ring.into_iter().map(|p| junctions.original(p, &adapter)).collect() })
         .collect()
 }
 
@@ -139,12 +236,13 @@ impl Segment {
             }
         }
         let directions = directions.map(|v| (v / v.abs().max_element()).round());
-        Rim { ends: [self.a, self.b], directions, width, colors }
+        Rim { ends: [self.a, self.b], knots: Vec::new(), directions, width, colors }
     }
 }
 
 pub struct Rim {
     ends: [DVec2; 2],
+    knots: Vec<DVec2>,
     directions: [DVec2; 2],
     pub width: f64,
     colors: [ColorRgba; 2],
@@ -189,8 +287,8 @@ fn rims(tris: &[ProjectedTri2D], clip: &[ClipContour2D]) -> Result<Vec<Rim>, Ren
 }
 
 impl Rim {
-    // Only the off-clip support can follow a chord. Keep the exact colour
-    // field and every clip vertex, including the knots of a straight edge.
+    // Only the outer edge may become a chord. The boundary shared with
+    // the colour field must have the same subdivisions on both sides.
     fn extend(&mut self, next: &Self, deviation: &mut f64) -> bool {
         let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a];
         let constant = [rgba(self.colors[0]); 2];
@@ -219,20 +317,26 @@ impl Rim {
             return false;
         }
         *deviation += sag;
+        self.knots.push(b);
         self.ends[1] = c;
         self.directions = directions;
         self.width = width;
         true
     }
 
-    /// A single outward trapezoid. Both copies of an endpoint carry
-    /// exactly the same RGB, including at a multi-surface junction.
-    pub fn strip(&self, width: DVec2) -> [ProjectedTri2D; 2] {
+    /// A fan along the original inner edges, followed by the outer edge.
+    /// Additional knots exist only along a run with constant endpoint RGB.
+    pub fn strip(&self, width: DVec2) -> impl Iterator<Item = ProjectedTri2D> + '_ {
         let [a, b] = self.ends;
         let u = a + self.directions[0] * width;
         let v = b + self.directions[1] * width;
         let [ca, cb] = self.colors;
-        [ProjectedTri2D::from_display([a, u, b], [ca, ca, cb]), ProjectedTri2D::from_display([u, b, v], [ca, cb, cb])]
+        let knots = self.knots.iter().copied();
+        std::iter::once(a)
+            .chain(knots.clone())
+            .zip(knots.chain([b]))
+            .map(move |(p, q)| ProjectedTri2D::from_display([p, u, q], [ca, ca, cb]))
+            .chain([ProjectedTri2D::from_display([u, b, v], [ca, cb, cb])])
     }
 }
 
@@ -265,31 +369,45 @@ fn colour_fields<'a>(
     fields
 }
 
+#[derive(Default)]
+struct Region {
+    mask: Vec<ProjectedTri2D>,
+    components: BTreeMap<usize, Vec<ProjectedTri2D>>,
+}
+
+impl Region {
+    fn finish(self, group: Paint) -> Result<GouraudRegion, RenderError> {
+        let paint = match group {
+            Paint::Solid(rgb) => GouraudPaint::Solid(rgb),
+            Paint::Gradient(_) => {
+                let meshes = self.components.into_values().map(GouraudMesh::new).collect::<Result<_, _>>()?;
+                GouraudPaint::Mesh(meshes)
+            }
+        };
+        Ok(GouraudRegion { clip: outline(&self.mask), paint })
+    }
+}
+
 fn prepare(mut layer: order::CoverageLayer, outer: Option<&[ProjectedTri2D]>) -> Result<GouraudLayer, RenderError> {
     let clip = outline(outer.unwrap_or(&layer.tris));
     let fields = colour_fields(&layer.tris, &mut layer.sources, outer);
-    let slots = shading_regions::partition(&layer.tris, &layer.sources, &fields);
-    let count = slots.iter().max().copied().unwrap_or(0) + 1;
-    let mut ink = vec![Vec::new(); count];
-    for (field, &slot) in fields.into_iter().zip(&slots).rev() {
-        ink[slot].push(field.clone());
-    }
-    // The first region is painted under the shared clip. Only subsequent
-    // regions need a separate path for their visible fragments.
-    let mut masks = vec![Vec::new(); count];
-    for (tri, owner) in layer.tris.into_iter().zip(layer.sources) {
-        let slot = slots[owner];
-        if slot != 0 {
-            masks[slot].push(tri);
+    let layout = shading_regions::partition(&fields);
+    let mut regions = BTreeMap::<_, Region>::new();
+    for (tri, field) in fields.into_iter().zip(&layout).rev() {
+        if let Paint::Gradient(_) = field.paint {
+            let r = regions.entry(field.paint).or_default();
+            r.components.entry(field.component).or_default().push(tri.clone());
         }
     }
-    let mut regions = Vec::with_capacity(count);
-    for (tris, mask) in ink.into_iter().zip(masks) {
-        let boundary = if count == 1 { clip.clone() } else { outline(&tris) };
-        let rim = rims(&tris, &boundary)?;
-        let clip = if mask.is_empty() { boundary } else { outline(&mask) };
-        regions.push(GouraudMesh { tris, clip, rim });
+    // The first paint already lies on top of the undercoat. All other
+    // paints have to respect the boundaries of their visible fragments.
+    for (tri, owner) in layer.tris.into_iter().zip(layer.sources) {
+        let paint = layout[owner].paint;
+        if paint != Paint::Gradient(0) {
+            regions.entry(paint).or_default().mask.push(tri);
+        }
     }
+    let regions = regions.into_iter().map(|(paint, r)| r.finish(paint)).collect::<Result<_, _>>()?;
     Ok(GouraudLayer { clip, regions })
 }
 

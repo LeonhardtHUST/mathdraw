@@ -201,9 +201,13 @@ impl ScreenTolerancePt {
     pub const GOURAUD_MIN_BLEED_PT: f64 = 1.0 / 16.0;
     /// Minimum outward projection and maximum chord error in units of local support width.
     pub(crate) const RIM_MIN_PROJECTION: f64 = 0.5;
-    pub(crate) const RIM_CHORD_ERROR: f64 = 0.25;
+    pub const RIM_CHORD_ERROR: f64 = 0.25;
+    /// Angular step for the rounded outer support of a constant colour.
+    pub(crate) const RIM_ARC_STEP_RAD: f64 = std::f64::consts::FRAC_PI_4;
     /// Integer grid for projected paths. Powers of two round-trip through PDF matrices.
     pub const PDF_PATH_GRID_PER_PT: f64 = 2048.0;
+    /// Hidden colour support has 64 steps across the bleed, at most 1/128 of its width per axis in rounding.
+    pub const PDF_SUPPORT_GRID_PER_PT: f64 = 64.0 / Self::GOURAUD_BLEED_PT;
     pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;
     pub(crate) const SPIKE_PRUNE_PT: f64 = 1e-4;
     pub(crate) const OVERLAP_AREA_PT2: f64 = 1e-10;

@@ -89,8 +89,8 @@ fn descendant(
     let cff = face.tables().cff.is_some();
     let (cid, desc, file) = (ctx.alloc_ref(), ctx.alloc_ref(), ctx.alloc_ref());
     descriptor(pdf, desc, file, name, face, cff);
-    let compressed = super::super::resources::compress_zlib(data).map_err(|e| e.to_string())?;
-    let mut stream = pdf.stream(file, &compressed);
+    let compressed = ctx.flate.compress(data).map_err(|e| e.to_string())?;
+    let mut stream = pdf.stream(file, compressed);
     stream.filter(Filter::FlateDecode);
     if cff {
         stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));

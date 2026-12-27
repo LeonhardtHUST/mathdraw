@@ -1,5 +1,5 @@
 use glam::DVec2;
-use mathdraw_core::clip_contour::{gouraud_layers, ClipContour2D, GouraudLayer};
+use mathdraw_core::clip_contour::{gouraud_layers, solid_support, ClipContour2D, GouraudLayer, GouraudPaint};
 use mathdraw_core::scene::{ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D};
 use mathdraw_core::{
     ColorRgba, LineCap, LineJoin, ProjectedRaster2D, ScreenTolerancePt, ShadingMode, StrokeStyle, TransparencyMode,
@@ -54,35 +54,39 @@ fn draw_triangles_stream(
     }
 }
 
-// Projected outlines and their clips share a single physical grid, so a
-// boundary point has the same representation in every path on the page.
-struct PathGrid {
+// All visible paths share one physical grid. Only the expanded undercoat
+// can spend part of its chord tolerance on coordinate rounding.
+pub(super) struct PathGrid {
     offset: DVec2,
+    scale: f32,
 }
 
 impl PathGrid {
-    const SCALE: f32 = ScreenTolerancePt::PDF_PATH_GRID_PER_PT as f32;
-
-    fn begin(content: &mut Content, ox: f32, oy: f32) -> Self {
-        let unit = Self::SCALE.recip();
-        content.transform([unit, 0., 0., unit, 0., 0.]);
-        Self { offset: DVec2::new(f64::from(ox), f64::from(oy)) }
+    pub(super) fn begin(content: &mut Content, ox: f32, oy: f32) -> Self {
+        Self::scaled(content, ox, oy, ScreenTolerancePt::PDF_PATH_GRID_PER_PT)
     }
 
-    fn end(content: &mut Content) {
-        content.transform([Self::SCALE, 0., 0., Self::SCALE, 0., 0.]);
+    fn scaled(content: &mut Content, ox: f32, oy: f32, scale: f64) -> Self {
+        let scale = scale as f32;
+        let unit = scale.recip();
+        content.transform([unit, 0., 0., unit, 0., 0.]);
+        Self { offset: DVec2::new(f64::from(ox), f64::from(oy)), scale }
+    }
+
+    fn end(self, content: &mut Content) {
+        content.transform([self.scale, 0., 0., self.scale, 0., 0.]);
     }
 
     fn stroke(content: &mut Content, ox: f32, oy: f32, style: &StrokeStyle, gs: &str) -> Self {
         content.save_state();
         content.set_parameters(Name(gs.as_bytes()));
         let grid = Self::begin(content, ox, oy);
-        apply_pen(content, style, Self::SCALE);
+        apply_pen(content, style, grid.scale);
         grid
     }
 
-    fn point(&self, p: DVec2) -> DVec2 {
-        ((p + self.offset) * ScreenTolerancePt::PDF_PATH_GRID_PER_PT).round()
+    pub(super) fn point(&self, p: DVec2) -> DVec2 {
+        ((p + self.offset) * f64::from(self.scale)).round()
     }
 
     fn polyline(&self, content: &mut Content, points: &[DVec2]) {
@@ -193,7 +197,7 @@ pub(super) fn draw_polylines_stream(
             continue;
         }
         if dashed {
-            dash_pattern(content, style, seg.dash_offset_pt, PathGrid::SCALE);
+            dash_pattern(content, style, seg.dash_offset_pt, grid.scale);
         }
         grid.polyline(content, pts);
         if dashed {
@@ -283,32 +287,24 @@ pub(super) fn draw_filled_poly_stream(
     content.restore_state();
 }
 
-fn clip_vertices(c: &ClipContour2D, grid: &PathGrid) -> Vec<DVec2> {
-    let mut pts: Vec<_> = c.points.iter().map(|&p| grid.point(p)).collect();
-    pts.dedup();
-    if pts.first() == pts.last() {
-        pts.pop();
+fn clip_vertices(c: &ClipContour2D, grid: &PathGrid, error: f64) -> Vec<DVec2> {
+    // Bound the deviation of the entire chord before snapping. A local
+    // three-point test can erase a densely sampled arc one point at a time.
+    let indices = crate::polyline::dp_simplify_idx(&c.points, error.powi(2));
+    let mut points: Vec<_> = indices.into_iter().map(|i| grid.point(c.points[i])).collect();
+    points.dedup();
+    if points.first() == points.last() {
+        points.pop();
     }
-    if pts.len() < 3 {
-        return Vec::new();
-    }
-    let n = pts.len();
-    (0..n)
-        .filter_map(|i| {
-            let p = pts[i];
-            let u = p - pts[(i + n - 1) % n];
-            let v = pts[(i + 1) % n] - p;
-            // Remove collinear stops only within the rounding error of the grid.
-            (u.dot(v) <= 0. || u.perp_dot(v).abs() > 0.5 * (u + v).length()).then_some(p)
-        })
-        .collect()
+    points
 }
 
-pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) {
-    let grid = PathGrid::begin(content, ox, oy);
+const HALF_GRID_PT: f64 = 0.5 / ScreenTolerancePt::PDF_PATH_GRID_PER_PT;
+
+fn contour_path(content: &mut Content, contours: &[ClipContour2D], grid: &PathGrid, error: f64) {
     let mut has_path = false;
     for contour in contours {
-        let pts = clip_vertices(contour, &grid);
+        let pts = clip_vertices(contour, grid, error);
         if pts.len() < 3 {
             continue;
         }
@@ -319,13 +315,18 @@ pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipCont
         content.close_path();
         has_path = true;
     }
-    // A collapsed clip must have empty coverage, never expose a neighbouring tile.
+    // A collapsed clip must have empty coverage.
     if !has_path {
         content.rect(0., 0., 0., 0.);
     }
+}
+
+pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) {
+    let grid = PathGrid::begin(content, ox, oy);
+    contour_path(content, contours, &grid, HALF_GRID_PT);
     content.clip_even_odd();
     content.end_path();
-    PathGrid::end(content);
+    grid.end(content);
 }
 
 #[derive(Clone, Copy)]
@@ -335,11 +336,63 @@ pub(super) struct PdfPanelFrame {
     pub vp: (f32, f32),
 }
 
-fn paint_region(content: &mut Content, name: Name<'_>, x: f32) {
-    content.save_state();
-    content.transform([1., 0., 0., 1., x, 0.]);
-    content.shading(name);
-    content.restore_state();
+// A reader can allocate an isolated transparency buffer for the whole
+// form. Include the edge support and round outwards in panel coordinates.
+fn form_bounds(points: impl Iterator<Item = DVec2>, vp: (f32, f32), bevel: f32) -> Rect {
+    let inf = DVec2::splat(f64::INFINITY);
+    let (lo, hi) = points.fold((inf, -inf), |(lo, hi), p| (lo.min(p), hi.max(p)));
+    let pad = ScreenTolerancePt::GOURAUD_BLEED_PT.max(f64::from(bevel));
+    let view = DVec2::new(f64::from(vp.0), f64::from(vp.1));
+    let a = (lo - pad).floor().clamp(DVec2::ZERO, view).as_vec2();
+    let b = (hi + pad).ceil().clamp(DVec2::ZERO, view).as_vec2().max(a);
+    Rect::new(a.x, a.y, b.x, b.y)
+}
+
+enum Ink {
+    Solid([u8; 3]),
+    Shading(String),
+}
+
+// Both draws share the same colour field. Only the support extends beyond
+// the visible boundary, and only a varying field needs a shading resource.
+struct Paint {
+    clip: Vec<ClipContour2D>,
+    ink: Ink,
+}
+
+impl Paint {
+    fn draw(&self, content: &mut Content, (ox, oy): (f32, f32), support: bool) {
+        match &self.ink {
+            Ink::Shading(name) if support => {
+                content.shading(Name(name.as_bytes()));
+            }
+            Ink::Shading(name) => {
+                content.save_state();
+                emit_clip_contours_pdf(content, &self.clip, ox, oy);
+                content.shading(Name(name.as_bytes()));
+                content.restore_state();
+            }
+            Ink::Solid(rgb) => {
+                let expanded;
+                let (rings, scale, error) = if support {
+                    expanded = solid_support(&self.clip);
+                    let scale = ScreenTolerancePt::PDF_SUPPORT_GRID_PER_PT;
+                    let limit = ScreenTolerancePt::GOURAUD_BLEED_PT * ScreenTolerancePt::RIM_CHORD_ERROR;
+                    // Rounding moves a point by at most half a grid diagonal.
+                    (&expanded, scale, limit - std::f64::consts::FRAC_1_SQRT_2 / scale)
+                } else {
+                    (&self.clip, ScreenTolerancePt::PDF_PATH_GRID_PER_PT, HALF_GRID_PT)
+                };
+                content.save_state();
+                let grid = PathGrid::scaled(content, ox, oy, scale);
+                let [r, g, b] = rgb.map(|v| f32::from(v) / 255.);
+                content.set_fill_rgb(r, g, b);
+                contour_path(content, rings, &grid, error);
+                content.fill_even_odd();
+                content.restore_state();
+            }
+        }
+    }
 }
 
 fn draw_gouraud_layer(
@@ -347,29 +400,42 @@ fn draw_gouraud_layer(
     layer: GouraudLayer,
     offset: (f32, f32),
     ctx: &mut PdfRenderCtx,
-    form: Option<&mut Vec<(String, Ref)>>,
+    mut form: Option<&mut Vec<(String, Ref)>>,
 ) {
     let (ox, oy) = offset;
-    let (data, stride) = encode_gouraud_stream_bits(&layer, DVec2::new(f64::from(ox), f64::from(oy)), ctx.coord_bits);
-    let sh = ctx.register_shading(data, form.is_none());
-    let name = Name(sh.0.as_bytes());
+    let origin = DVec2::new(f64::from(ox), f64::from(oy));
+    let mut paints = Vec::with_capacity(layer.regions.len());
+    for region in layer.regions {
+        let ink = match region.paint {
+            GouraudPaint::Solid(rgb) => Ink::Solid(rgb),
+            GouraudPaint::Mesh(meshes) => {
+                let data = encode_gouraud_stream_bits(&meshes, origin, ctx.coord_bits);
+                let (name, id) = ctx.register_shading(data, form.is_none());
+                if let Some(refs) = &mut form {
+                    refs.push((name.clone(), id));
+                }
+                Ink::Shading(name)
+            }
+        };
+        paints.push(Paint { clip: region.clip, ink });
+    }
+    // A uniform layer is fully described by its silhouette.
+    if let [paint @ Paint { ink: Ink::Solid(_), .. }] = paints.as_slice() {
+        paint.draw(content, offset, false);
+        return;
+    }
     content.save_state();
     emit_clip_contours_pdf(content, &layer.clip, ox, oy);
-    // Replay the regions in reverse to make one continuous undercoat.
-    // Region zero is already on top. Each sibling has its own clip.
-    for k in (0..layer.regions.len()).rev() {
-        paint_region(content, name, -(k as f32) * stride);
+    // A continuous undercoat prevents cracks between independently clipped
+    // colours. The first field is already on top, so only its neighbours
+    // need a second draw, each restricted to its own visible fragments.
+    for paint in paints.iter().rev() {
+        paint.draw(content, offset, true);
     }
-    for (k, mesh) in layer.regions.iter().enumerate().skip(1) {
-        content.save_state();
-        emit_clip_contours_pdf(content, &mesh.clip, ox, oy);
-        paint_region(content, name, -(k as f32) * stride);
-        content.restore_state();
+    for paint in paints.iter().skip(1) {
+        paint.draw(content, offset, false);
     }
     content.restore_state();
-    if let Some(refs) = form {
-        refs.push(sh);
-    }
 }
 
 fn shading_layers(tris: &[ProjectedTri2D], per_facet: bool, ctx: &mut PdfRenderCtx) -> Vec<GouraudLayer> {
@@ -406,8 +472,9 @@ pub(super) fn emit_gouraud(
         // Apply opacity to the complete surface, including the base, once.
         let mut form = Content::new();
         let mut refs = Vec::new();
+        let bbox = form_bounds(layer.clip.iter().flat_map(|ring| ring.points.iter().copied()), vp, 0.);
         draw_gouraud_layer(&mut form, layer, (0., 0.), ctx, Some(&mut refs));
-        let name = ctx.register_xobject(Rect::new(0., 0., vp.0, vp.1), form.finish(), refs);
+        let name = ctx.register_xobject(bbox, form.finish(), refs);
         content.x_object(Name(name.as_bytes()));
     }
     content.restore_state();
@@ -439,7 +506,7 @@ pub(super) fn emit_sheet_tris(
         let bevel = if mat.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
         let mut refs = Vec::new();
         draw_triangles_stream(&mut x_content, tris, (0., 0.), underpaint, bevel, ctx, Some(&mut refs));
-        let bbox = Rect::new(0.0, 0.0, vp.0, vp.1);
+        let bbox = form_bounds(tris.iter().flat_map(|t| t.p), vp, bevel);
         let x_name = ctx.register_xobject(bbox, x_content.finish(), refs);
 
         page_content.save_state();
@@ -474,11 +541,11 @@ pub(super) fn draw_colored_curve_segment(
     let mut active_cap = None;
     crate::colored::spans(seg, cols, style, |points, pen, offset| {
         if active_cap != Some(pen.line_cap) {
-            apply_line_geometry(content, pen, PathGrid::SCALE);
+            apply_line_geometry(content, pen, grid.scale);
             active_cap = Some(pen.line_cap);
         }
         if !pen.dash_pt.is_empty() {
-            dash_pattern(content, pen, offset, PathGrid::SCALE);
+            dash_pattern(content, pen, offset, grid.scale);
         }
         let c = pen.color;
         content.set_stroke_rgb(c.r, c.g, c.b);
@@ -505,7 +572,8 @@ pub(super) fn whole_object(mesh: &ProjectedMesh2D, vp: (f32, f32), ctx: &mut Pdf
             draw_triangles_stream(&mut content, tris, (0., 0.), underpaint, bevel, ctx, Some(&mut refs));
         }
     }
-    ctx.register_xobject(Rect::new(0., 0., vp.0, vp.1), content.finish(), refs)
+    let points = mesh.back_tris.iter().chain(&mesh.front_tris).flat_map(|t| t.p);
+    ctx.register_xobject(form_bounds(points, vp, ctx.anti_seam_bevel_pt), content.finish(), refs)
 }
 
 pub(super) fn draw_wrapped_raster_stream(
@@ -535,8 +603,29 @@ pub(super) fn draw_wrapped_raster_stream(
     }
     content.clip_nonzero();
     content.end_path();
-    PathGrid::end(content);
+    grid.end(content);
     content.transform([bw, 0.0, 0.0, bh, ox + wr.bbox_min.x as f32, oy + wr.bbox_min.y as f32]);
     content.x_object(Name(img_name.as_bytes()));
     content.restore_state();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_densely_sampled_circle_keeps_its_silhouette() {
+        let grid = PathGrid::begin(&mut Content::new(), 0., 0.);
+        let ring = ClipContour2D {
+            points: (0..1024).map(|i| DVec2::from_angle(std::f64::consts::TAU * i as f64 / 1024.) * 8.).collect(),
+        };
+        // Every triple is nearly collinear at PDF precision. The complete
+        // contour must still stay within the path grid of the original arc.
+        let vertices = clip_vertices(&ring, &grid, HALF_GRID_PT);
+        assert!(vertices.len() >= 3);
+        let radius = 8. * f64::from(grid.scale);
+        for (a, b) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
+            assert!((a.midpoint(*b).length() - radius).abs() <= 2.);
+        }
+    }
 }

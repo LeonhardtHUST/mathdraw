@@ -8,6 +8,7 @@ use mathdraw_core::PathCmd;
 use serde::{Deserialize, Serialize};
 
 use crate::display_list::DisplayPathCmd;
+use crate::polyline::dp_simplify_idx;
 
 const CORNER_COS: f64 = 0.65;
 const CORNER_SPAN: f64 = 4.0;
@@ -98,37 +99,6 @@ fn estimate_cubic_bits(p0: V, c1: V, c2: V, p3: V, qp: f64) -> f64 {
         + residual_bits(c2y - c1y)
         + residual_bits(c3x - c2x)
         + residual_bits(c3y - c2y)
-}
-
-fn max_line_error(pts: &[V]) -> (f64, usize) {
-    let p0 = pts[0];
-    let delta = pts[pts.len() - 1] - p0;
-    let denom = delta.length_squared().max(f64::EPSILON);
-    let mut best = 0.0;
-    let mut split = pts.len() / 2;
-    for (i, &p) in pts.iter().enumerate().skip(1).take(pts.len() - 2) {
-        let v = p - p0;
-        let d = (v - delta * (v.dot(delta) / denom).clamp(0.0, 1.0)).length_squared();
-        if d > best {
-            best = d;
-            split = i;
-        }
-    }
-    (best, split)
-}
-
-fn dp_simplify_idx(pts: &[V], err_sq: f64) -> Vec<usize> {
-    let mut out = vec![0usize];
-    let mut stack = vec![(0usize, pts.len() - 1)];
-    while let Some((a, b)) = stack.pop() {
-        let (err, split) = max_line_error(&pts[a..=b]);
-        if err > err_sq && b - a > 1 {
-            stack.extend([(a + split, b), (a, a + split)]);
-        } else {
-            out.push(b);
-        }
-    }
-    out
 }
 
 fn polyline_distortion(pts: &[V], idxs: &[usize], qp: f64) -> f64 {

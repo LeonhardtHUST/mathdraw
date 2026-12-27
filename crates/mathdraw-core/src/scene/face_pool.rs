@@ -204,7 +204,9 @@ pub(super) fn graph(
                 link_scope(&mut nodes, first);
             }
         }
-        if glass && m.material.transparency == crate::TransparencyMode::WholeObjectGroup {
+        // A fold can cover just a corner of a neighbouring facet. Compute
+        // local ranks across the mesh so the uncovered parts stay together.
+        if glass && m.material.transparency != crate::TransparencyMode::PerSheetGroup {
             link_scope(&mut nodes, start);
         }
     }

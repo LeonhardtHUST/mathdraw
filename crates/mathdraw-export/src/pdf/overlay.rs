@@ -1,4 +1,4 @@
-use super::drawing::PdfPanelFrame;
+use super::drawing::{PathGrid, PdfPanelFrame};
 use super::{flush_opaque_run, OpaqueRun, OpaqueSheet, PdfRenderCtx};
 use mathdraw_core::{
     flatten_cmd_to_pdf_ops, FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, ProjectedTri2D, StampContent,
@@ -206,25 +206,23 @@ fn emit_shapes(
         content.save_state();
         set_alpha(content, ctx, fill.a);
         content.set_fill_rgb(fill.r, fill.g, fill.b);
-        let rect = rect.into();
-        emit_stamped_ring(content, &shape.exterior, (ox, oy), rect);
+        let grid = PathGrid::begin(content, ox, oy);
+        emit_stamped_ring(content, &shape.exterior, &grid, rect);
         for hole in &shape.holes {
-            emit_stamped_ring(content, hole, (ox, oy), rect);
+            emit_stamped_ring(content, hole, &grid, rect);
         }
         content.fill_even_odd();
         content.restore_state();
     }
 }
 
-fn emit_stamped_ring(content: &mut Content, ring: &[[f64; 2]], origin: (f32, f32), rect: (f64, f64, f64, f64)) {
-    let (ox, oy) = origin;
-    let (x_pt, y_pt, w_pt, h_pt) = rect;
+fn emit_stamped_ring(content: &mut Content, ring: &[[f64; 2]], grid: &PathGrid, rect: [f64; 4]) {
+    let [x_pt, y_pt, w_pt, h_pt] = rect;
     if ring.len() < 3 {
         return;
     }
     for (i, p) in ring.iter().enumerate() {
-        let px = ox + (x_pt + p[0] * w_pt) as f32;
-        let py = oy + (y_pt + p[1] * h_pt) as f32;
+        let [px, py] = grid.point(glam::DVec2::new(x_pt + p[0] * w_pt, y_pt + p[1] * h_pt)).as_vec2().to_array();
         if i == 0 {
             content.move_to(px, py);
         } else {

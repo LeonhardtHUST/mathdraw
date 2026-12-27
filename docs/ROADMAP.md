@@ -13,7 +13,8 @@
   - `0 w` 发丝线在各阅读器与不同 DPI 下的最小线宽表现；
   - `W* n` 奇偶裁剪路径在半透明透明度组（`/Group`）中的一致性；
   - [x] **Type 4 渐变轮廓及内部遮挡边界抗锯齿**。同一片集中的孔口、相互遮挡的管道和锥底色阶跳变均用矢量路径裁剪，连续面共用着色资源。参见[架构与回归记录](ARCHITECTURE.md#回归与性能记录)和[原始样本](../smooth_Type4_outline/README.md)。四阅读器的高密度性能和透明组差异仍按上列项目分别验证。
-  - [x] **交叉曲面的遮挡和 PDF 体积检查**。交叉管道、循环遮挡和内存预算均有[回归测试](../crates/mathdraw-export/tests/visibility_red_green.rs)。[逐份比较](../scripts/audits/check_type4.py)覆盖 48 份压力样本，最大增幅 5.42%。同目录 119 页合册缩小 20.68%。[样本与测量范围](ARCHITECTURE.md#性能基线)
+  - [x] **交叉曲面的遮挡和 PDF 体积检查**。交叉管道、循环遮挡和内存预算均有[回归测试](../crates/mathdraw-export/tests/visibility_red_green.rs)。[逐份比较](../scripts/audits/check_type4.py)覆盖 48 份压力样本，最大增幅 4.15%。同目录 119 页合册缩小 35.49%。[样本与测量范围](ARCHITECTURE.md#性能基线)
+  - [x] **限制 Type 4 重复读取并验证透明曲面的共边**。球面外翻 `s35` 按局部覆盖分层，同一渐变最多执行两次。按着色调用展开的顶点量从 476.74 MB 降到 6.34 MB。两档缩放覆盖原有亮缝区域。[根因、阅读器源码与复验步骤](PDF_TYPE4.md)和[渲染计时](ARCHITECTURE.md#性能基线)
 - **分形与隐式场的缩放边界**：主流静态 PDF 阅读器不会在缩放时对 `/ShadingType 1` + `/FunctionType 4` 实时重算（例如 MuPDF 复用固定 `256 × 256` 细分，Poppler 在深迭代下报 PostScript 递归过深）。静态出版与缩放动画统一通过显式重指定数学计算域（`heatmap2d` / 像素层替换）实现，不依赖 PDF 内嵌脚本重求值。
 
 ## 2. 二维盒排版弹性胶水（TeX-style Glue）
