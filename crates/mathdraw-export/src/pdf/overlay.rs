@@ -60,10 +60,9 @@ pub(super) fn emit_layer(
         return;
     }
     if layer.opacity < 1.0 {
-        ctx.begin_group();
-        let mut group = Content::new();
-        emit_layer_body(&mut group, layer, 0.0, 0.0, vp, ctx);
-        super::composite(content, group, layer.opacity, ox, oy, vp, ctx);
+        super::composite(content, layer.opacity, ox, oy, vp, ctx, |group, ctx| {
+            emit_layer_body(group, layer, 0.0, 0.0, vp, ctx);
+        });
         return;
     }
     emit_layer_body(content, layer, ox, oy, vp, ctx);

@@ -720,4 +720,6 @@ data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode]
 | **2D 区域** | **规则域支持**（$z = 0$ `meshParamSurface` + `meshSetVertexColors` + `Gouraud` + 正交顶视，如 `09-gouraud-300-512`）；**任意带孔 `Region2` 不直接支持**（`meshRegion` 仅做边界耳切，内部无加密顶点） | **全支持**：`assetPixels`（`pixelInterpolate = True`，PDF `/Subtype /Image` + `/Interpolate true`，SVG `<image>` + `<clipPath>`）配合 `Overlay2DLayer`（如 `Region2Demo` Panel 2） | **二者都有**：Type 4 走 `clip_contour`；Raster 走 `overlayClip`（`regionComponents` 精确矢量路径） |
 | **1D 曲线（2D & 3D）** | 不需要（100% 纯矢量分段描边） | 不需要（3D 走 `CurveNode.curveColors`；2D 走分段 `Path2DItem` 描边） | **支持**：2D 曲线受 `overlayClip` 裁切；3D 曲线受 HLR 精确遮挡裁切 |
 
+Gouraud 导出按可见几何组织着色，外轮廓和孔洞保留为矢量裁剪路径。多色层通过一次 Form XObject 调用应用整层外裁剪。[PDF Type 4 导出与复验](PDF_TYPE4.md)
+
 - **已知边界**：当前唯一未原生覆盖的组合是**“任意带孔 `Region2` 内部连续着色 + 强要求 PDF 内 100% 零 `/Subtype /Image` 光栅对象（必须使用 Type 4）”**。实际使用中，`Region2` 矢量裁切配合 `assetPixels`（`pixelInterpolate = True`）会以矢量保留外轮廓与孔洞边界。区域内部仍是光栅图像，渐变效果取决于采样分辨率和阅读器插值。

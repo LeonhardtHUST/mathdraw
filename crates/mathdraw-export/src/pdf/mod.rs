@@ -27,7 +27,7 @@ use self::drawing::{
     draw_beziers_stream, draw_colored_curve_segment, draw_edges_stream, draw_filled_poly_stream, draw_polylines_stream,
     draw_wrapped_raster_stream, emit_clip_contours_pdf, emit_sheet_tris, whole_object, PdfPanelFrame,
 };
-use self::resources::{write_page_resources, write_pdf_indirect_objects, PdfRenderCtx};
+use self::resources::{write_page_resources, write_pdf_indirect_objects, FormKind, PdfRenderCtx};
 
 struct OpaqueSheet<'a> {
     flat: Option<&'a mathdraw_core::scene::ProjectedMesh2D>,
@@ -202,12 +202,9 @@ fn paint_layers(
                 draw_wrapped_raster_stream(content, &scene.wrapped_rasters[*i], ox, oy, ctx);
                 content.restore_state();
             }
-            Ink::Group(children) => {
-                let mut group = Content::new();
-                ctx.begin_group();
-                paint_layers(&mut group, scene, children, 0., 0., vp, ctx);
-                composite(content, group, layer.opacity, ox, oy, vp, ctx);
-            }
+            Ink::Group(children) => composite(content, layer.opacity, ox, oy, vp, ctx, |group, ctx| {
+                paint_layers(group, scene, children, 0., 0., vp, ctx);
+            }),
             Ink::Outline(i) => {
                 let outline = &scene.outlines[*i];
                 draw_beziers_stream(content, &outline.paths, &outline.stroke, ox, oy, ctx);
@@ -232,24 +229,23 @@ fn paint_polys(
         }
         return;
     }
-    ctx.begin_group();
-    let mut group = Content::new();
-    for poly in polys {
-        draw_filled_poly_stream(&mut group, poly, 0., 0., vp, ctx);
-    }
-    composite(content, group, opacity, ox, oy, vp, ctx);
+    composite(content, opacity, ox, oy, vp, ctx, |group, ctx| {
+        for poly in polys {
+            draw_filled_poly_stream(group, poly, 0., 0., vp, ctx);
+        }
+    });
 }
 
 fn composite(
     content: &mut Content,
-    group: Content,
     opacity: f32,
     ox: f32,
     oy: f32,
     vp: (f32, f32),
     ctx: &mut PdfRenderCtx,
+    draw: impl FnOnce(&mut Content, &mut PdfRenderCtx),
 ) {
-    let name = ctx.finish_group(Rect::new(0., 0., vp.0, vp.1), group.finish());
+    let name = ctx.form(Rect::new(0., 0., vp.0, vp.1), FormKind::Isolated, draw);
     let gs = ctx.gs_name_for(opacity);
     content.save_state();
     content.set_parameters(Name(gs.as_bytes()));
@@ -358,11 +354,10 @@ pub fn write_vector_pdf_with_options(
             let (w, h) = scene.viewport_pt;
             // Round the form bounds outwards to preserve antialiased border pixels.
             let pad = (scene.tuning.panel_border_width_pt.max(0.) / 2.).ceil();
-            ctx.panel_form(Rect::new(-pad, -pad, w as f32 + pad, h as f32 + pad), |ctx| {
-                let mut content = Content::new();
+            let bbox = Rect::new(-pad, -pad, w as f32 + pad, h as f32 + pad);
+            ctx.form(bbox, FormKind::Plain, |content, ctx| {
                 let local = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene };
-                draw_viewport_panel(&mut content, &local, ctx);
-                content.finish()
+                draw_viewport_panel(content, &local, ctx);
             })
         });
         page_content.save_state();

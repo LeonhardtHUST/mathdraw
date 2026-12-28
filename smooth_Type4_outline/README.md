@@ -1,19 +1,22 @@
-# PDF Type 4 渐变轮廓平滑
+# PDF Type 4 渐变轮廓、体积与重绘
 
-**后续调研**　[轮廓、体积与阅读器重绘速度](research/README.md) 对照发布版、`a71982a` 和 `1fb2e76`，附[开源项目与论文](research/SOURCES.md)、[两份等大的对照 PDF 和复验方法](research/MEASUREMENTS.md)。当前合成规则见[架构手册](../docs/ARCHITECTURE.md#pdf-和-svg-合成)。下文及 `after/` 记录首次平滑验收时的实现和样本。
+本目录收录[问题截图](reference/)、[研究资料](research/README.md)、[相关开源项目和论文](research/SOURCES.md)及[可重复的测量方法](research/MEASUREMENTS.md)。正式导出规则见[架构手册](../docs/ARCHITECTURE.md#pdf-和-svg-合成)。以下路径相对于仓库根目录。同名示例在合订本中收录 Plain 版，Core 四图单独导出留作对照。
 
-正式导出器已经采用维护者验收通过的 `t64all` 分区方法。连续渐变仍可合批，遮挡边和颜色突变的共边具有独立的矢量裁剪路径。三份正式 PDF 都保留 Type 4 着色，图像对象数为零。没有改示例、增加描边、修改 Haskell Core 或升级 RPC。
+## 当前样本
 
-## 样本
+维护者已逐页验收 `review/mathdraw_demos.pdf`。全册 132 页，101 个书签，文件大小 41,812,395 字节。三联图在第 8 页，圆柱在第 82 页，Halvorsen 在第 87 页，球面外翻 `s35` 在第 129 页。
 
-| 示例 | 正式程序直出 | 原始提交 3284da4 | 人工验收参照 | Type 4 流数变化 |
-| --- | --- | --- | --- | --- |
-| [CylinderGeodesicsDemo](../examples/plain/stress/CylinderGeodesicsDemo.hs) | [cylinder.pdf](after/cylinder.pdf) | [原版](before/cylinder.pdf) | [t64all](t64all/cylinder.pdf) | 5 → 17 |
-| [ChmutovSurfaceDemo](../examples/plain/haskell/ChmutovSurfaceDemo.hs) | [chmutov.pdf](after/chmutov.pdf) | [原版](before/chmutov.pdf) | [t64all](t64all/chmutov.pdf) | 3 → 18 |
-| [Core Type4ClipStressDemo](../examples/core/haskell/Type4ClipStressDemo.hs) | [stress.pdf](after/stress.pdf) | [原版](before/stress.pdf) | [t64all](t64all/stress.pdf) | 7 → 23 |
-| [BlenderUvSphereDemo](../examples/plain/haskell/BlenderUvSphereDemo.hs) | [blender_uv_sphere.pdf](after/blender_uv_sphere.pdf) | — | 维护者确认 UV 格点黑球平滑 | 未单独测量 |
+| 示例 | PDF 路径 | 字节 | Type 4 流 |
+| --- | --- | ---: | ---: |
+| [CylinderGeodesicsDemo](../examples/plain/stress/CylinderGeodesicsDemo.hs) | `review/stress/full/18-cylinder-geodesics.pdf` | 493,286 | 10 |
+| [ChmutovSurfaceDemo](../examples/plain/haskell/ChmutovSurfaceDemo.hs) | `review/chmutov_surface_demo.pdf` | 515,705 | 34 |
+| [Plain Type4ClipStressDemo](../examples/plain/haskell/Type4ClipStressDemo.hs) | `review/type4_clip_stress_demo.pdf` | 119,713 | 18 |
+| [Core Type4ClipStressDemo](../examples/core/haskell/Type4ClipStressDemo.hs) | `review/visibility/type4/core_type4_clip_stress_demo.pdf` | 181,266 | 18 |
+| [BlenderUvSphereDemo](../examples/plain/haskell/BlenderUvSphereDemo.hs) | `review/blender_uv_sphere.pdf` | 223,363 | 11 |
+| [HalvorsenAttractorDemo](../examples/plain/stress/HalvorsenAttractorDemo.hs) | `review/stress/full/23-halvorsen-attractor.pdf` | 1,102,999 | 54 |
+| 球面外翻 `s35` | `review/animations/sample/sphere-eversion/sphere_eversion_sample_s35.pdf` | 2,036,440 | 848 |
 
-`after/` 是正式程序生成的文件。`t64all/` 是实验阶段在原页面上替换部分着色指令的留档，保留了旧资源，仅作视觉参照。正式导出器直接生成完整页面，不依赖本目录中的 PDF、截图或脚本。
+这些单页中每个渐变流执行一次，均无图像对象。原始回归输入见 [before](before/)，人工验收时的对照页见 [t64all](t64all/) 和 [after](after/)。
 
 ## 为什么单流会有锯齿
 
@@ -23,16 +26,17 @@ MuPDF 在这些样例中会对矢量裁剪路径做覆盖率抗锯齿。多个�
 
 ## 统一实现
 
-1. **确定画序和覆盖。** [face_resolve.rs](../crates/mathdraw-core/src/scene/face_resolve.rs) 沿穿插线切分一侧，玻璃与不透明面相交时保留玻璃连续覆盖。[order.rs](../crates/mathdraw-core/src/scene/order.rs) 的 `coverage_layers` 从近到远求每个位置的可见片段。不透明面扣除已遮挡部分，半透明 `PerFacet` 按前方覆盖次数分层。新顶点的颜色用源三角形重心坐标插值。
-2. **找出可见的颜色跳变。** [shading_regions.rs](../crates/mathdraw-core/src/visibility/shading_regions.rs) 通过共用的 BVH 寻找接触边，比较实际重合区间两端的线性 RGB，兼容局部共边及相反绕序。任一端的分量相差达到一个 8 位色阶时，两面必须分开。优先从跳变两侧向内部合并连续面，合并前检查冲突，防止绕过孔尖重新连通。无冲突的区域可以复用同一流。
-3. **让边界下方始终有颜色。** [clip_contour.rs](../crates/mathdraw-core/src/visibility/clip_contour.rs) 保留多边形上的共线颜色节点。单区只需一份裁剪着色。多区在整体覆盖域内先画共同底色，再对每个区独立执行 `W* n` 和 `sh`。整体裁剪约束所有分区，避免补色越出外轮廓。补色带的两端从同一条源边取色，全部轮廓按 0.5、0.25、0.125、0.0625、0.03125 pt 由宽到窄绘制。底色覆盖边的两侧，各区先铺外侧颜色再画真实三角形。参数集中于 [tolerance.rs](../crates/mathdraw-core/src/geometry/tolerance.rs)。
-4. **透明度只施加一次。** [drawing.rs](../crates/mathdraw-export/src/pdf/drawing.rs) 将同一透明层的底色和各区放入隔离 Form，再按原透明度合成。[直接导出](../crates/mathdraw-export/src/pdf/mod.rs) 和 [TriKeepRaw](../crates/mathdraw-export/src/pdf/overlay.rs) 共用这套几何与着色逻辑。投影场景不再携带 PDF 专用补色三角形。
+1. [求出可见范围](../crates/mathdraw-core/src/scene/order.rs)。不透明表面先构成连续底面，透明面只在它前方合成。按可见片段记录源面，遮挡把一块渐变切成几块也只需要存一份源面。
+2. [确定色区和画序](../crates/mathdraw-core/src/visibility/shading_regions.rs)。比较共边重合区间两端的 RGB，分开会互相覆盖或沿共边跳色的区域。先固定底色和相邻色区的顺序，再用可见片段的包围框决定哪些区域一起画。远离的色块可以分开着色，避免阅读器处理大片空白。
+3. [确定覆盖](../crates/mathdraw-core/src/visibility/paint_coverage.rs)。相接的长边与短边共享分段点。先画的颜色延伸到后画的一侧，后画的颜色决定共边的抗锯齿。整层外轮廓和孔洞只裁剪一次。
+4. [补全取色区域](../crates/mathdraw-core/src/visibility/shading_domain.rs)。每个色区用轮廓边和面板四角做约束三角剖分。单边接触且颜色沿法向变化平缓时沿用三个顶点。窄缝、陡变和多条轮廓边相接处按角平分线分区，让每一侧保留自己的颜色。
+5. [写出网格](../crates/mathdraw-export/src/pdf/mesh_shading.rs)。补色面和真实面共用坐标量化。若三个量化位置都相同，真实面能完整替代补色面。先写余下的补色面，再写真实面。多色层的外轮廓约束一次 Form 调用，透明度在组外统一施加。[直接导出](../crates/mathdraw-export/src/pdf/mod.rs) 与[叠放原始网格](../crates/mathdraw-export/src/pdf/overlay.rs) 共用这些规则。
 
 ## 缺陷对照
 
 [原始标注截图](reference/) 保留了维护者指出的位置。下列局部图由同一版 MuPDF 直接渲染，点击查看原尺寸。
 
-| 部位 | 修复前或中间版本 | 正式版 |
+| 部位 | 问题样本 | 人工验收对照 |
 | --- | --- | --- |
 | 圆管浅斜交界 | [原版](evidence/tubes-before.png) · [v21](evidence/negative/v21-tubes.png) | [圆管](evidence/tubes.png) |
 | 竖管接头裂口 | [v25](evidence/negative/v25-joints.png) | [接头](evidence/joints.png) |
@@ -42,35 +46,17 @@ MuPDF 在这些样例中会对矢量裁剪路径做覆盖率抗锯齿。多个�
 | Chmutov 最右图右孔 | [中间版本](evidence/negative/t56-right.png) | [右图](evidence/right.png) · [顶部](evidence/right_top.png) · [侧缘](evidence/right_edge.png) |
 | Core 右下锥底及邻锥交界 | [v26](evidence/negative/v26-cap.png) | [锥底](evidence/cap.png) · [接触处](evidence/contact.png) · [全组](evidence/cones.png) |
 
-## 验证结果
-
-- [MuPDF 1.28.7 报告](evidence/report.json) 中 12 个区域通过。Chmutov 中图和右图共 6 个区域与验收参照逐像素一致。圆管两处暗点的绿色通道由 155、121 恢复到 250、171。圆管、接头、紫球、锥底的最大通道差分别为 15、10、6、5。整组锥体有 26 个像素的通道差超过 16，最大为 43。使用本机 libmupdf 直接渲染，未操作 Zathura 界面。
-- [旧版反测](evidence/negative/reports.json) 中，原版及 6 组中间版本均触发失败。测试在同一渲染器中对照验收样本。各区逐像素最大通道差的均值须不超过 0.1，峰值不超过 16。锥体全景峰值上限为 48，锥底和接触处另按 16 检查。两个高光点还要求绿色通道差不超过 8。这些都是复验阈值，生产代码不含样例坐标。
-- 另将修复前的 PDF 按每轴 6 倍渲染，取每个 6×6 像素块的均值作参照。仅统计块内至少一个颜色通道跨度达到 30 的像素。8 位 RGB 平均绝对误差越小，越接近该参照。
-- Core 四幅图沿水平和垂直方向从白底进入物体时，检测到中间色的比例依次为 99.08%、94.07%、97.80%、97.58%，与旧版相差均小于 0.12 个百分点。关闭抗锯齿后各项均低于 1%。此项只衡量白底轮廓，内部共边由局部图另测。
-- [三引擎审计](evidence/stage-b.json) 覆盖 MuPDF、Poppler、Ghostscript。黑白底、三档分辨率和抗锯齿开关共 36 项连续面合批检查，内部像素差均为零。6 项遮挡顺序检查通过。环境缺少 mutool，MuPDF 分支使用 [render.c](render.c) 调用对应库。
-- [几何取色](../crates/mathdraw-core/tests/gouraud_outline.rs)、[遮挡与透明度](../crates/mathdraw-export/tests/export_regression.rs)、[PDF 读回](../crates/mathdraw-export/tests/pdf_shading_b.rs) 共 27 项通过。把相同测试放回原始代码，有 8 项失败，包括只共享部分边且中点同色、两端异色的情况。详见[反测清单](evidence/regressions.txt)和[架构记录](../docs/ARCHITECTURE.md#回归与性能记录)。
-
-| 检查区 | 边缘像素数 | 原版误差 | 正式版误差 | PDF 字节数变化 |
-| --- | ---: | ---: | ---: | ---: |
-| Cylinder 圆管 | 9,321 | 16.248 | 5.680 | 667,453 → 10,515,593 |
-| Chmutov 中图 | 1,017 | 33.796 | 6.088 | 1,650,888 → 8,149,542 |
-| Core 锥体组 | 6,462 | 9.003 | 4.636 | 239,322 → 1,382,031 |
-
-本阶段优先确保平滑效果，未做减容和性能优化。输入网格的折线形状仍然保留。查看器关闭路径抗锯齿、极端缩放或小于几何容差的特征都会影响结果。
-
 ## 复验
 
-从仓库根目录执行。需要项目构建工具、C 编译器、MuPDF 头文件与库、qpdf、Python 3、NumPy 和 Pillow。渲染脚本使用临时 Unix 套接字，会刷新对应的 `review/` 文件。使用下面的独立输出目录可保留本次验收样本。
-
 ```sh
-cargo build --release --locked -p mathdraw-daemon
-cabal build exe:core-type4-clip-stress-demo exe:chmutov-surface-demo exe:mathdraw-stress
-bash smooth_Type4_outline/render_examples.sh target/type4-current
-python3 -B smooth_Type4_outline/verify.py --candidate target/type4-current
+python3 -B scripts/assemble_review.py --run --strict --full --animations sample
+python3 -B scripts/audits/check_type4.py
+python3 -B scripts/audits/check_stage_b.py
 cargo test --locked -p mathdraw-core -p mathdraw-export --test gouraud_outline --test export_regression --test pdf_shading_b
 ```
 
-省略 `--candidate` 即复查本目录的正式 PDF。用 `--quick --candidate smooth_Type4_outline/before` 可复现负对照，预期以非零状态退出。默认报告存于 `target/visibility-audit/type4/`。
+合订本位于 `review/mathdraw_demos.pdf`。逐页索引为 `review/mathdraw_demos.index.tsv`。[实页检查](../scripts/audits/check_type4.py) 生成 `target/visibility-audit/type4/report.json` 与 `size-report.tsv`。表中同时列出字节差和百分比，便于判断小文件的实际增量。
 
-Rust 工作区 325 项测试、格式、Clippy、源码规范、Haskell 联机测试、PDF 文字导出和 34 项示例构建渲染任务通过。全量 `verify_all.py` 最后的审阅合册测试有 3 项断言失败、1 项错误，原始提交也可复现。旧测试按二元组传参，合册工具已使用含书签的三元组，动画清单还缺两项 Mandelbrot 示例。本次未修改合册工具或其测试。
+- 圆管、Chmutov 孔缘和锥底用原始网格的 6×6 子采样均值作参照，边缘 RGB 平均绝对误差分别从 16.248、33.796、9.003 降到 6.527、6.271、4.586。
+- Costa、Hopf、Boy 在 0.125 到 4 px/pt 的十档倍率下，将全部颜色置黑后与直接填黑外轮廓逐像素比较。另用原色检查局部异常亮点。
+- [接缝与遮挡检查](../scripts/audits/check_stage_b.py) 覆盖 MuPDF、Poppler 和 Ghostscript。[阅读器工作量与体积拆分](../docs/PDF_TYPE4.md) 说明裁剪框、流数和重绘速度分别怎样测量。

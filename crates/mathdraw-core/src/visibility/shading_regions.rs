@@ -1,6 +1,9 @@
 //! Partition the visible triangulation along jumps in its piecewise affine RGB field.
 use super::{mix, ProjectedTri2D};
-use crate::scene::{order::Index, tri_bbox_2d};
+use crate::scene::{
+    order::{CoverageLayer, Index},
+    tri_bbox_2d,
+};
 use crate::tolerance::{seam, ScreenTolerancePt};
 use glam::DVec2;
 use std::cmp::Reverse;
@@ -164,20 +167,112 @@ impl Adjacency {
         ids
     }
 
-    fn fields(self, ids: Vec<usize>, uniform: &[Option<[u8; 3]>]) -> Vec<Paint> {
-        // A constant component is a path, so its neighbours never have
-        // to reserve a mesh slot for it. Equal colours share one path.
+    // Fix the relative order of conflicting fields and the paint that
+    // covers the complete layer. Constant colours use paths after the meshes.
+    fn gradient_order(&self, ids: &[usize], uniform: &[Option<[u8; 3]>]) -> Vec<Vec<usize>> {
         let mut order: Vec<_> = (0..ids.len()).filter(|&i| ids[i] == i && uniform[i].is_none()).collect();
         order.sort_unstable_by_key(|&i| Reverse((self.regions[i].faces.len(), i)));
-        let mut paint: Vec<_> = uniform.iter().map(|c| c.map(Paint::Solid)).collect();
+        let mut levels: Vec<Vec<usize>> = Vec::new();
+        let mut rank = vec![None; ids.len()];
+        let mut blocked = Vec::new();
         for i in order {
-            let mut slot = 0;
-            while self.regions[i].conflicts.iter().any(|&j| paint[ids[j]] == Some(Paint::Gradient(slot))) {
-                slot += 1;
+            // A region ID timestamps the marks, so each edge is visited once.
+            for slot in self.regions[i].conflicts.iter().filter_map(|&j| rank[ids[j]]) {
+                blocked[slot] = i;
             }
-            paint[i] = Some(Paint::Gradient(slot));
+            let slot = blocked.iter().position(|&owner| owner != i).unwrap_or(levels.len());
+            if slot == levels.len() {
+                levels.push(Vec::new());
+                blocked.push(usize::MAX);
+            }
+            levels[slot].push(i);
+            rank[i] = Some(slot);
         }
-        ids.into_iter().map(|i| paint[i].unwrap()).collect()
+        levels
+    }
+
+    fn fields(self, ids: Vec<usize>, uniform: &[Option<[u8; 3]>], layer: &CoverageLayer) -> Vec<Paint> {
+        let levels = self.gradient_order(&ids, uniform);
+        let mut paint: Vec<_> = uniform.iter().map(|c| c.map_or(Paint::Gradient(0), Paint::Solid)).collect();
+        if levels.len() > 1 {
+            let extents = Extent::visible(layer, &ids);
+            self.place_gradients(&ids, levels, &extents, &mut paint);
+        }
+        ids.into_iter().map(|i| paint[i]).collect()
+    }
+
+    // Schedule backwards. A field must precede all its already placed
+    // neighbours. Within a level, place the most constrained fields first.
+    // Positions count from one at the end of the paint sequence, zero
+    // denotes an unplaced field (including the full-layer base).
+    fn place_gradients(&self, ids: &[usize], levels: Vec<Vec<usize>>, extents: &[Extent], paint: &mut [Paint]) {
+        let mut positions = vec![0; ids.len()];
+        let mut batches = Vec::new();
+        for level in levels.into_iter().skip(1).rev() {
+            let mut ready: Vec<_> = level
+                .into_iter()
+                .map(|i| {
+                    let after = self.regions[i].conflicts.iter().map(|&j| positions[ids[j]]).max().unwrap_or(0);
+                    (after, i)
+                })
+                .collect();
+            ready.sort_unstable_by(|&(a, i), &(b, j)| {
+                b.cmp(&a).then_with(|| extents[j].area().total_cmp(&extents[i].area())).then(j.cmp(&i))
+            });
+            for (after, i) in ready {
+                positions[i] = extents[i].place(&mut batches, after) + 1;
+            }
+        }
+        for (i, pos) in positions.into_iter().enumerate().filter(|&(_, p)| p != 0) {
+            paint[i] = Paint::Gradient(batches.len() + 1 - pos);
+        }
+    }
+}
+
+// Measure only the pieces that reach the local clip. Hidden parts of a
+// source triangle still provide colour but do not enlarge the device mask.
+#[derive(Clone, Copy)]
+struct Extent {
+    lo: DVec2,
+    hi: DVec2,
+}
+
+impl Extent {
+    fn visible(layer: &CoverageLayer, ids: &[usize]) -> Vec<Self> {
+        let inf = DVec2::splat(f64::INFINITY);
+        let mut bounds = vec![Self { lo: inf, hi: -inf }; ids.len()];
+        for (tri, &source) in layer.tris.iter().zip(&layer.sources) {
+            let (lo, hi) = tri_bbox_2d(&tri.p);
+            let region = &mut bounds[ids[source]];
+            *region = region.union(Self { lo, hi });
+        }
+        bounds
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self { lo: self.lo.min(other.lo), hi: self.hi.max(other.hi) }
+    }
+
+    fn area(self) -> f64 {
+        (self.hi - self.lo).element_product()
+    }
+
+    fn place(self, batches: &mut Vec<Self>, start: usize) -> usize {
+        let growth = |b: Self| b.union(self).area() - b.area();
+        let mut cost = self.area() + ScreenTolerancePt::SHADING_SETUP_PT2;
+        let mut index = batches.len();
+        for (j, &b) in batches.iter().enumerate().skip(start) {
+            let extra = growth(b);
+            if extra < cost {
+                (index, cost) = (j, extra);
+            }
+        }
+        if index == batches.len() {
+            batches.push(self);
+        } else {
+            batches[index] = batches[index].union(self);
+        }
+        index
     }
 }
 
@@ -209,7 +304,7 @@ pub(super) enum Paint {
     Solid([u8; 3]),
 }
 
-pub(super) fn partition(fields: &[&ProjectedTri2D]) -> Vec<Paint> {
+pub(super) fn partition(fields: &[&ProjectedTri2D], layer: &CoverageLayer) -> Vec<Paint> {
     let index = Index::projected(fields.iter().copied());
     let mut graph = Adjacency::new(fields, &index);
     let ids = graph.merge_continuous();
@@ -227,7 +322,7 @@ pub(super) fn partition(fields: &[&ProjectedTri2D]) -> Vec<Paint> {
     if ids.iter().any(|&v| v != ids[0]) {
         separate_supports(&mut graph, fields, &index, &ids, &uniform);
     }
-    graph.fields(ids, &uniform)
+    graph.fields(ids, &uniform, layer)
 }
 
 fn separate_supports(

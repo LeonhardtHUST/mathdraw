@@ -91,6 +91,9 @@ python3 -B scripts/render_stress.py --figure 14 --format svg
 # 重新生成全部 7 个分组并合并为 review/mathdraw_demos.pdf（严格模式）
 python3 -B scripts/assemble_review.py --run --strict
 
+# 重建人工审阅通过的 132 页配置
+python3 -B scripts/assemble_review.py --run --strict --full --animations sample
+
 # 全量压测 + 完整动画关键帧
 python3 -B scripts/assemble_review.py --run --full --animations full
 
@@ -143,6 +146,9 @@ python3 -B scripts/tests/test_release.py
   - `review_sources.py`：合册 7 分组源发现与生成器分发
   - `review_pdf.py`：基于 `qpdf --json=2` 的页面等比缩放与两级书签生成
 - `scripts/audits/`：专项导出审计与排查工具
+  - `check_type4.py`：校验 Type 4 的外轮廓、共边、局部亮点和流调用，并输出 48 份压力 PDF 的体积对比。可用 `--book-baseline FILE` 核对合册页数和体积
+  - `check_stage_b.py`：用 MuPDF、Poppler 和 Ghostscript 核对接缝和画序
+  - `benchmark_pdf.c`：按页记录 MuPDF 的加载、显示列表构建和缩放绘制时间
   - `check_text_exports.py`：原生文字与 PDF 字体嵌入回读审计
   - `check_stroke_exports.py`：描边几何契约与样张审计
   - `check_animation.js`：Node.js 侧校验 MDVA 帧解码器

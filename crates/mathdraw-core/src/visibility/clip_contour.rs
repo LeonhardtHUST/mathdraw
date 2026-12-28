@@ -239,7 +239,7 @@ fn prepare(
     let clip = outline(source);
     let domain = Domain::covering(source, bounds);
     let fields = colour_fields(&layer.tris, &mut layer.sources, outer);
-    let layout = shading_regions::partition(&fields);
+    let layout = shading_regions::partition(&fields, &layer);
     let mut regions = BTreeMap::<_, Region>::new();
     for (tri, &paint) in fields.into_iter().zip(&layout).rev() {
         let region = regions.entry(paint).or_default();

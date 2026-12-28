@@ -109,10 +109,19 @@ fn quantize_coord_f64(val: f64, min_v: f64, max_v: f64, bits: CoordBits) -> u64 
 
 // Flag, two big endian coordinates and three colour components.
 type Record = [u8; 12];
+type Face = [Record; 3];
+
+// The final surface covers the same samples for every permutation of
+// the three encoded positions, independently of the underlying colours.
+fn positions(face: &Face, bits: CoordBits) -> [&[u8]; 3] {
+    let mut points = face.each_ref().map(|v| &v[1..1 + 2 * bits.bytes_per_coord()]);
+    points.sort_unstable();
+    points
+}
 
 // The link opposite corner k is a possible strip continuation. Both
 // endpoint records must match, including colour, at the chosen precision.
-fn shared_edges(faces: &[[Record; 3]]) -> Vec<[Option<usize>; 3]> {
+fn shared_edges(faces: &[Face]) -> Vec<[Option<usize>; 3]> {
     let mut edges = std::collections::HashMap::<_, (usize, usize)>::new();
     let mut links = vec![[None; 3]; faces.len()];
     for (i, v) in faces.iter().enumerate() {
@@ -137,7 +146,7 @@ struct Encoder {
     data: MeshShadingStream,
     decode: [f64; 4],
     bits: CoordBits,
-    tail: Option<[Record; 3]>,
+    tail: Option<Face>,
 }
 
 impl Encoder {
@@ -169,7 +178,7 @@ impl Encoder {
 
     // ISO 32000 Type 4 flags 1 and 2 reuse BC or AC respectively.
     // Match the encoded colour as well as the position at both endpoints.
-    fn triangle(&mut self, vertices: [Record; 3]) {
+    fn triangle(&mut self, vertices: Face) {
         if let Some([a, b, c]) = self.tail {
             for (flag, first) in [(1, b), (2, a)] {
                 if first == c || !vertices.contains(&first) || !vertices.contains(&c) {
@@ -203,12 +212,14 @@ impl Encoder {
         }
     }
 
+    fn faces(&self, tris: &[ProjectedTri2D], origin: DVec2) -> Vec<Face> {
+        tris.iter().map(|t| std::array::from_fn(|k| self.vertex(t.p[k] + origin, t.vertex_colors[k]))).collect()
+    }
+
     // Only non-overlapping faces of one continuous field may change
     // order. Prefer neighbours with fewer remaining exits, then source ID.
-    fn mesh(&mut self, tris: &[ProjectedTri2D], origin: DVec2) {
-        let faces: Vec<_> =
-            tris.iter().map(|t| std::array::from_fn(|k| self.vertex(t.p[k] + origin, t.vertex_colors[k]))).collect();
-        let links = shared_edges(&faces);
+    fn mesh(&mut self, faces: &[Face]) {
+        let links = shared_edges(faces);
         let mut live = vec![true; faces.len()];
         for first in 0..faces.len() {
             let mut i = first;
@@ -247,8 +258,12 @@ pub(super) fn encode_gouraud_stream_bits(mesh: &GouraudMesh, offset: DVec2, bits
     let mut enc = Encoder::new(lo + offset, hi + offset, bits);
     // Both passes use the same coordinate lattice. The original facets
     // take precedence everywhere they supply a sample.
-    enc.mesh(&mesh.support, offset);
-    enc.mesh(&mesh.tris, offset);
+    let surface = enc.faces(&mesh.tris, offset);
+    let covered: std::collections::HashSet<_> = surface.iter().map(|f| positions(f, bits)).collect();
+    let mut support = enc.faces(&mesh.support, offset);
+    support.retain(|f| !covered.contains(&positions(f, bits)));
+    enc.mesh(&support);
+    enc.mesh(&surface);
     enc.data
 }
 
@@ -275,7 +290,7 @@ mod tests {
                 ProjectedTri2D::from_display(p, p.map(|q| ColorRgba::rgb(q.x as f32 / 6., q.y as f32, 0.)))
             })
             .into();
-        encoder.mesh(&tris, DVec2::ZERO);
+        encoder.mesh(&encoder.faces(&tris, DVec2::ZERO));
         // Three independent vertices to start and one for each neighbour.
         let bytes = encoder.data.bytes;
         assert_eq!(bytes.len(), (tris.len() + 2) * 10);

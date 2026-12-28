@@ -81,6 +81,23 @@ fn sampling_a_small_ring_covers_the_window_without_filling_its_hole() {
 }
 
 #[test]
+fn a_gentle_rim_uses_the_original_domain_vertices() {
+    let p = [P::new(-20., -10.), P::new(20., -10.), P::new(0., 10.)];
+    let tri = Tri::from_display(p, [grey(0.4), grey(0.5), grey(0.6)]);
+    let mesh = GouraudMesh::new(vec![tri], WINDOW).unwrap();
+    // Three interior rim vertices and the four corners triangulate the
+    // window in eight faces. A gentle extension needs no extra samples.
+    assert_eq!(mesh.support.len(), 8);
+    for (i, expected) in [0.4, 0.5, 0.6].into_iter().enumerate() {
+        assert!((sample(&mesh.support, p[i]) - expected).abs() < 0.001);
+    }
+    assert!((sample(&mesh.support, P::new(0., -10.01)) - 0.45).abs() < 0.001);
+    for q in [P::splat(-99.), P::splat(99.), P::new(99., -99.), P::new(-99., 99.)] {
+        assert!(sample(&mesh.support, q).is_finite());
+    }
+}
+
+#[test]
 fn an_oblique_edge_covers_the_pixel_centre_near_a_sharp_turn() {
     // The clip can contain a corner of a pixel whose centre is outside
     // the face. Check both ends of the same edge under a full rotation.
@@ -144,6 +161,75 @@ fn band(lo: f64, hi: f64, luma: f32) -> [Tri; 2] {
 fn mesh_tris(region: &GouraudRegion) -> impl Iterator<Item = &Tri> {
     let GouraudPaint::Mesh(mesh) = &region.paint else { panic!("lost gradient") };
     mesh.tris.iter()
+}
+
+#[test]
+fn separated_fans_share_local_paints_without_reordering_their_seams() {
+    // All wedges at a hub disagree in colour. The middle fan requires
+    // three paints. The two outer fans have a choice for the second one.
+    let mut faces = Vec::new();
+    for x in [-70., 0., 70.] {
+        let hub = P::splat(x);
+        let rim = [P::new(-4., -2.), P::new(4., -2.), P::new(0., 4.)];
+        for i in 0..if x == 0. { 3 } else { 2 } {
+            let points = [hub, hub + rim[i], hub + rim[(i + 1) % 3]];
+            faces.push(Tri::from_display(points, [grey(i as f32 / 3.), grey(0.5), grey(0.8)]));
+        }
+    }
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
+    assert_eq!(layers.len(), 1);
+    let paints = &layers[0].regions;
+    assert_eq!(paints.len(), 3);
+    for &x in &[-70., 0., 70.] {
+        let order: Vec<_> =
+            paints.iter().flat_map(mesh_tris).filter(|t| t.p[0] == P::splat(x)).map(|t| t.vertex_colors[0].r).collect();
+        let expected = [0., 1. / 3., 2. / 3.];
+        assert_eq!(order, expected[..if x == 0. { 3 } else { 2 }]);
+    }
+    // No local clip should span the gap between the two outer fans.
+    for region in &paints[1..] {
+        let xs = region.clip.iter().flat_map(|ring| &ring.points).map(|p| p.x);
+        let hi = xs.clone().reduce(f64::max).unwrap();
+        let lo = xs.reduce(f64::min).unwrap();
+        assert!(hi - lo < 80., "unnecessary full-width clip: {lo} to {hi}");
+    }
+}
+
+#[test]
+fn distant_patches_use_local_clips_but_keep_the_complete_sampling_window() {
+    // A single backing surface is visible between two small foreground patches.
+    // Each patch alone has the same neighbour, so a conflict graph alone can
+    // assign both to one gradient spanning most of the page.
+    let window = [P::ZERO, P::splat(640.)];
+    let p = P::new;
+    let make = |lo: f64, width: f64, v: f32| {
+        let a = P::splat(lo);
+        let b = a + p(width, 0.);
+        let c = a + P::splat(width);
+        let d = a + p(0., width);
+        [[a, b, c], [a, c, d]].map(|tri| {
+            let colors = tri.map(|q| grey(v + ((q.x - lo) / width) as f32 * 0.1));
+            Tri::from_display(tri, colors)
+        })
+    };
+    let tris = [make(10., 620., 0.), make(20., 10., 0.3), make(600., 10., 0.7)].concat();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, window).unwrap();
+    assert_eq!(layers.len(), 1);
+    let regions = &layers[0].regions;
+    assert_eq!(regions.len(), 3, "distant patches would shade the entire gap");
+    assert_eq!(mesh_tris(&regions[0]).count(), 2);
+    assert!(regions[0].clip.is_empty());
+    for (x, expected) in [(25., 0.35), (605., 0.75)] {
+        let region = regions[1..].iter().find(|r| covers(r, P::splat(x))).unwrap();
+        assert_eq!(region.clip.len(), 1);
+        assert!(region.clip[0].points.iter().all(|v| (v.x - x).abs() < 6.));
+        let GouraudPaint::Mesh(mesh) = &region.paint else { panic!("missing gradient") };
+        assert_eq!(mesh.tris.len(), 2, "a source field was split or duplicated");
+        assert!((sample(&mesh.tris, P::splat(x)) - expected).abs() < 0.001);
+        for q in [P::splat(1.), P::splat(639.)] {
+            assert!(sample(&mesh.support, q).is_finite());
+        }
+    }
 }
 
 #[test]

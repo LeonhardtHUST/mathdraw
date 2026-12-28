@@ -200,6 +200,10 @@ impl ScreenTolerancePt {
     pub const PAINT_OVERLAP_PT: f64 = 0.5;
     /// Maximum chord error on the surplus area, never on a visible edge.
     pub(crate) const PAINT_CHORD_PT: f64 = Self::PAINT_OVERLAP_PT / 4.;
+    /// Estimated cost of starting another clipped shading, in square PostScript points.
+    pub(crate) const SHADING_SETUP_PT2: f64 = 12_000.;
+    /// The affine extension may drift by less than one RGB8 step at 0.01 pt from the rim.
+    pub(crate) const RIM_SLOPE_RGB8_PER_PT: f64 = 96.;
     /// Integer grid for projected paths. Powers of two round-trip through PDF matrices.
     pub const PDF_PATH_GRID_PER_PT: f64 = 2048.0;
     pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;

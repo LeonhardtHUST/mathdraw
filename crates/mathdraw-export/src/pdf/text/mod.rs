@@ -276,7 +276,7 @@ pub(super) fn draw(
     if let Some(enc) = ctx.text.fonts.get(text.run.font.key()) {
         let placement =
             text.placement(stamp.rect).ok_or_else(|| PdfError("PDF_POSITION", "invalid rectangle".into()))?;
-        show::draw(content, &text.run, enc, placement, [ox, oy], &mut ctx.used_fonts)?;
+        show::draw(content, &text.run, enc, placement, [ox, oy], &mut ctx.resources.fonts)?;
     } else {
         for path in text.paths(stamp.rect)?.into_iter().filter(|p| !p.is_empty()) {
             super::overlay::emit_pdf_path_cmds(content, &path, ox, oy);

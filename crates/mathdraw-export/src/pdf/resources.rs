@@ -1,18 +1,60 @@
 use libdeflater::{CompressionLvl, Compressor};
-use pdf_writer::{Filter, Name, Pdf, Rect, Ref};
-use std::collections::{BTreeMap, HashMap};
+use pdf_writer::{Content, Filter, Name, Pdf, Rect, Ref};
+use std::collections::BTreeMap;
 
 use super::mesh_shading::{CoordBits, MeshShadingStream};
 
+// A name lives in the content stream that uses it. Nested forms own their
+// references, even when an image or graphics state is reused in another scope.
+#[derive(Default)]
+pub(super) struct Resources {
+    pub(super) fonts: BTreeMap<String, Ref>,
+    states: BTreeMap<String, Ref>,
+    objects: BTreeMap<String, Ref>,
+    shadings: BTreeMap<String, Ref>,
+}
+
+impl Resources {
+    fn write(&self, mut res: pdf_writer::writers::Resources<'_>) {
+        if !self.fonts.is_empty() {
+            let mut fonts = res.fonts();
+            for (name, &id) in &self.fonts {
+                fonts.pair(Name(name.as_bytes()), id);
+            }
+        }
+        if !self.states.is_empty() {
+            let mut states = res.ext_g_states();
+            for (name, &id) in &self.states {
+                states.pair(Name(name.as_bytes()), id);
+            }
+        }
+        if !self.objects.is_empty() {
+            let mut objects = res.x_objects();
+            for (name, &id) in &self.objects {
+                objects.pair(Name(name.as_bytes()), id);
+            }
+        }
+        if !self.shadings.is_empty() {
+            let mut shadings = res.shadings();
+            for (name, &id) in &self.shadings {
+                shadings.pair(Name(name.as_bytes()), id);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FormKind {
+    Plain,
+    Isolated,
+}
+
 struct FormXObjEntry {
-    panel: bool,
-    fonts: BTreeMap<String, Ref>,
-    name: String,
+    kind: FormKind,
+    resources: Resources,
     obj_ref: Ref,
     bbox: Rect,
     stream: Vec<u8>,
-    shading_refs: Vec<(String, Ref)>,
-    children: Vec<(String, Ref)>,
 }
 
 struct ImageXObjEntry {
@@ -26,20 +68,17 @@ struct ImageXObjEntry {
 }
 
 struct ShadingEntry {
-    name: String,
     obj_ref: Ref,
     data: MeshShadingStream,
-    page_level: bool,
 }
 
 pub(super) struct PdfRenderCtx {
     pub(super) flate: Flate,
     pub(super) text: super::text::TextPlan,
-    pub(super) used_fonts: BTreeMap<String, Ref>,
+    pub(super) resources: Resources,
     pub(super) failure: Option<super::PdfError>,
     next_id: i32,
-    scopes: Vec<HashMap<String, Ref>>,
-    alpha_map: HashMap<(u32, u32), (String, Ref)>,
+    alpha_map: BTreeMap<(u32, u32), (String, Ref)>,
     xobjects: Vec<FormXObjEntry>,
     images: Vec<ImageXObjEntry>,
     shadings: Vec<ShadingEntry>,
@@ -53,10 +92,9 @@ impl PdfRenderCtx {
             next_id: first_dynamic_id,
             flate: Flate::new(),
             text: Default::default(),
-            used_fonts: BTreeMap::new(),
+            resources: Resources::default(),
             failure: None,
-            scopes: Vec::new(),
-            alpha_map: HashMap::new(),
+            alpha_map: BTreeMap::new(),
             xobjects: Vec::new(),
             images: Vec::new(),
             shadings: Vec::new(),
@@ -82,60 +120,26 @@ impl PdfRenderCtx {
     pub(super) fn paint_state(&mut self, fill: f32, stroke: f32) -> String {
         let bits = |a: f32| a.clamp(0., 1.).to_bits();
         let key = (bits(fill), bits(stroke));
-        if let Some((name, _)) = self.alpha_map.get(&key) {
-            return name.clone();
-        }
-        let name = format!("GS{}_{}", key.0, key.1);
-        let id = self.alloc_ref();
-        self.alpha_map.insert(key, (name.clone(), id));
+        let (name, id) = if let Some(state) = self.alpha_map.get(&key) {
+            state.clone()
+        } else {
+            let state = (format!("GS{}_{}", key.0, key.1), self.alloc_ref());
+            self.alpha_map.insert(key, state.clone());
+            state
+        };
+        self.resources.states.insert(name.clone(), id);
         name
     }
 
-    pub(super) fn begin_group(&mut self) {
-        self.scopes.push(HashMap::new());
-    }
-
-    pub(super) fn finish_group(&mut self, bbox: Rect, stream: Vec<u8>) -> String {
-        let children = self.scopes.pop().expect("balanced transparency group");
-        let name = self.register_xobject(bbox, stream, vec![]);
-        self.xobjects.last_mut().unwrap().children = children.into_iter().collect();
-        name
-    }
-
-    pub(super) fn panel_form(&mut self, bbox: Rect, draw: impl FnOnce(&mut Self) -> Vec<u8>) -> String {
-        let start = self.shadings.len();
-        self.begin_group();
-        let page_fonts = std::mem::take(&mut self.used_fonts);
-        let bytes = draw(self);
-        let name = self.finish_group(bbox, bytes);
-        let panel = self.xobjects.last_mut().unwrap();
-        // A translated panel is a plain form. Its internal groups already
-        // implement the requested transparency and blending semantics.
-        panel.panel = true;
-        panel.fonts = std::mem::replace(&mut self.used_fonts, page_fonts);
-        for sh in self.shadings[start..].iter_mut().filter(|s| s.page_level) {
-            panel.shading_refs.push((sh.name.clone(), sh.obj_ref));
-            sh.page_level = false;
-        }
-        name
-    }
-
-    pub(super) fn register_xobject(&mut self, bbox: Rect, stream: Vec<u8>, shading_refs: Vec<(String, Ref)>) -> String {
+    pub(super) fn form(&mut self, bbox: Rect, kind: FormKind, draw: impl FnOnce(&mut Content, &mut Self)) -> String {
+        let parent = std::mem::take(&mut self.resources);
+        let mut content = Content::new();
+        draw(&mut content, self);
+        let resources = std::mem::replace(&mut self.resources, parent);
         let name = format!("XO{}", self.xobjects.len());
         let obj_ref = self.alloc_ref();
-        if let Some(group) = self.scopes.last_mut() {
-            group.insert(name.clone(), obj_ref);
-        }
-        self.xobjects.push(FormXObjEntry {
-            panel: false,
-            fonts: BTreeMap::new(),
-            name: name.clone(),
-            obj_ref,
-            bbox,
-            stream,
-            shading_refs,
-            children: vec![],
-        });
+        self.resources.objects.insert(name.clone(), obj_ref);
+        self.xobjects.push(FormXObjEntry { kind, resources, obj_ref, bbox, stream: content.finish() });
         name
     }
 
@@ -154,17 +158,13 @@ impl PdfRenderCtx {
                 && i.rgb == rgb
                 && i.mask.as_ref().map_or_else(|| alpha.iter().all(|a| *a == 255), |(_, m)| m == alpha)
         }) {
-            if let Some(group) = self.scopes.last_mut() {
-                group.insert(im.name.clone(), im.obj_ref);
-            }
+            self.resources.objects.insert(im.name.clone(), im.obj_ref);
             return im.name.clone();
         }
         let name = format!("IM{}", self.images.len());
         let obj_ref = self.alloc_ref();
         let mask = alpha.iter().any(|a| *a != 255).then(|| (self.alloc_ref(), alpha.to_vec()));
-        if let Some(group) = self.scopes.last_mut() {
-            group.insert(name.clone(), obj_ref);
-        }
+        self.resources.objects.insert(name.clone(), obj_ref);
         self.images.push(ImageXObjEntry {
             interpolate,
             mask,
@@ -177,11 +177,12 @@ impl PdfRenderCtx {
         name
     }
 
-    pub(super) fn register_shading(&mut self, data: MeshShadingStream, page_level: bool) -> (String, Ref) {
+    pub(super) fn register_shading(&mut self, data: MeshShadingStream) -> String {
         let name = format!("SH{}", self.shadings.len());
         let obj_ref = self.alloc_ref();
-        self.shadings.push(ShadingEntry { name: name.clone(), obj_ref, data, page_level });
-        (name, obj_ref)
+        self.resources.shadings.insert(name.clone(), obj_ref);
+        self.shadings.push(ShadingEntry { obj_ref, data });
+        name
     }
 }
 
@@ -197,34 +198,7 @@ pub(super) fn write_page_resources(
     page.parent(pages_id);
     page.media_box(page_rect);
     page.contents(content_id);
-    let mut resources = page.resources();
-    if !ctx.used_fonts.is_empty() {
-        let mut fonts = resources.fonts();
-        for (name, id) in &ctx.used_fonts {
-            fonts.pair(Name(name.as_bytes()), *id);
-        }
-    }
-    {
-        let mut ext_gs = resources.ext_g_states();
-        for (name, gs_ref) in ctx.alpha_map.values() {
-            ext_gs.pair(Name(name.as_bytes()), *gs_ref);
-        }
-    }
-    if !ctx.xobjects.is_empty() || !ctx.images.is_empty() {
-        let mut xobjs = resources.x_objects();
-        for xo in &ctx.xobjects {
-            xobjs.pair(Name(xo.name.as_bytes()), xo.obj_ref);
-        }
-        for im in &ctx.images {
-            xobjs.pair(Name(im.name.as_bytes()), im.obj_ref);
-        }
-    }
-    if ctx.shadings.iter().any(|s| s.page_level) {
-        let mut shs = resources.shadings();
-        for sh in ctx.shadings.iter().filter(|s| s.page_level) {
-            shs.pair(Name(sh.name.as_bytes()), sh.obj_ref);
-        }
-    }
+    ctx.resources.write(page.resources());
 }
 
 pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &mut PdfRenderCtx) -> Result<(), super::PdfError> {
@@ -264,33 +238,10 @@ pub(super) fn write_pdf_indirect_objects(pdf: &mut Pdf, ctx: &mut PdfRenderCtx) 
         let mut form = pdf.form_xobject(xo.obj_ref, xo_z);
         form.filter(Filter::FlateDecode);
         form.bbox(xo.bbox);
-        if !xo.panel {
+        if xo.kind == FormKind::Isolated {
             form.group().transparency().isolated(true);
         }
-        let mut res = form.resources();
-        if !xo.fonts.is_empty() {
-            let mut fonts = res.fonts();
-            for (name, id) in &xo.fonts {
-                fonts.pair(Name(name.as_bytes()), *id);
-            }
-        }
-        if xo.panel || xo.shading_refs.is_empty() {
-            let mut objects = res.x_objects();
-            for (name, id) in &xo.children {
-                objects.pair(Name(name.as_bytes()), *id);
-            }
-            drop(objects);
-            let mut states = res.ext_g_states();
-            for (name, id) in ctx.alpha_map.values() {
-                states.pair(Name(name.as_bytes()), *id);
-            }
-        }
-        if !xo.shading_refs.is_empty() {
-            let mut shs = res.shadings();
-            for (name, sref) in &xo.shading_refs {
-                shs.pair(Name(name.as_bytes()), *sref);
-            }
-        }
+        xo.resources.write(form.resources());
     }
     Ok(())
 }

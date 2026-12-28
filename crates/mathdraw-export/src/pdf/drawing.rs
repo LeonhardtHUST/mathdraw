@@ -5,10 +5,10 @@ use mathdraw_core::{
     ColorRgba, LineCap, LineJoin, ProjectedRaster2D, ScreenTolerancePt, ShadingMode, StrokeStyle, TransparencyMode,
 };
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
-use pdf_writer::{Content, Name, Rect, Ref};
+use pdf_writer::{Content, Name, Rect};
 
 use super::mesh_shading::{encode_flat_stream_bits, encode_gouraud_stream_bits};
-use super::resources::PdfRenderCtx;
+use super::resources::{FormKind, PdfRenderCtx};
 
 /// Underpaint adjacent facets in a single mesh so subpixel antialiasing
 /// blends with the local surface color. Apply transparency only outside the form.
@@ -19,16 +19,11 @@ fn draw_triangles_stream(
     underpaint: bool,
     bevel_pt: f32,
     ctx: &mut PdfRenderCtx,
-    form: Option<&mut Vec<(String, Ref)>>,
 ) {
     let (ox, oy) = offset;
     if underpaint && tris.len() > 1 {
-        let sh =
-            ctx.register_shading(encode_flat_stream_bits(tris, ox as f64, oy as f64, ctx.coord_bits), form.is_none());
-        content.shading(Name(sh.0.as_bytes()));
-        if let Some(refs) = form {
-            refs.push(sh);
-        }
+        let data = encode_flat_stream_bits(tris, ox as f64, oy as f64, ctx.coord_bits);
+        content.shading(Name(ctx.register_shading(data).as_bytes()));
     }
     let use_bevel = bevel_pt > 0.0;
     if use_bevel {
@@ -270,10 +265,10 @@ pub(super) fn draw_filled_poly_stream(
         content.restore_state();
         return;
     }
-    let mut x_content = Content::new();
-    emit_solid_poly_tris(&mut x_content, &poly.tris, poly.color, 0.0, 0.0, ctx.anti_seam_bevel_pt);
     let bbox = Rect::new(0.0, 0.0, vp.0, vp.1);
-    let x_name = ctx.register_xobject(bbox, x_content.finish(), Vec::new());
+    let x_name = ctx.form(bbox, FormKind::Isolated, |group, ctx| {
+        emit_solid_poly_tris(group, &poly.tris, poly.color, 0.0, 0.0, ctx.anti_seam_bevel_pt);
+    });
 
     content.save_state();
     content.set_parameters(Name(gs.as_bytes()));
@@ -285,15 +280,24 @@ pub(super) fn draw_filled_poly_stream(
 fn clip_vertices(c: &ClipContour2D, grid: &PathGrid) -> Vec<DVec2> {
     let error = 0.5 / ScreenTolerancePt::PDF_PATH_GRID_PER_PT;
     let ring = mathdraw_core::geometry::polyline::simplify_ring(c.points.clone(), error);
-    let mut points: Vec<_> = ring.into_iter().map(|p| grid.point(p)).collect();
+    // A thin polygon can lie within half a grid step of its diagonal and
+    // still span distinct grid cells. Only the grid determines collapse.
+    let vertices = if ring.len() < 3 { &c.points } else { &ring };
+    let mut points: Vec<_> = vertices.iter().map(|&p| grid.point(p)).collect();
     points.dedup();
     if points.first() == points.last() {
         points.pop();
     }
+    if let [a, b, rest @ ..] = points.as_slice() {
+        let delta = *b - *a;
+        if rest.iter().all(|p| delta.perp_dot(*p - *a) == 0.) {
+            points.clear();
+        }
+    }
     points
 }
 
-fn contour_path(content: &mut Content, contours: &[ClipContour2D], grid: &PathGrid) {
+fn contour_path(content: &mut Content, contours: &[ClipContour2D], grid: &PathGrid) -> bool {
     let mut has_path = false;
     for contour in contours {
         let pts = clip_vertices(contour, grid);
@@ -307,18 +311,20 @@ fn contour_path(content: &mut Content, contours: &[ClipContour2D], grid: &PathGr
         content.close_path();
         has_path = true;
     }
-    // A collapsed clip must have empty coverage.
-    if !has_path {
-        content.rect(0., 0., 0., 0.);
-    }
+    has_path
 }
 
-pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) {
+pub(super) fn emit_clip_contours_pdf(content: &mut Content, contours: &[ClipContour2D], ox: f32, oy: f32) -> bool {
     let grid = PathGrid::begin(content, ox, oy);
-    contour_path(content, contours, &grid);
+    let nonempty = contour_path(content, contours, &grid);
+    if !nonempty {
+        // A collapsed clip must have empty coverage for subsequent strokes too.
+        content.rect(0., 0., 0., 0.);
+    }
     content.clip_even_odd();
     content.end_path();
     grid.end(content);
+    nonempty
 }
 
 #[derive(Clone, Copy)]
@@ -340,22 +346,35 @@ fn form_bounds(points: impl Iterator<Item = DVec2>, vp: (f32, f32), bevel: f32) 
     Rect::new(a.x, a.y, b.x, b.y)
 }
 
+// The outer silhouette belongs to the layer, not to every shading inside
+// it. Keep it outside the form so a reader can rasterize that mask once.
 fn draw_gouraud_layer(
     content: &mut Content,
     layer: GouraudLayer,
-    offset: (f32, f32),
+    frame: PdfPanelFrame,
+    kind: FormKind,
     ctx: &mut PdfRenderCtx,
-    mut form: Option<&mut Vec<(String, Ref)>>,
 ) {
-    let (ox, oy) = offset;
-    let origin = DVec2::new(f64::from(ox), f64::from(oy));
+    let PdfPanelFrame { ox, oy, vp } = frame;
+    let solid = matches!(layer.regions.as_slice(), [r] if matches!(r.paint, GouraudPaint::Solid(_)));
     content.save_state();
-    // A uniform layer needs only the silhouette. Otherwise keep the outer
-    // clip in force while painting each region once, in coverage order.
-    let single = matches!(layer.regions.as_slice(), [r] if matches!(r.paint, GouraudPaint::Solid(_)));
-    if !single {
-        emit_clip_contours_pdf(content, &layer.clip, ox, oy);
+    if solid || emit_clip_contours_pdf(content, &layer.clip, ox, oy) {
+        if kind == FormKind::Isolated || layer.regions.len() > 1 {
+            let r = form_bounds(layer.clip.iter().flat_map(|ring| ring.points.iter().copied()), vp, 0.);
+            let bbox = Rect::new(r.x1 + ox, r.y1 + oy, r.x2 + ox, r.y2 + oy);
+            let name = ctx.form(bbox, kind, |form, ctx| paint_regions(form, layer, frame, ctx));
+            content.x_object(Name(name.as_bytes()));
+        } else {
+            paint_regions(content, layer, frame, ctx);
+        }
     }
+    content.restore_state();
+}
+
+fn paint_regions(content: &mut Content, layer: GouraudLayer, frame: PdfPanelFrame, ctx: &mut PdfRenderCtx) {
+    let PdfPanelFrame { ox, oy, .. } = frame;
+    let origin = DVec2::new(f64::from(ox), f64::from(oy));
+    let single = layer.regions.len() == 1;
     for (i, region) in layer.regions.into_iter().enumerate() {
         content.save_state();
         match region.paint {
@@ -367,21 +386,14 @@ fn draw_gouraud_layer(
                 contour_path(content, rings, &grid);
                 content.fill_even_odd();
             }
-            GouraudPaint::Mesh(mesh) => {
-                if i != 0 {
-                    emit_clip_contours_pdf(content, &region.clip, ox, oy);
-                }
+            GouraudPaint::Mesh(mesh) if i == 0 || emit_clip_contours_pdf(content, &region.clip, ox, oy) => {
                 let data = encode_gouraud_stream_bits(&mesh, origin, ctx.coord_bits);
-                let (name, id) = ctx.register_shading(data, form.is_none());
-                content.shading(Name(name.as_bytes()));
-                if let Some(refs) = &mut form {
-                    refs.push((name, id));
-                }
+                content.shading(Name(ctx.register_shading(data).as_bytes()));
             }
+            GouraudPaint::Mesh(_) => {}
         }
         content.restore_state();
     }
-    content.restore_state();
 }
 
 fn shading_layers(
@@ -413,21 +425,14 @@ pub(super) fn emit_gouraud(
     content.save_state();
     content.set_parameters(Name(gs.as_bytes()));
     let per_facet = mode == TransparencyMode::PerFacet && alpha < 1.;
-    if alpha < 1. {
+    let (frame, kind) = if alpha < 1. {
         content.transform([1., 0., 0., 1., ox, oy]);
-    }
+        (PdfPanelFrame { ox: 0., oy: 0., vp }, FormKind::Isolated)
+    } else {
+        (frame, FormKind::Plain)
+    };
     for layer in shading_layers(tris, per_facet, vp, ctx) {
-        if alpha >= 1. {
-            draw_gouraud_layer(content, layer, (ox, oy), ctx, None);
-            continue;
-        }
-        // Apply opacity to the complete surface, including the base, once.
-        let mut form = Content::new();
-        let mut refs = Vec::new();
-        let bbox = form_bounds(layer.clip.iter().flat_map(|ring| ring.points.iter().copied()), vp, 0.);
-        draw_gouraud_layer(&mut form, layer, (0., 0.), ctx, Some(&mut refs));
-        let name = ctx.register_xobject(bbox, form.finish(), refs);
-        content.x_object(Name(name.as_bytes()));
+        draw_gouraud_layer(content, layer, frame, kind, ctx);
     }
     content.restore_state();
 }
@@ -453,13 +458,12 @@ pub(super) fn emit_sheet_tris(
     let is_opaque = alpha >= 1.0;
     let gs = ctx.gs_name_for(alpha);
     if mat.transparency == TransparencyMode::PerSheetGroup && !is_opaque {
-        let mut x_content = Content::new();
         let underpaint = ctx.anti_seam_bevel_pt > 0.0;
         let bevel = if mat.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
-        let mut refs = Vec::new();
-        draw_triangles_stream(&mut x_content, tris, (0., 0.), underpaint, bevel, ctx, Some(&mut refs));
         let bbox = form_bounds(tris.iter().flat_map(|t| t.p), vp, bevel);
-        let x_name = ctx.register_xobject(bbox, x_content.finish(), refs);
+        let x_name = ctx.form(bbox, FormKind::Isolated, |group, ctx| {
+            draw_triangles_stream(group, tris, (0., 0.), underpaint, bevel, ctx);
+        });
 
         page_content.save_state();
         page_content.set_parameters(Name(gs.as_bytes()));
@@ -473,7 +477,7 @@ pub(super) fn emit_sheet_tris(
     let bevel = if is_opaque && mat.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
     page_content.save_state();
     page_content.set_parameters(Name(gs.as_bytes()));
-    draw_triangles_stream(page_content, tris, (ox, oy), underpaint, bevel, ctx, None);
+    draw_triangles_stream(page_content, tris, (ox, oy), underpaint, bevel, ctx);
     page_content.restore_state();
 }
 
@@ -508,24 +512,25 @@ pub(super) fn draw_colored_curve_segment(
 }
 
 pub(super) fn whole_object(mesh: &ProjectedMesh2D, vp: (f32, f32), ctx: &mut PdfRenderCtx) -> String {
-    let mut content = Content::new();
-    let mut refs = Vec::new();
-    for tris in [&mesh.back_tris, &mesh.front_tris] {
-        if tris.is_empty() {
-            continue;
-        }
-        if mesh.material.shading == ShadingMode::Gouraud {
-            for layer in shading_layers(tris, false, vp, ctx) {
-                draw_gouraud_layer(&mut content, layer, (0., 0.), ctx, Some(&mut refs));
-            }
-        } else {
-            let underpaint = ctx.anti_seam_bevel_pt > 0.0;
-            let bevel = if mesh.material.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
-            draw_triangles_stream(&mut content, tris, (0., 0.), underpaint, bevel, ctx, Some(&mut refs));
-        }
-    }
     let points = mesh.back_tris.iter().chain(&mesh.front_tris).flat_map(|t| t.p);
-    ctx.register_xobject(form_bounds(points, vp, ctx.anti_seam_bevel_pt), content.finish(), refs)
+    let bbox = form_bounds(points, vp, ctx.anti_seam_bevel_pt);
+    let frame = PdfPanelFrame { ox: 0., oy: 0., vp };
+    ctx.form(bbox, FormKind::Isolated, |content, ctx| {
+        for tris in [&mesh.back_tris, &mesh.front_tris] {
+            if tris.is_empty() {
+                continue;
+            }
+            if mesh.material.shading == ShadingMode::Gouraud {
+                for layer in shading_layers(tris, false, vp, ctx) {
+                    draw_gouraud_layer(content, layer, frame, FormKind::Plain, ctx);
+                }
+            } else {
+                let underpaint = ctx.anti_seam_bevel_pt > 0.0;
+                let bevel = if mesh.material.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
+                draw_triangles_stream(content, tris, (0., 0.), underpaint, bevel, ctx);
+            }
+        }
+    })
 }
 
 pub(super) fn draw_wrapped_raster_stream(
@@ -564,6 +569,18 @@ pub(super) fn draw_wrapped_raster_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ring_that_spans_one_grid_cell_keeps_its_four_corners() {
+        let grid = PathGrid::begin(&mut Content::new(), 0., 0.);
+        let ring = ClipContour2D {
+            points: vec![DVec2::ZERO, DVec2::new(0.0004, 0.), DVec2::new(0.0004, 0.0003), DVec2::new(0., 0.0003)],
+        };
+        let vertices = clip_vertices(&ring, &grid);
+        for p in [DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y] {
+            assert!(vertices.contains(&p), "missing grid corner {p} in {vertices:?}");
+        }
+    }
 
     #[test]
     fn a_densely_sampled_circle_keeps_its_silhouette() {

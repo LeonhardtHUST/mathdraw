@@ -1,4 +1,4 @@
-"""Study axis-aligned gaps in the W* paths of MathDraw 1fb2e76. Never rewrites a page."""
+"""Study axis-aligned gaps in MathDraw's W* paths without rewriting a page."""
 import base64
 from functools import reduce
 from itertools import accumulate
@@ -10,7 +10,7 @@ import sys
 
 GRID = 2048
 START = b"0.00048828125 0 0 0.00048828125 0 0 cm\n"
-END = re.compile(rb"W\*\nn\n2048 0 0 2048 0 0 cm\n(q\n)?/SH\d+ sh\b")
+END = re.compile(rb"W\*\nn\n2048 0 0 2048 0 0 cm\n(?:(q\n)?/SH\d+ sh|(/XO\d+) Do)\b")
 
 
 def union(a, b):
@@ -42,14 +42,28 @@ def bounds(path):
 
 
 def masks(objects):
+    # MathDraw allocates distinct form names across a page. Solid-only
+    # layers also have silhouettes, but consume no Type 4 stream.
+    shaded_forms = set()
+    for obj in objects.values():
+        desc = obj.get("stream", {}).get("dict", obj.get("value"))
+        if not isinstance(desc, dict):
+            continue
+        for name, ref in desc.get("/Resources", {}).get("/XObject", {}).items():
+            form = objects["obj:" + ref]["stream"]["dict"]
+            if form.get("/Resources", {}).get("/Shading"):
+                shaded_forms.add(name.encode("ascii"))
     for obj in objects.values():
         stream = obj.get("stream")
         if not stream or "/ShadingType" in stream["dict"]:
             continue
         commands = base64.b64decode(stream["data"])
         for match in END.finditer(commands):
+            if match[2] and match[2] not in shaded_forms:
+                continue
             start = commands.rindex(START, 0, match.start()) + len(START)
-            yield bool(match[1]), bounds(commands[start:match.start()])
+            # A multi-paint form inherits the outer silhouette for its base.
+            yield bool(match[1] or match[2]), bounds(commands[start:match.start()])
 
 
 def savings(boxes):

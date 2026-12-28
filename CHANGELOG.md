@@ -4,6 +4,19 @@ All notable changes to **MathDraw** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://www.google.com/search?q=https%3A%2F%2Fkeepachangelog.com%2Fen%2F1.1.0%2F), and this project adheres to [Semantic Versioning](https://www.google.com/search?q=https%3A%2F%2Fsemver.org%2Fspec%2Fv2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
+- Refine the mesh used for edge sampling where neighbouring outlines or steep colour changes require it. Write coincident sampling and surface triangles once and omit shading resources for clips that collapse on the output grid.
+- The reviewed compendium contains 132 pages and 101 bookmarks and occupies 41,812,395 bytes, 13.76% less than the previous 132-page build. With the same contents as the 119-page release compendium, it is 39.60% smaller. [Architecture and performance record](docs/ARCHITECTURE.md#性能基线)
+
+### Fixed
+
+- Preserve narrow rings that still cover an area after PDF coordinate quantization. Regression checks cover empty clips, thin rings, edge colours, and overlapping translucent surfaces.
+- Reduce redraw work on the sphere-eversion frame `s35`. Five-run median draw time at 1,976 pixels went from 559.26 to 358.95 ms in MuPDF and from 678.23 to 291.86 ms in PDFium, against the previous build. [Measurement scope](docs/ARCHITECTURE.md#性能基线)
+
 ## \[0.1.0\] - 2026-12-25
 
 Initial public open-source release under **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**.

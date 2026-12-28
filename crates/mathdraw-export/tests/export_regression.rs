@@ -1,14 +1,8 @@
+mod pdf;
 use glam::DVec3 as P;
 use mathdraw_core::*;
 use mathdraw_export::{write_vector_pdf, write_vector_svg, ViewportPanel};
-
-fn page_ops(pdf: &[u8]) -> String {
-    use std::io::Read;
-    let start = pdf.windows(8).rposition(|s| s == b"\nstream\n").unwrap() + 8;
-    let mut content = String::new();
-    flate2::read::ZlibDecoder::new(&pdf[start..]).read_to_string(&mut content).unwrap();
-    content
-}
+use pdf::{content, page_ops};
 
 fn check_sphere_opacity(ops: &str, coverings: usize) {
     let half = format!("/GS{0}_{0} gs", 0.5_f32.to_bits());
@@ -254,7 +248,12 @@ fn raster_keeps_alpha_in_both_exports() {
     assert!(svg.contains(r#"<g opacity="0.25">"#));
     let txt = String::from_utf8_lossy(&pdf);
     assert!(txt.contains("/ca 0.25"));
-    assert_eq!(txt.matches("/IM0 ").count(), 2);
+    // The image belongs to the isolated group, which draws it twice. The
+    // page only needs the form, not a duplicate entry for its child.
+    assert_eq!(txt.matches("/IM0 ").count(), 1);
+    let inner = content(&pdf, "/XO0");
+    assert_eq!(inner.matches("/IM0 Do").count(), 2);
+    assert_eq!(page_ops(&pdf).matches("/XO0 Do").count(), 1);
     assert_eq!(txt.matches("/Subtype /Image").count(), 2);
 }
 
@@ -423,7 +422,6 @@ fn hidden_dash_phase_survives_glass_layer_changes_and_color_samples() {
 
 #[test]
 fn translucent_color_samples_share_one_stroke_opacity() {
-    use std::io::Read;
     let mut s = test_sphere_scene();
     s.meshes.clear();
     let red = ColorRgba::rgb(1., 0., 0.);
@@ -443,22 +441,14 @@ fn translucent_color_samples_share_one_stroke_opacity() {
     assert_eq!(svg.matches(r#"stroke-opacity="1""#).count(), 2);
     assert!(!svg.contains(r#"stroke-opacity="0.5""#));
     let pdf = write_vector_pdf(200., 200., &ps, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
-    let streams = pdf
-        .windows(8)
-        .enumerate()
-        .filter(|(_, w)| *w == b"\nstream\n")
-        .map(|(i, _)| {
-            let mut text = String::new();
-            flate2::read::ZlibDecoder::new(&pdf[i + 8..]).read_to_string(&mut text).unwrap();
-            text
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(streams.len(), 2);
+    let form = content(&pdf, "/XO0");
+    let page = page_ops(&pdf);
+    assert_eq!(String::from_utf8_lossy(&pdf).matches("/Subtype /Form").count(), 1);
     let half = format!("/GS{0}_{0} gs", 0.5_f32.to_bits());
-    assert!(!streams[0].contains(&half));
-    assert_eq!(streams[0].matches(" RG").count(), 2);
-    assert_eq!(streams[1].matches(&half).count(), 1);
-    assert_eq!(streams[1].matches(" Do").count(), 1);
+    assert!(!form.contains(&half));
+    assert_eq!(form.matches(" RG").count(), 2);
+    assert_eq!(page.matches(&half).count(), 1);
+    assert_eq!(page.matches(" Do").count(), 1);
 }
 
 #[test]

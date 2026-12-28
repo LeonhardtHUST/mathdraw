@@ -1,4 +1,5 @@
 //! Production PDF Type 4 readback and opaque coverage merging tests.
+mod pdf;
 use flate2::read::ZlibDecoder;
 use glam::{DVec2, DVec3};
 use mathdraw_core::scene::{ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D};
@@ -7,6 +8,7 @@ use mathdraw_core::{
     ShadingMode, StrokeStyle, TransparencyMode, TuningSpec,
 };
 use mathdraw_export::{write_vector_pdf_with_options, CoordBits, PdfExportOptions, PdfTextMode, ViewportPanel};
+use pdf::{content, find_subslice, page_ops};
 use std::io::Read;
 
 struct DecodedShading {
@@ -33,10 +35,6 @@ fn parse_decode_xy(dict: &str) -> Option<[f64; 4]> {
     } else {
         None
     }
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack[from..].windows(needle.len()).position(|w| w == needle).map(|p| p + from)
 }
 
 fn read_be_uint(bytes: &[u8]) -> u64 {
@@ -452,12 +450,89 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
     write_pdf_file(&out.join("disc_bits32.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits32 });
 }
 
-fn page_ops(pdf: &[u8]) -> String {
-    let page = find_subslice(pdf, b"\n4 0 obj\n", 0).unwrap();
-    let stream = find_subslice(pdf, b"stream\n", page).unwrap() + b"stream\n".len();
-    let mut ops = String::new();
-    ZlibDecoder::new(&pdf[stream..]).read_to_string(&mut ops).unwrap();
-    ops
+// Inspect paints in execution order, including the layer's local clips.
+fn paint_ops(pdf: &[u8]) -> String {
+    let mut result = String::new();
+    for line in page_ops(pdf).lines() {
+        if let Some(name) = line.strip_suffix(" Do") {
+            result.push_str(&content(pdf, name));
+        } else {
+            result.push_str(line);
+        }
+        result.push('\n');
+    }
+    result
+}
+
+#[test]
+fn a_shared_silhouette_is_applied_to_one_call_per_layer() {
+    for alpha in [1., 0.5] {
+        let mut tris = make_disc_tris(50., 50., 45., 12, ColorRgba::rgb(0., 0., 0.));
+        for (i, tri) in tris.iter_mut().enumerate() {
+            tri.vertex_colors = [0.1, 0.5, 0.9].map(|r| ColorRgba::new(r, i as f32 / 12., 0.2, alpha));
+        }
+        let scene = make_scene(vec![base_projected_mesh(tris, ShadingMode::Gouraud, alpha)], 100., 100.);
+        let panel = ViewportPanel { offset_x_pt: 12., offset_y_pt: 8., scene: &scene };
+        let (pdf, _) = mathdraw_export::write_vector_pdf(130., 120., &[panel], PdfTextMode::PdfOutlines).unwrap();
+        let page = page_ops(&pdf);
+        let (outer, body) = page.split_once("W*\nn\n").expect("missing layer silhouette");
+        assert_eq!(outer.matches(" l\n").count(), 11);
+        assert_eq!(body.matches(" Do").count(), 1, "the silhouette should clip just one form");
+        assert!(!body.contains(" sh"));
+        let inner = content(&pdf, "/XO0");
+        assert_eq!(inner.matches(" sh").count(), 12);
+        assert_eq!(inner.matches("W*\nn\n").count(), 11);
+        assert_eq!(String::from_utf8_lossy(&pdf).matches("/S /Transparency").count(), usize::from(alpha < 1.));
+    }
+}
+
+#[test]
+fn the_surface_replaces_the_domain_face_with_the_same_corners() {
+    let p = [DVec2::new(20., 10.), DVec2::new(60., 10.), DVec2::new(40., 30.)];
+    let colors = [0.2, 0.6, 0.8].map(|r| ColorRgba::rgb(r, 0.4, 0.2));
+    let tri = ProjectedTri2D::from_display(p, colors);
+    let scene = make_scene(vec![base_projected_mesh(vec![tri], ShadingMode::Gouraud, 1.)], 100., 100.);
+    let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
+    for bits in [CoordBits::Bits16, CoordBits::Bits24, CoordBits::Bits32] {
+        let opts = PdfExportOptions { coord_bits: bits };
+        let (pdf, _) =
+            write_vector_pdf_with_options(100., 100., std::slice::from_ref(&panel), PdfTextMode::PdfOutlines, opts)
+                .unwrap();
+        let shadings = extract_type4_shadings(&pdf);
+        assert_eq!(shadings.len(), 1);
+        let mesh = &shadings[0];
+        let (surface, fill) = mesh.verts.as_chunks::<3>().0.split_last().unwrap();
+        assert_eq!(fill.len(), 7, "the full window and its one real face must occur once");
+        for (q, c) in p.into_iter().zip(colors) {
+            let matches = |&(x, y, rgb): &Vertex| {
+                let (a, b) = reconstruct_xy(mesh, x, y);
+                DVec2::new(a, b).distance(q) < 0.002 && rgb == c.rgb8()
+            };
+            assert!(surface.iter().any(matches), "missing surface vertex at {q}");
+        }
+        let points = |tri: &[Vertex; 3]| {
+            let mut xy = tri.map(|(x, y, _)| (x, y));
+            xy.sort_unstable();
+            xy
+        };
+        assert!(!fill.iter().any(|f| points(f) == points(surface)), "the same triangle was shaded twice at {bits:?}");
+    }
+}
+
+#[test]
+fn an_empty_quantized_clip_has_no_shading_resource() {
+    let p = DVec2::new;
+    let colors = [0.1, 0.8, 0.4].map(|r| ColorRgba::rgb(r, 0.4, 0.2));
+    let ground = ProjectedTri2D::from_display([p(0., 0.), p(100., 0.), p(0., 100.)], colors);
+    for (width, count) in [(0.0001, 1), (0.001, 2)] {
+        let stripe = ProjectedTri2D::from_display([p(5., 5.), p(5. + width, 5.), p(5., 25.)], colors);
+        let mesh = base_projected_mesh(vec![ground.clone(), stripe], ShadingMode::Gouraud, 1.);
+        let scene = make_scene(vec![mesh], 100., 100.);
+        let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
+        let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
+        assert_eq!(extract_type4_shadings(&pdf).len(), count, "stripe width {width}");
+        assert_eq!(paint_ops(&pdf).matches(" sh").count(), count);
+    }
 }
 
 #[test]
@@ -480,7 +555,7 @@ fn occluding_front_faces_have_a_separate_antialiased_clip() {
         let scene = make_scene(meshes, 200., 200.);
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(200., 200., &[panel], PdfTextMode::PdfOutlines).unwrap();
-        let ops = page_ops(&pdf);
+        let ops = paint_ops(&pdf);
         assert_eq!(ops.matches("W*\nn\n").count(), 2, "one outer clip and one internal boundary: {ops}");
         let (background, foreground) = ops.split_once("/SH0 sh").unwrap();
         let grid = mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT as i64;
@@ -535,7 +610,7 @@ fn creases_split_even_without_area_overlap_in_meshes_and_raw_overlays() {
     for scene in [&mesh, &overlay] {
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
-        let ops = page_ops(&pdf);
+        let ops = paint_ops(&pdf);
         assert_eq!(ops.matches("W*\nn\n").count(), 2, "missing cap or wall clip");
         let data = extract_type4_shadings(&pdf);
         assert_eq!(data.len(), 2);
@@ -567,7 +642,7 @@ fn partial_shared_edge_compares_both_interpolated_endpoint_colours() {
         let scene = make_scene(vec![mesh], 100., 100.);
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
-        assert_eq!(page_ops(&pdf).matches("W*\nn\n").count(), clips, "endpoint colours {a} and {b}");
+        assert_eq!(paint_ops(&pdf).matches("W*\nn\n").count(), clips, "endpoint colours {a} and {b}");
     }
 }
 
@@ -585,7 +660,7 @@ fn a_colour_fan_never_replays_the_other_sectors() {
         let scene = make_scene(vec![mesh], 100., 100.);
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
-        let ops = page_ops(&pdf);
+        let ops = paint_ops(&pdf);
         let meshes = extract_type4_shadings(&pdf);
         let mut reads = vec![0; meshes.len()];
         for line in ops.lines().filter(|line| line.ends_with(" sh")) {
@@ -637,7 +712,7 @@ fn a_constant_field_keeps_the_outline_without_encoding_an_invisible_mesh() {
     let scene = make_scene(vec![base_projected_mesh(vec![tri], ShadingMode::Gouraud, 1.)], 100., 100.);
     let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
     let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
-    let ops = page_ops(&pdf);
+    let ops = paint_ops(&pdf);
     assert!(extract_type4_shadings(&pdf).is_empty());
     assert_eq!(ops.matches("1 0 0 rg").count(), 1);
     assert_eq!(ops.matches("f*").count(), 1);
@@ -665,7 +740,7 @@ fn closely_spaced_solid_islands_keep_their_gaps_in_one_fill() {
     let scene = make_scene(vec![base_projected_mesh(tris, ShadingMode::Gouraud, 1.)], 100., 100.);
     let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene };
     let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
-    let ops = page_ops(&pdf);
+    let ops = paint_ops(&pdf);
     let rings: Vec<_> = ops
         .split("1 0 0 rg\n")
         .skip(1)

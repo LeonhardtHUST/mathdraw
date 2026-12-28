@@ -2,11 +2,25 @@
 //! colour at a point. Complete the field over the whole sampling domain
 //! so that coverage never depends on whether that point hit a surface.
 use super::{edge_colors, mix, order, ClipContour2D, ColorRgba, ProjectedTri2D, RenderError};
-use glam::DVec2;
+use crate::tolerance::ScreenTolerancePt;
+use glam::{DVec2, DVec3};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::HashMap;
 
 type Colours = [ColorRgba; 2];
+
+// The normal derivative of an affine colour field is constant. Compare
+// the opposite colour to the edge's linear extension at its orthogonal
+// projection. Do not clamp t: the foot can lie beyond either endpoint.
+fn can_extend_linearly(p: [DVec2; 3], rgb: [ColorRgba; 3], side: usize) -> bool {
+    let [i, j, k] = [side, (side + 1) % 3, (side + 2) % 3];
+    let (edge, arm) = (p[j] - p[i], p[k] - p[i]);
+    let height = edge.perp_dot(arm).abs() / edge.length();
+    let t = arm.dot(edge) / edge.length_squared();
+    let colors = rgb.map(|c| DVec3::from_array(c.rgb8().map(f64::from)));
+    let change = (colors[k] - colors[i].lerp(colors[j], t)).abs().max_element();
+    change <= height * ScreenTolerancePt::RIM_SLOPE_RGB8_PER_PT
+}
 
 pub(super) struct Domain([DVec2; 4]);
 
@@ -109,14 +123,22 @@ impl Boundary {
         let p = ids.map(|i| self.points[i]);
         let mut rgb = ids.map(|i| self.rgb[i]);
         let sides = [0, 1, 2].map(|i| self.outside.get(&[ids[i], ids[(i + 1) % 3]]).copied());
-        let Some(side) = sides.iter().position(Option::is_some) else {
+        let mut contacts = sides.into_iter().enumerate().filter_map(|(i, edge)| edge.map(|pair| (i, pair)));
+        let first = contacts.next();
+        let single = first.filter(|_| contacts.next().is_none());
+        // A single rim fixes two endpoint colours, leaving the opposite
+        // vertex free to retain the colour of its own boundary.
+        if let Some((i, [x, y])) = single {
+            rgb[i] = x;
+            rgb[(i + 1) % 3] = y;
+        }
+        if first.is_none() || single.is_some_and(|(i, _)| can_extend_linearly(p, rgb, i)) {
             fill.push(ProjectedTri2D::from_display(p, rgb));
             return;
-        };
+        }
 
+        // A steep transition or competing edges need their own samples.
         // The incenter partitions a contact along its angle bisectors.
-        // Project it onto each contributing edge. A sole edge owns the
-        // centre, but never overwrites the opposite vertex's colour.
         let [a, b, c] = p;
         let [u, v, w] = [b.distance(c), c.distance(a), a.distance(b)];
         let centre = (u * a + v * b + w * c) / (u + v + w);
@@ -125,14 +147,7 @@ impl Boundary {
             let t = (centre - p[i]).dot(edge) / edge.length_squared();
             mix(x, y, t.clamp(0., 1.) as f32)
         };
-        let shared = if sides.iter().flatten().count() == 1 {
-            let colours = sides[side].unwrap();
-            rgb[side] = colours[0];
-            rgb[(side + 1) % 3] = colours[1];
-            Some(project(side, colours))
-        } else {
-            None
-        };
+        let shared = single.map(|(side, pair)| project(side, pair));
         for i in 0..3 {
             let j = (i + 1) % 3;
             let [x, y] = sides[i].unwrap_or([rgb[i], rgb[j]]);

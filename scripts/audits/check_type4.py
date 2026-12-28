@@ -14,9 +14,9 @@ import tempfile
 
 import numpy as np
 
+import type4_outline as outline
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "smooth_Type4_outline"))
-import verify as outline
 
 
 REVIEW = ROOT / "review"
@@ -61,7 +61,7 @@ def check_crossing(mu, pdf, tmp):
 def check_cones(mu, pdf, tmp):
     # Losing one pixel of a dark rim barely changes a whole-panel average.
     # Exclude antialiased edge samples from the foreground/background test.
-    crop = outline.CROPS["stress"]["cones"]
+    crop = outline.CONE_CROP
     old = outline.render(mu, outline.ACCEPTED / "stress.pdf", tmp / "cones-ref.png", crop).min(axis=2)
     new = outline.render(mu, pdf, tmp / "cones.png", crop).min(axis=2)
     missing = int(((old < 90) & (new > 230)).sum())
@@ -137,7 +137,7 @@ def check_pdf(pdf, old):
     # Each field is painted exactly once on these single-use pages.
     single_use = streams == work["type4"] > 0 and work["calls"] == streams and work["max_calls"] == 1
     within_size = size * 100 <= old * 106
-    return {"before_bytes": old, "bytes": size, **work, "images": images,
+    return {"before_bytes": old, "bytes": size, "change_bytes": size - old, **work, "images": images,
             "single_use": single_use, "within_size": within_size, "pass": single_use and not images and within_size}
 
 
@@ -252,17 +252,23 @@ def triptych_pages(pdf, tmp):
     ref, = data["pages"][0]["contents"]
     page = objects["obj:" + ref]["stream"]
     ops = base64.b64decode(page["data"])
-    colours, actual, expected = [], [], []
+    resources = objects["obj:" + data["pages"][0]["object"]]["value"]["/Resources"]
+    colours, forms, expected = [], [], []
     for panel in re.finditer(rb"(?m)^\d+ 14 300 340 re\nW\nn\n", ops):
         ink = saved_group(ops[panel.end():])
-        outer, clip, _ = ink.partition(b"W*\nn\n")
-        if not clip or b" sh\n" not in ink:
-            raise ValueError("Missing clipped gradient in triptych")
+        outer, clip, body = ink.partition(b"W*\nn\n")
+        calls = re.findall(rb"(/\w+) Do\b", body)
+        if not clip or len(calls) != 1 or b" sh\n" in body:
+            raise ValueError("Expected one clipped surface form in each panel")
+        ref = resources["/XObject"][calls[0].decode("ascii")]
+        form = objects["obj:" + ref]["stream"]
+        if form["dict"].get("/Subtype") != "/Form" or b" sh\n" not in base64.b64decode(form["data"]):
+            raise ValueError("Missing gradients inside surface form")
+        forms.append(form)
         start = b"q\n" + panel[0]
         colours.append(start + ink + b"Q\n")
-        actual.append(start + re.sub(rb"[\d.]+ [\d.]+ [\d.]+ rg\n", b"0 g\n", ink) + b"Q\n")
         expected.append(start + outer + b"0 g\nf*\nQ\nQ\nQ\n")
-    if len(actual) != 3:
+    if len(forms) != 3:
         raise ValueError("Expected the Costa, Hopf and Boy panels")
 
     def write(name, contents):
@@ -275,7 +281,10 @@ def triptych_pages(pdf, tmp):
 
     original = write("colours", colours)
     blacken_shadings(objects)
-    return original, write("ink", actual), write("silhouette", expected)
+    for form in forms:
+        ink = re.sub(rb"[\d.]+ [\d.]+ [\d.]+ rg\n", b"0 g\n", base64.b64decode(form["data"]))
+        form["data"] = base64.b64encode(ink).decode("ascii")
+    return original, write("ink", colours), write("silhouette", expected)
 
 
 def check_triptych_coverage(mu, ink, silhouette, tmp):
@@ -379,15 +388,16 @@ def compare_stress(baseline, out):
     increased = []
     with (out / "size-report.tsv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-        writer.writerow(["pdf", "before_bytes", "after_bytes", "before_type4", "after_type4", "change_pct"])
+        writer.writerow(["pdf", "before_bytes", "after_bytes", "before_type4", "after_type4",
+                         "change_bytes", "change_pct"])
         for name, a, sa in sources:
             b, sb, _ = pdf_stats(REVIEW / "stress/full" / name)
             totals += [a, b, sa, sb]
-            writer.writerow([name, a, b, sa, sb, f"{(b / a - 1) * 100:.2f}"])
+            writer.writerow([name, a, b, sa, sb, b - a, f"{(b / a - 1) * 100:.2f}"])
             if b * 100 > a * 106:
                 increased.append(name)
         a, b, sa, sb = map(int, totals)
-        writer.writerow(["TOTAL", a, b, sa, sb, f"{(b / a - 1) * 100:.2f}"])
+        writer.writerow(["TOTAL", a, b, sa, sb, b - a, f"{(b / a - 1) * 100:.2f}"])
     return {"count": len(sources), "before_bytes": a, "bytes": b, "before_type4": sa,
             "type4": sb, "over_6_percent": increased, "pass": not increased}
 

@@ -165,11 +165,13 @@ cargo build --release --workspace --locked
 cabal run --offline exe:quickstart-2d-demo
 ```
 
-如需一次性生成带完整书签的全部 7 大分组审阅合册 `review/mathdraw_demos.pdf`：
+下列命令生成七组示例的带书签合册 `review/mathdraw_demos.pdf`，包括全尺寸压力图和动画样例关键帧。这次人工审阅通过的版本共 132 页，41,812,395 字节。逐页来源见 `review/mathdraw_demos.index.tsv`。
 
 ```sh
-python3 -B scripts/assemble_review.py --run --strict
+python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
+
+Type 4 导出按可见范围合批，完整保留轮廓、孔洞和透明画序。发布版同目录的 119 页从 49,834,432 字节缩到 30,101,108 字节（−39.60%）。[Type 4 导出与复验](docs/PDF_TYPE4.md) · [性能与审阅记录](docs/ARCHITECTURE.md#性能基线)
 
 ### 方式二：从预编译压缩包安装（Linux x86-64）
 
