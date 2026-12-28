@@ -66,6 +66,8 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 Look for `sphere.pdf`, `sphere.svg`, and `sphere.glb` in the project directory. `meshSphere` creates the mesh in the drawing session. `meshNode` places it in a `Scene3D`. `renderScene` returns the `Box2D` used by the 2D exports, while `shipoutGlb` takes the 3D scene directly.
 
+Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each triangle with its mean vertex colour. PDF interpolates the colours across each triangle. See [SVG size and rendering measurements](SVG.md).
+
 `runMathDrawDefault` comes from `MathDraw.Plain`. It reads `MATHDRAW_SOCKET` and defaults to `/tmp/mathdraw-daemon.sock`. The Core entry point `runMathDraw` takes the socket path explicitly. `main` runs the `Draw` action in that session and reports a `Left` result with a nonzero exit status.
 
 ---

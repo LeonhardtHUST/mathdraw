@@ -369,7 +369,7 @@ fn build_iso_band_node(stri: &[ScalarTri], levels: &[f64], k: usize, spec: &IsoB
 pub(super) fn vectorize(
     tris: Vec<ProjectedTri2D>,
     mode: &TriVectorizeMode,
-    max_threads: usize,
+    limits: super::Limits,
 ) -> Result<Vec<OverlayNode>, String> {
     super::validate_tri_mode(mode, tris.len())?;
     if tris.is_empty() {
@@ -380,7 +380,8 @@ pub(super) fn vectorize(
         TriVectorizeMode::IsoBands(iso) => iso.channel,
         TriVectorizeMode::ContourLines(cl) => cl.channel,
     };
-    let visible = mathdraw_core::scene::visible_sheet(&tris).map_err(|err| err.to_string())?;
+    let max_threads = limits.max_threads;
+    let visible = mathdraw_core::scene::visible_sheet(&tris, limits.visibility_bytes).map_err(|err| err.to_string())?;
     if visible.is_empty() {
         return Ok(Vec::new());
     }

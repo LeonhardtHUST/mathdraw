@@ -89,7 +89,7 @@ fn whole_object_group_and_svg_mesh_edge_distinct() {
         let panel = s.render_2d((200.0, 200.0)).unwrap();
         let ps = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &panel }];
         (
-            write_vector_svg(200.0, 200.0, &ps),
+            write_vector_svg(200.0, 200.0, &ps).expect("SVG export"),
             write_vector_pdf(200.0, 200.0, &ps, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0,
         )
     };
@@ -242,7 +242,7 @@ fn raster_keeps_alpha_in_both_exports() {
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
     let pdf = write_vector_pdf(200., 200., &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
     assert!(String::from_utf8_lossy(&pdf).contains("/SMask"));
-    let svg = write_vector_svg(200., 200., &panels);
+    let svg = write_vector_svg(200., 200., &panels).expect("SVG export");
     assert_eq!(svg.matches("image/png").count(), 1);
     println!("shared image, two masks: PDF {} bytes, SVG {} bytes", pdf.len(), svg.len());
     assert!(svg.contains(r#"<g opacity="0.25">"#));
@@ -319,7 +319,7 @@ fn vector_decal_straddling_a_translucent_surface_changes_layer_at_the_intersecti
         let visible = &panel.wrapped_polys[1].contours;
         assert!(visible.iter().flatten().any(|p| p.x < 99.));
         let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
-        let svg = write_vector_svg(200., 200., &panels);
+        let svg = write_vector_svg(200., 200., &panels).expect("SVG export");
         let ink: Vec<_> = svg.match_indices("fill-opacity=\"0.96\"").map(|(i, _)| i).collect();
         assert_eq!(ink.len(), 2);
         let surface = svg.find("opacity=\"0.95\"").unwrap();
@@ -401,7 +401,7 @@ fn hidden_dash_phase_survives_glass_layer_changes_and_color_samples() {
         offsets.sort_by(f64::total_cmp);
         assert_eq!(offsets, vec![0., 27.5, 52.5]);
         let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
-        let svg = write_vector_svg(200., 200., &ps);
+        let svg = write_vector_svg(200., 200., &ps).expect("SVG export");
         let pdf = write_vector_pdf(200., 200., &ps, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         let content = page_ops(&pdf);
         let scale = mathdraw_core::ScreenTolerancePt::PDF_PATH_GRID_PER_PT;
@@ -436,7 +436,7 @@ fn translucent_color_samples_share_one_stroke_opacity() {
     });
     let panel = s.render_2d(VP).unwrap();
     let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
-    let svg = write_vector_svg(200., 200., &ps);
+    let svg = write_vector_svg(200., 200., &ps).expect("SVG export");
     assert_eq!(svg.matches(r#"<g opacity="0.5">"#).count(), 1);
     assert_eq!(svg.matches(r#"stroke-opacity="1""#).count(), 2);
     assert!(!svg.contains(r#"stroke-opacity="0.5""#));
@@ -460,7 +460,7 @@ fn svg_hairlines_are_visible_and_background_precedes_ink() {
         .render_with(VP, RenderSpec { background: Some(ColorRgba::rgb(0., 1., 0.)), ..Default::default() })
         .unwrap();
     let panels = [ViewportPanel { scene: &panel, offset_x_pt: 0., offset_y_pt: 0. }];
-    let svg = write_vector_svg(200., 200., &panels);
+    let svg = write_vector_svg(200., 200., &panels).expect("SVG export");
     let bg = svg.find("fill=\"#00ff00\"").unwrap();
     let edge = svg.find("stroke-width=\"1px\" vector-effect=\"non-scaling-stroke\"").unwrap();
     assert!(bg < edge);
@@ -482,7 +482,7 @@ fn identical_panels_share_forms_only_for_the_same_drawing() {
         ViewportPanel { offset_x_pt: 90., offset_y_pt: 15., scene: &drawing },
         ViewportPanel { offset_x_pt: 180., offset_y_pt: 0., scene: &copy },
     ];
-    let svg = write_vector_svg(270., 100., &panels);
+    let svg = write_vector_svg(270., 100., &panels).expect("SVG export");
     assert!(svg.contains(r##"<use href="#panel_0" x="90" y="-15"/>"##));
     assert!(svg.contains("vp_2") && !svg.contains("vp_1"));
     let pdf = write_vector_pdf(270., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
@@ -503,6 +503,8 @@ fn back_facing_wall_is_painted_after_the_floor_behind_it() {
     let wall = &mut scene.meshes[1];
     for v in &mut wall.mesh.vertices {
         v.pos.z = 1.;
+        // Leave part of the floor visible so its paint order is observable.
+        v.pos.x *= 0.75;
     }
     for t in &mut wall.mesh.indices {
         t.swap(1, 2);
@@ -511,7 +513,7 @@ fn back_facing_wall_is_painted_after_the_floor_behind_it() {
     for _ in 0..2 {
         let panel = scene.render_2d(VP).unwrap();
         let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
-        let svg = write_vector_svg(200., 200., &ps);
+        let svg = write_vector_svg(200., 200., &ps).expect("SVG export");
         assert!(svg.find("#ff0000").unwrap() < svg.find("#00ff00").unwrap());
         scene.meshes.reverse();
     }
@@ -549,14 +551,14 @@ fn empty_overlay_clip_suppresses_vector_drawing_in_pdf_and_svg() {
         tuning: TuningSpec::default(),
     };
     let ps = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &panel }];
-    let svg_empty = write_vector_svg(100.0, 100.0, &ps);
+    let svg_empty = write_vector_svg(100.0, 100.0, &ps).expect("SVG export");
     assert!(!svg_empty.contains("#000000"), "empty clip must suppress SVG overlay fill");
     let pdf_empty =
         write_vector_pdf(100.0, 100.0, &ps, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
 
     panel.overlays_2d[0].clip_cmds = None;
     let ps_unclipped = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &panel }];
-    let svg_open = write_vector_svg(100.0, 100.0, &ps_unclipped);
+    let svg_open = write_vector_svg(100.0, 100.0, &ps_unclipped).expect("SVG export");
     assert!(svg_open.contains("#000000"), "None clip must draw SVG overlay fill");
     let pdf_open =
         write_vector_pdf(100.0, 100.0, &ps_unclipped, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
@@ -588,6 +590,12 @@ fn unified_overlay_tree_transparency_group_evenodd_and_tribatch_across_pdf_svg_m
             PathCmd::LineTo { x: 75.0, y: 75.0 },
             PathCmd::LineTo { x: 25.0, y: 75.0 },
             PathCmd::Close,
+            // The two rings have the same winding. Only even-odd leaves a hole.
+            PathCmd::MoveTo { x: 30.0, y: 30.0 },
+            PathCmd::LineTo { x: 35.0, y: 30.0 },
+            PathCmd::LineTo { x: 35.0, y: 35.0 },
+            PathCmd::LineTo { x: 30.0, y: 35.0 },
+            PathCmd::Close,
         ],
         fill: Some(ColorRgba::rgb(0.1, 0.4, 0.8)),
         fill_rule: FillRule::EvenOdd,
@@ -610,7 +618,7 @@ fn unified_overlay_tree_transparency_group_evenodd_and_tribatch_across_pdf_svg_m
     assert!(pdf_str.contains("/S /Transparency"), "PDF must emit isolated transparency group");
     assert!(pdf_str.contains("/ShadingType 4"), "PDF must emit Type 4 Gouraud shading for OverlayNode::TriBatch");
 
-    let svg = write_vector_svg(100.0, 100.0, &panels);
+    let svg = write_vector_svg(100.0, 100.0, &panels).expect("SVG export");
     assert!(svg.contains(r#"opacity="0.5500""#), "SVG must emit opacity group");
     assert!(svg.contains(r#"clip-rule="evenodd""#), "SVG must emit evenodd clip rule");
     assert!(svg.contains(r#"fill-rule="evenodd""#), "SVG must emit evenodd fill rule");
@@ -682,7 +690,7 @@ fn hidden_outlines_use_the_same_paint_order_in_pdf_svg_and_animation() {
         let stroke = ops.find("] 0 d").unwrap();
         let glass = ops.find(" Do").unwrap();
         assert_eq!(stroke < glass, before);
-        let svg = write_vector_svg(200., 200., &panels);
+        let svg = write_vector_svg(200., 200., &panels).expect("SVG export");
         let stroke = svg.find("stroke-dasharray=").unwrap();
         let glass = svg.find(r#"<g opacity="0.5">"#).unwrap();
         assert_eq!(stroke < glass, before);
@@ -701,4 +709,31 @@ fn hidden_outlines_use_the_same_paint_order_in_pdf_svg_and_animation() {
         let glass = sink.ops.iter().position(|op| matches!(op, RecordedOp::PushGroup(0.5))).unwrap();
         assert_eq!(stroke < glass, before);
     }
+}
+
+#[test]
+fn svg_parameter_grid_preserves_all_segments_and_the_opaque_mesh_uses_its_own_ink() {
+    let mut scene = test_sphere_scene();
+    let mat = &mut scene.meshes[0].material;
+    mat.base_color.a = 1.;
+    mat.mesh_edge = Some(MeshEdge::ParameterGrid(StrokeStyle::solid(ColorRgba::rgb(0., 1., 0.), 0.75)));
+    let panel = scene.render_2d(VP).unwrap();
+    let mut segments = Vec::new();
+    for mesh in &panel.meshes {
+        for edges in [&mesh.back_mesh_edges, &mesh.front_mesh_edges] {
+            if !edges.is_empty() {
+                segments.push(edges.len());
+            }
+        }
+    }
+    assert!(segments.iter().any(|count| *count > 1));
+    let ps = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+    let svg = write_vector_svg(200., 200., &ps).expect("SVG export");
+    let paths = svg
+        .split("<path ")
+        .filter(|item| item.split_once("/>").is_some_and(|(attrs, _)| attrs.contains(r##"stroke="#00ff00""##)));
+    let counts: Vec<_> = paths.map(|raw| raw.split('"').nth(1).unwrap().matches('m').count()).collect();
+    assert_eq!(counts, segments);
+    assert!(svg.contains(r#"stroke="currentColor""#));
+    assert!(svg.contains(r#"stroke-linejoin="bevel""#));
 }

@@ -36,14 +36,6 @@ All 9 algebraic and validation assertions passed:
 - **Mainline choice**: Adopt **Candidate A (`Record` + `Setting a` + `<>`)** in `MathDraw.Lab.Style` as the default Lab style representation because it is inspectable, directly supports theme/group/local merging and `Clear` validation, and produces clearer GHC type errors for everyday users.
 - **Retained counterexample**: `lab/sandbox/StyleFunc.hs` and `lab/sandbox/ExperimentB.hs` remain runnable in `lab/sandbox/`.
 
-## 4. Upstream Core Gap Identified During Visual Sign-Off (Group 3)
+## 4. Stroke output in PDF and SVG
 
-- **Missing stroke join / cap / miter-limit controls in `MathDraw.Core`**:
-  - Observed during visual inspection of `09_geometry_marks.pdf` (sharp acute corners rendered with rounded caps/joins).
-  - Verified in `crates/mathdraw-core/src/geometry/types.rs` (`StrokeStyle`) and `haskell/src/MathDraw/Core/Types.hs` (`StrokeStyle`): only `color`, `width_pt`/`strokeWidth`, and `dash_pt`/`strokeDash` exist in the protocol.
-  - Verified in `crates/mathdraw-export/src/pdf/drawing.rs` (`apply_stroke_style`, curve strokes), `crates/mathdraw-export/src/pdf/overlay.rs` (`apply_pdf_stroke`), `crates/mathdraw-export/src/svg/mod.rs` (`stroke_attrs`), `crates/mathdraw-export/src/svg/overlay.rs`, and `crates/mathdraw-core/src/primitives/path2d.rs`: all stroke emitters hardcode `RoundCap` / `RoundJoin` (`stroke-linecap="round" stroke-linejoin="round"`).
-  - **Lab decision**: Do not add a no-op `lineJoin`/`lineCap` field to `MathDraw.Lab.Style` while `Core` cannot render it; track it in `lab/evidence/decisions.md` as an upstream `Core` enhancement (`line_join`, `line_cap`, `miter_limit` with default `Round` for backward compatibility).
-
-### Core RPC v6 verification
-
-The missing fields described above were a v5 limitation. `StyleSpec` now passes `stLineJoin`, `stLineCap` and `stMiterLimit` to Core. [LabSpec](../test/LabSpec.hs) covers inheritance, local overrides, clearing back to the base pen, and rejection of a limit below one. [GeometryMarks](../demos/GeometryMarks.hs) selects miter joins with limit 20. The PDF baseline used 0.1 for both alpha values. The intermediate and final versions have 0.1 fill and 1.0 stroke on identical triangle coordinates. All twelve sheets passed visual review, including stress figure 14. Core-Gap-01 is closed. [Stroke export checks](../../scripts/audits/check_stroke_exports.py)
+`StyleSpec` resolves `stLineJoin`, `stLineCap` and `stMiterLimit` against the base pen. [LabSpec](../test/LabSpec.hs) checks inheritance, local overrides, clearing a setting and rejection of a miter limit below one. [GeometryMarks](../demos/GeometryMarks.hs) selects miter joins with a limit of 20. The [stroke checks](../../scripts/audits/check_stroke_exports.py) verify stroke geometry and independent fill and stroke opacity in PDF and SVG. SVG paths can inherit common pen attributes from a group. Hairlines retain their own `vector-effect` and each stroke retains its dash phase. See the [SVG export notes](../../docs/SVG.md).

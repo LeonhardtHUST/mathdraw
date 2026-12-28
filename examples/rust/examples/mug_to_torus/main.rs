@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let panels = [ViewportPanel { scene: &scene, offset_x_pt: 0., offset_y_pt: 0. }];
             let page = ResolvedPage { width_pt: 960., height_pt: 720., background: BG, panels: &panels };
             if f % fps == 0 && matches!(f / fps, 0 | 5 | 6 | 7 | 10 | 15) {
-                fs::write(dir.join(format!("{}.svg", f / fps)), write_vector_svg(960., 720., &panels))?;
+                fs::write(dir.join(format!("{}.svg", f / fps)), write_vector_svg(960., 720., &panels)?)?;
             }
             w.push_frame(f, &page)?;
         }

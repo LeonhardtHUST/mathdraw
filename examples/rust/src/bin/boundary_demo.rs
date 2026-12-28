@@ -188,7 +188,7 @@ fn main() -> std::io::Result<()> {
             .0,
     )?;
     if let Some(svg) = std::env::args_os().nth(1) {
-        std::fs::write(svg, write_vector_svg(590., 580., &panels))?;
+        std::fs::write(svg, write_vector_svg(590., 580., &panels).map_err(std::io::Error::other)?)?;
     }
     Ok(())
 }

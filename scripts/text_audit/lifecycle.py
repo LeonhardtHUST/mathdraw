@@ -122,9 +122,10 @@ def ordered(rpc):
 
 
 def check_order(svg_bytes, two_layers):
-    markers = [b"#00ff00",b"#20409f",b"<use ",b"#00ff00",b"#20409f"]
+    image = b'<use href="#overlay_'
+    markers = [b"#00ff00",b"#20409f",image,b"#00ff00",b"#20409f"]
     if two_layers:
-        markers.append(b"<use ")
+        markers.append(image)
     start = 0
     for token in markers:
         start = svg_bytes.index(token,start) + len(token)

@@ -17,16 +17,16 @@ cargo build --release --locked -p mathdraw-daemon
 python3 -B lab/scripts/check_text_studies.py
 ```
 
-脚本自行启动独立服务，使用公开 Core，生成六个单项、两个组合、定位对照页及其报告。输出为 `target/text-audit/after/lab/<名称>.{pdf,svg,txt}`，同目录保存调用日志。六个模块均可单独传给 Lab Runner。定位对照的首行是原生、曲线和外部重建，第二行是复用原面板、上移与剪切、透视公告牌。五个语义贴印共用一份字体子集，另一个面板是手绘曲线。生成 `positioned.pdf`、`positioned-outlines.pdf` 和 `positioned.svg`。[定位对照源码](../scripts/PositionedProof.hs)
+[复验脚本](../scripts/check_text_studies.py) 启动独立服务，通过 [TextStudies.hs](../scripts/TextStudies.hs) 生成三份作品、一份字形定位对照及其报告。完整输出位于 `target/text-audit/after/lab/`，配对的 PDF 和 SVG 复制到 `review/text/`。三份作品均可单独传给 Lab Runner。
 
-| 模块 | 自动检查与实测 |
+| 入口 | 检查内容 |
 | --- | --- |
-| [TextOnPath](../demos/TextOnPath.hs) | 去除零长段，短路径返回失败，反向切线反转。37 个字形，advance 385.5 bp，两对组合附标共用切线。 |
-| [TextInRegion](../demos/TextInRegion.hs) | 两个字腔留空，逐片段验证墨迹差集为空。排入 112 个词，其余文本见报告。 |
-| [GlyphPacking](../demos/GlyphPacking.hs) | 种子 2026，每字至多 32 次。280 次尝试，41 个入选，未排入一个 M，净墨迹占容器面积 12.05%。 |
-| [Parshape](../demos/Parshape.hs) | 中间行带得到三段，整篇 7 个片段按序回读，包含连字和组合附标。 |
-| [TypographyEffects](../demos/TypographyEffects.hs) | 27 bp 的 Junicode 从 wdth 75 到 125，advance 从 77.706 增至 109.242，加重至 700 后为 112.347。Noto 关闭 kern 后增加 1.08 bp，关闭 liga 后从 7 个字形变为 9 个。相同 run 直接赋两种颜色。 |
-| [GlyphExtrusionAndWarp](../demos/GlyphExtrusionAndWarp.hs) | 两孔，挤出高度 0.26 世界单位，柱面正向跨度 1.30 rad，PDF 无字体对象。孔洞、方向和表面贴合仍需目视核对。 |
+| [TypographyDemo](../demos/TypographyDemo.hs) | 曲线排字检查零长段、短路径、反向切线和组合附标。字形几何检查两个内孔，另绘制变轴、挤出和柱面映射。 |
+| [RegionTypesettingDemo](../demos/RegionTypesettingDemo.hs) | 比较视觉裁剪、真实交集和完整小字排列，检查含孔区域、多岛分栏与字形填充。 |
+| [BidiParagraphDemo](../demos/BidiParagraphDemo.hs) | 以中、英、阿拉伯文混排检查书写方向、字体实例及字形定位。 |
+| [PositionedProof](../scripts/PositionedProof.hs) | 原生文字、曲线与外部定位使用相同基线，第二行展示面板复用、剪切和透视公告牌。检查五个语义贴印共用一个字体子集，轮廓版 PDF 不含字体。 |
+
+SVG 在同一页内复用字形定义。核对位置时按引用的局部矩阵还原字形起点。[输出结构与复验](../../docs/SVG.md)
 
 [行带算法](../demos/TextBands.hs)按顶点高度划分带内区间，对每条线性边取两端的保守交集，按从上到下、从左到右的顺序消耗词。仅支持本例中以单个空格分隔的单向文本，确定断点后重塑最终片段。区间左右各留 1 bp，每片段最多尝试 32 个词。空行继续，行数有限。填充用包围盒初筛、区域差集检查越界、正面积交集检查冲突，允许边界接触。曲线检查按 12 步离散，间距独立设置。容器由 regionFromAsset 默认精度生成。布尔和曲面结果只保留几何。
 

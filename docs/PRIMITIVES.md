@@ -272,6 +272,7 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` places an `Asset2D` billboard anchored in 3D space: the asset's **bottom-left corner `(0, 0)`** is placed at `project(labelAnchor) + labelOffsetPt` in PostScript `pt` coordinates (`+X` right, `+Y` up). By contrast, `TexLabel` in `shipoutPdf` emits a `.pdf_tex` sidecar overlay for external LaTeX compilation.
+- `shipoutSvg` writes a standalone page. It reuses glyph outlines by font instance and glyph ID. Each Gouraud facet uses the mean RGB of its three vertices, including when partially occluded. Imported bitmaps remain images. See [SVG output and verification](SVG.md).
 - `shipoutGlb` exports `sceneMeshes` only, applying `nodeTransform` to the exported mesh positions and normals (2D overlays, curves, and labels are not exported to `.glb`).
 - `transformBox` transforms panels within a layout tree. `TriKeepRaw` keeps triangle batches while stitching lines; `TriIsoBands` requires `isoBands >= 1`, `isoGamma > 0`, and `isoMinAreaPt2 >= 0`, and `TriContourLines` requires `clLevels >= 1` and `clGamma > 0` (invalid counts, gamma or minimum area fail with `INVALID_ARG`). `stackBoxes` accepts a nonempty list of single panels of equal size, in paint order. Bands and contours change the image. With positive `rdoQpPt`, bands share nearby scalar samples at coincident projected corners. Band fills and contour base fills close narrow gaps using an offset radius of `min(rdoQpPt, rdoMaxErrPt) / 8` pt. Setting `rdoQpPt = 0` disables sample sharing and gap closing. Explicit clip paths and group opacity are preserved.
 - Animation IDs are `Data.Word.Word64`. Finish or abort on the creating session. Workers can submit zero-based frames. Limit outstanding out-of-order frames. `mdvaGopSize > 1` selects group compression for multi-frame exports. `mdvaPredictivePaths` enables predictive path coding. See [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs).
@@ -470,7 +471,7 @@ data TuningSpec = TuningSpec
 
 `TuningSpec` [Core/Tuning.hs](../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs)
 
-The projected surface visibility workspace defaults to 512 MiB per view. The wire field `max_visibility_memory_bytes` counts bytes. Zero grants no workspace. Budget exhaustion or allocation failure returns `VISIBILITY_BUDGET_EXCEEDED` without rendering an approximation. Example with MathDraw.Plain `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`
+The per-view visibility workspace defaults to 512 MiB. The wire field `max_visibility_memory_bytes` counts bytes. Zero grants no workspace. The limit applies separately to face ordering and to coverage calculations for PDF, SVG and `transformBox`. Exhaustion or allocation failure stops the operation. Projection and SVG report `VISIBILITY_BUDGET_EXCEEDED`. PDF shading reports the cause through `PDF_SHADING`. To set a limit in MathDraw.Plain, use `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`.
 
 
 #### Stroke geometry

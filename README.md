@@ -173,6 +173,8 @@ python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 
 Type 4 导出按可见范围合批，完整保留轮廓、孔洞和透明画序。发布版同目录的 119 页从 49,834,432 字节缩到 30,101,108 字节（−39.60%）。[Type 4 导出与复验](docs/PDF_TYPE4.md) · [性能与审阅记录](docs/ARCHITECTURE.md#性能基线)
 
+SVG 和 PDF 共用可见性计算。116 份同名单页中，SVG 总体积为 64,521,732 字节，约为 PDF 的 1.87 倍。SVG 用每个三角形的平均色表示网格，PDF 在三角形内插值。需要比较阅读器表现时，请分开看首次显示和缩放。[SVG 体积、首次显示与缩放](docs/SVG.md)
+
 ### 方式二：从预编译压缩包安装（Linux x86-64）
 
 获取运行时压缩包和 `SHA256SUMS` 后，在下载目录执行：

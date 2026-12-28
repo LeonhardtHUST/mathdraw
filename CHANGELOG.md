@@ -2,18 +2,21 @@
 
 All notable changes to **MathDraw** will be documented in this file.
 
-The format is based on [Keep a Changelog](https://www.google.com/search?q=https%3A%2F%2Fkeepachangelog.com%2Fen%2F1.1.0%2F), and this project adheres to [Semantic Versioning](https://www.google.com/search?q=https%3A%2F%2Fsemver.org%2Fspec%2Fv2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
 ### Changed
 
+- SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Consecutive translucent paths inherit ink while retaining their individual paint operations. [Measurements and references](docs/SVG.md)
+- Rust `write_vector_svg` returns `Result<String, RenderError>`. SVG, PDF and contour extraction apply the scene's visibility workspace budget before allocating the coverage index.
 - Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
 - Refine the mesh used for edge sampling where neighbouring outlines or steep colour changes require it. Write coincident sampling and surface triangles once and omit shading resources for clips that collapse on the output grid.
 - The reviewed compendium contains 132 pages and 101 bookmarks and occupies 41,812,395 bytes, 13.76% less than the previous 132-page build. With the same contents as the 119-page release compendium, it is 39.60% smaller. [Architecture and performance record](docs/ARCHITECTURE.md#性能基线)
 
 ### Fixed
 
+- Keep dense SVG meshes opaque at reduced zoom and clip each multicolour surface to its outline. Preserve subpath origins and local references when packing SMIL animation frames.
 - Preserve narrow rings that still cover an area after PDF coordinate quantization. Regression checks cover empty clips, thin rings, edge colours, and overlapping translucent surfaces.
 - Reduce redraw work on the sphere-eversion frame `s35`. Five-run median draw time at 1,976 pixels went from 559.26 to 358.95 ms in MuPDF and from 678.23 to 291.86 ms in PDFium, against the previous build. [Measurement scope](docs/ARCHITECTURE.md#性能基线)
 
@@ -25,7 +28,7 @@ Initial public open-source release under **GNU General Public License v3.0 or la
 
 * **Rust geometry & rendering engine (`crates/`)**: `mathdraw-core`, `mathdraw-export`, `mathdraw-daemon`, and `mathdraw-cas-worker` (Giac CAS Protocol v2).
 * **Pure Haskell2010 frontend (`haskell/`)**: zero `LANGUAGE` extensions, cleanly split into:
-  * **`MathDraw.Core`** (with `MathDraw.Core.Tuning` & `MathDraw.Core.Dual`): irreducible microkernel over Core RPC v11 (stable baseline).
+  * **`MathDraw.Core`** (with `MathDraw.Core.Tuning` & `MathDraw.Core.Dual`): microkernel for drawing over Core RPC.
   * **`MathDraw.Plain`**: daily format library with `default*` records, `(|>)` pipeline modifiers, 3D linear algebra, and 2D box layout combinators (stable baseline).
 * **High-level domain extensions (`lab/`, `MathDraw.Lab.*`)**: faster-iterating experimental layer covering publication themes, Euclidean constructions, declarative geometric solving, symbolic theorem proving, and typography studies.
 
@@ -58,6 +61,6 @@ Initial public open-source release under **GNU General Public License v3.0 or la
 ### Known Boundaries
 
 * **Platform target**: packaged release scripts and binaries currently target Linux x86-64.
-* **PDF reader Type 4 AA variance**: MuPDF and Chrome PDFium do not antialias internal triangle boundaries inside a single `/ShadingType 4` stream (Adobe Acrobat does); see `docs/ROADMAP.md` for details.
+* **PDF viewer behaviour** depends on antialiasing and zoom. See [Type 4 rendering measurements](docs/PDF_TYPE4.md).
 * **Formula text copy-paste**: `rtex`-rendered formula glyphs embed cleanly for display, while `ToUnicode` / `ActualText` mapping for clipboard copy is planned for a future release.
 * **Scope**: MathDraw focuses on vector publication and MDVA vector animation rather than raster video encoding optimization.

@@ -193,7 +193,7 @@ defaultSsi        :: SsiSpec
 | `defaultCamera` | `CameraSpec` | `camEye = (7.4, 5.4, 3.6)`, `camTarget = (0.95, 0.0, 0.32)`, `camFovDeg = 35.0`, `camOrthoHalfHeight = Nothing`, `camNear = Nothing`, `camFar = Nothing` |
 | `defaultLighting` | `LightingSpec` | `lightDir = (1.2, 1.0, 2.0)`, `lightAmbient = 0.34`, `lightDiffuse = 0.66` |
 | `defaultRender` | `RenderSpec` | `curveVisibility = HiddenLine`, `outlineVisibility = OpaqueOnly`, `bgColor = Nothing`, `renderFog = Nothing` |
-| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`, `tunHlrRayBiasMin = 0.012`, `tunHlrPierceEps = 1.0e-4`, `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`, `tunRasterMaxPx = 420`, `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5` |
+| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`, `tunHlrRayBiasMin = 0.012`, `tunHlrPierceEps = 1.0e-4`, `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`, `tunRasterMaxPx = 420`, `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5`, `tunMaxVisibilityMemoryBytes = 536870912` (bytes per view) |
 | `defaultView` | `ViewSpec` | `viewCamera = defaultCamera`, `viewLighting = defaultLighting`, `viewRender = defaultRender`, `viewTuning = Nothing` |
 | `defaultMaterial` | `MaterialSpec` | `matBaseColor = Color 0.70 0.78 0.87 0.56`, `matBackColor = Nothing`, `matSpecular = 0.18`, `matShininess = 24.0`, `matCreaseAngleDeg = 32.0`, `matCelBands = Nothing`, `matMeshEdge = Nothing`, `matTransparency = PerSheetGroup`, `matShading = Faceted` |
 | `defaultSilhouette` | `SilhouetteSpec` | `visibleOutline = Nothing`, `hiddenOutline = Nothing` |
@@ -217,6 +217,7 @@ defaultSsi        :: SsiSpec
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`, `ssiGridRes = 24`, `ssiTimeoutMs = Nothing`, `ssiMaxNewtonIters = 12`, `ssiTol = 1.0e-10`, `ssiMaxTraceSteps = 4000`, `ssiRequireSymbolic = False` |
 
 - `viewTuning = Nothing` uses the daemon’s defaults. Pass `Just (defaultTuning { ... })` to override selected fields. Ordinary rendering hashes the supplied view, so explicit defaults and `Nothing` can use distinct cache keys.
+- The per-view `tunMaxVisibilityMemoryBytes` limit applies to each projected face ordering or coverage calculation. PDF, SVG and `transformBox` use this view setting. The daemon cache and output bytes are accounted for separately.
 
 `defaultSsi` leaves `ssiTimeoutMs = Nothing` to use the daemon’s CAS timeout. `ssiRequireSymbolic = False` permits numerical fallback when symbolic solving fails.
 
@@ -269,6 +270,8 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 **Note. `meshNode` and `meshNodeAt` return `Scene3D`. Use the `MeshNode` constructor for a node record.**
 
 `Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](SYMBOLS.md).
+
+SVG preserves layer order when combining adjacent opaque rectangles of one colour into a single rectangle. Strokes, clips and translucent paints keep their own boundaries. See [SVG output and verification](SVG.md).
 
 ### 2.6 Record Modifiers
 

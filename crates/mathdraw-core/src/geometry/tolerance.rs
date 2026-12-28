@@ -206,6 +206,9 @@ impl ScreenTolerancePt {
     pub(crate) const RIM_SLOPE_RGB8_PER_PT: f64 = 96.;
     /// Integer grid for projected paths. Powers of two round-trip through PDF matrices.
     pub const PDF_PATH_GRID_PER_PT: f64 = 2048.0;
+    /// Decimal grids for SVG mesh vertices and precision drawing paths.
+    pub const SVG_MESH_GRID_PER_PT: i64 = 100;
+    pub const SVG_PATH_GRID_PER_PT: i64 = 10_000;
     pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;
     pub(crate) const SPIKE_PRUNE_PT: f64 = 1e-4;
     pub(crate) const OVERLAP_AREA_PT2: f64 = 1e-10;

@@ -86,10 +86,14 @@ pub(crate) struct Index {
 
 impl Index {
     fn new(faces: Vec<Face>) -> Self {
-        let lo = faces.iter().fold(DVec2::splat(f64::INFINITY), |a, f| a.min(f.lo));
-        let hi = faces.iter().fold(-DVec2::splat(f64::INFINITY), |a, f| a.max(f.hi));
         let ids: Vec<_> = (0..faces.len()).collect();
         let tree = BvhIndex::build(ids, |i| (faces[i].lo, faces[i].hi));
+        Self::with_tree(faces, tree)
+    }
+
+    fn with_tree(faces: Vec<Face>, tree: BvhIndex) -> Self {
+        let lo = faces.iter().fold(DVec2::splat(f64::INFINITY), |a, f| a.min(f.lo));
+        let hi = faces.iter().fold(-DVec2::splat(f64::INFINITY), |a, f| a.max(f.hi));
         Self { faces, tree, lo, hi }
     }
 
@@ -341,8 +345,8 @@ fn overlap_masks(
 
 // A single facet can be the first layer at one point and the third at
 // another. Split at the change in coverage, never at an arbitrary batch edge.
-pub(super) fn facet_layers(tris: &[ProjectedTri2D]) -> Result<Vec<Vec<ProjectedTri2D>>, RenderError> {
-    Ok(coverage_layers(tris, false)?.into_iter().map(|layer| layer.tris).collect())
+pub(super) fn facet_layers(tris: &[ProjectedTri2D], budget: usize) -> Result<Vec<Vec<ProjectedTri2D>>, RenderError> {
+    Ok(coverage_layers(tris, false, budget)?.into_iter().map(|layer| layer.tris).collect())
 }
 
 /// A coverage fragment retains the index of the affine colour field it samples.
@@ -360,24 +364,31 @@ impl CoverageLayer {
     }
 }
 
-pub(crate) fn coverage_layers(tris: &[ProjectedTri2D], opaque: bool) -> Result<Vec<CoverageLayer>, RenderError> {
-    // Count from the eye. Hidden folds may start and end under a continuous
-    // foreground facet. They must not cut that facet into separate alpha groups.
-    let index = Index::new(tris.iter().rev().map(|tri| Face::new(tri.p, DVec3::ZERO)).collect());
-    let mut layers = BTreeMap::<usize, CoverageLayer>::new();
-    let mut ranks = Vec::with_capacity(tris.len());
-    let mut candidates = Vec::new();
+// Count from the eye. A whole facet has no replacement boundary. Consumers
+// can keep its original paint or interpolate the cells of a partial facet.
+fn visit_coverage(
+    points: impl ExactSizeIterator<Item = [DVec2; 3]> + DoubleEndedIterator,
+    opaque: bool,
+    work: &Workspace,
+    mut emit: impl FnMut(usize, &Face, usize, Option<Region>) -> Result<bool, RenderError>,
+) -> Result<Vec<Option<usize>>, RenderError> {
+    let n = points.len();
+    let mut faces = work.vec("coverage faces", n)?;
+    faces.extend(points.rev().map(|p| Face::new(p, DVec3::ZERO)));
+    let tree = BvhIndex::checked(n, |i| (faces[i].lo, faces[i].hi), work)?;
+    let index = Index::with_tree(faces, tree);
+    let mut ranks = work.vec("coverage ranks", n)?;
+    let mut candidates = work.vec("coverage candidates", n)?;
     for (i, face) in index.faces.iter().enumerate() {
-        let source = tris.len() - 1 - i;
-        let src = &tris[source];
+        let source = n - 1 - i;
         let (rank, covered, masks) = overlap_masks(&index, i, &ranks, opaque, &mut candidates);
         if opaque && covered != 0 {
             ranks.push(None);
             continue;
         }
-        ranks.push(Some(rank));
         if masks.is_empty() {
-            layers.entry(covered).or_default().push(source, src.clone());
+            emit(source, face, covered, None)?;
+            ranks.push(Some(rank));
             continue;
         }
         let mut parts = vec![(covered, vec![face.p.map(|p| p.to_array()).to_vec()])];
@@ -385,18 +396,48 @@ pub(crate) fn coverage_layers(tris: &[ProjectedTri2D], opaque: bool) -> Result<V
             parts = split_layers(parts, &mask, opaque);
         }
         let mut visible = false;
-        for (rank, region) in parts {
-            let dst = layers.entry(rank).or_default();
-            triangulate(src, face, region, |tri| {
-                dst.push(source, tri);
-                visible = true;
-                Ok(())
-            })?;
+        for (level, region) in parts {
+            visible |= emit(source, face, level, Some(region))?;
         }
-        if opaque && !visible {
-            ranks[i] = None;
-        }
+        ranks.push((!opaque || visible).then_some(rank));
     }
+    Ok(ranks)
+}
+
+/// A hidden source has no rank. Opaque sources of equal rank have disjoint
+/// interiors. Larger ranks paint first. Positions are in the output grid,
+/// expressed in points and supplied in the original back-to-front order.
+pub fn opaque_paint_ranks(
+    points: impl ExactSizeIterator<Item = [DVec2; 3]> + DoubleEndedIterator,
+    budget: usize,
+) -> Result<Vec<Option<usize>>, RenderError> {
+    let work = Workspace::new(budget, points.len());
+    let mut ranks = visit_coverage(points, true, &work, |_, _, _, _| Ok(true))?;
+    ranks.reverse();
+    Ok(ranks)
+}
+
+pub(crate) fn coverage_layers(
+    tris: &[ProjectedTri2D],
+    opaque: bool,
+    budget: usize,
+) -> Result<Vec<CoverageLayer>, RenderError> {
+    let mut layers = BTreeMap::<usize, CoverageLayer>::new();
+    let work = Workspace::new(budget, tris.len());
+    visit_coverage(tris.iter().map(|t| t.p), opaque, &work, |source, face, rank, region| {
+        let dst = layers.entry(rank).or_default();
+        let src = &tris[source];
+        let Some(region) = region else {
+            dst.push(source, src.clone());
+            return Ok(true);
+        };
+        let start = dst.tris.len();
+        triangulate(src, face, region, |tri| {
+            dst.push(source, tri);
+            Ok(())
+        })?;
+        Ok(dst.tris.len() != start)
+    })?;
     Ok(layers.into_values().rev().filter(|layer| !layer.tris.is_empty()).collect())
 }
 
@@ -831,7 +872,7 @@ mod self_intersection_tests {
         let hidden = mk_tri([DVec2::ZERO, DVec2::X, DVec2::Y], [2.; 3], false, blue);
         let mut front = mk_tri([DVec2::ZERO, DVec2::X * 3., DVec2::Y * 3.], [1.; 3], true, red);
         front.vertex_colors[1] = blue;
-        let layers = facet_layers(&[hidden.clone(), hidden, front.clone()]).unwrap();
+        let layers = facet_layers(&[hidden.clone(), hidden, front.clone()], usize::MAX).unwrap();
         assert_eq!(layers.len(), 3);
         assert_eq!(layers[2].len(), 1);
         assert_eq!(layers[2][0].p, front.p);
@@ -850,8 +891,8 @@ mod self_intersection_tests {
         let red = ColorRgba::new(1., 0., 0., 0.5);
         let blue = ColorRgba::new(0., 0., 1., 0.5);
         let first = square(0., red);
-        assert_eq!(facet_layers(&first).unwrap().len(), 1);
-        let layers = facet_layers(&[first.clone(), square(5., blue), first].concat()).unwrap();
+        assert_eq!(facet_layers(&first, usize::MAX).unwrap().len(), 1);
+        let layers = facet_layers(&[first.clone(), square(5., blue), first].concat(), usize::MAX).unwrap();
         assert_eq!(layers.len(), 3);
         let area = |ts: &[ProjectedTri2D]| ts.iter().map(|t| Face::new(t.p, t.depth_key).area.abs() * 0.5).sum::<f64>();
         for (ts, expected) in layers.iter().zip([50., 100., 150.]) {
@@ -1100,7 +1141,7 @@ mod self_intersection_tests {
         for outer in [a, [a[0], a[2], a[1]]] {
             for inner in [b, [b[0], b[2], b[1]]] {
                 let faces = [shape(outer, false), shape(inner, true)];
-                let layers = coverage_layers(&faces, true).unwrap();
+                let layers = coverage_layers(&faces, true, usize::MAX).unwrap();
                 let area: f64 = layers[0]
                     .tris
                     .iter()

@@ -11,7 +11,7 @@ Scope: End-to-end architectural review across Delivery Groups 1–6 (16 works, 2
 |---|---|---|---|
 | Group 1: 01–03 & Single-Shot CLI | PASS (`LabSpec` + `check_lab.py --smoke`) | SIGNED OFF (User) | `lab/evidence/env.md`, `lab/evidence/figures.tsv` |
 | Group 2: 04–06 & Experiment A | PASS (`op_counter_proxy.py` 1x vs 2x split) | SIGNED OFF (User) | `lab/evidence/recipe.md`, `lab/sandbox/RecipeAst.hs` |
-| Group 3: 07–09 & Experiment B | PASS (`LabSpec` 25/25, `HasCallStack`, 3-stage labels) | SIGNED OFF (User + `Core-Gap-01` logged) | `lab/evidence/style.md`, `lab/sandbox/StyleFunc.hs` |
+| Group 3: 07–09 & Experiment B | PASS (`LabSpec` 25/25, `HasCallStack`, 3-stage labels) | SIGNED OFF (stroke geometry verified) | `lab/evidence/style.md`, `lab/sandbox/StyleFunc.hs` |
 | Group 4: 10–15, Style Replications & `--watch` | PASS (`LabSpec` 38/38, `bench_watch.py`) | SIGNED OFF (User, 8 PDFs) | `lab/evidence/watch.md`, `StyleReplications.hs` |
 | Group 5: 16 OrbitMotion & 300-Frame Long Run | PASS (out-of-order exact SHA, 0 handle leak, 14.4 MB peak RSS) | SIGNED OFF (User, 2 PDFs) | `lab/evidence/animation.md`, `bench_anim.py` |
 | Group 6: Deletion Review, Plain Compare & Release Isolation | PASS (`check_lab.py --all`, `--bench`, release isolation) | N/A (code/evidence audit) | `lab/evidence/api.tsv`, `lab/evidence/decisions.md`, `lab/README.md` |
@@ -75,27 +75,12 @@ Compared against existing upstream `examples/plain/` demos without importing or 
 
 *(Per plan rules, this round does NOT modify `MathDraw.Plain`, create `Std`, or alter `Core`.)*
 
-## 6. Upstream Core Gaps Observed in Lab Usage
+## 6. Stroke geometry
 
-### Core-Gap-01 · Stroke joins, caps and miter limits · Closed in Core RPC v6
-
-The findings below describe the v5 baseline.
-- **Observed in**: Group 3 visual sign-off (`09_geometry_marks.pdf` acute polygonal corners rendered with rounded joins).
-- **Root cause verified in upstream repo (read-only audit, untouched by `lab/`)**:
-  - `crates/mathdraw-core/src/geometry/types.rs` (`StrokeStyle`) and `haskell/src/MathDraw/Core/Types.hs` (`StrokeStyle`) expose only `color`, `width_pt` (`strokeWidth`), and `dash_pt` (`strokeDash`).
-  - `crates/mathdraw-export/src/pdf/drawing.rs` (`apply_stroke_style`, curve emitter) and `crates/mathdraw-export/src/pdf/overlay.rs` (`apply_pdf_stroke`) hardcode `LineCapStyle::RoundCap` and `LineJoinStyle::RoundJoin`.
-  - `crates/mathdraw-export/src/svg/mod.rs` (`stroke_attrs`), `crates/mathdraw-export/src/svg/overlay.rs`, and `crates/mathdraw-core/src/primitives/path2d.rs` hardcode `stroke-linecap="round" stroke-linejoin="round"`.
-- **Recommended upstream fix**: Add optional `line_join` (`Miter | Round | Bevel`, default `Round`), `line_cap` (`Butt | Round | Square`, default `Round`), and `miter_limit` (default `4.0`–`10.0` to clamp extreme acute spikes) to `StrokeStyle` across `mathdraw-core`, `mathdraw-daemon` protocol, `mathdraw-export` (PDF + SVG), and `MathDraw.Core.Types`.
-- **Lab posture**: Do not add a dead/no-op field to `MathDraw.Lab.Style` until `Core` supports it; wire it straight through once upstream lands.
+Lab uses Core’s `StrokeStyle` for PDF and SVG. The default pens from `strokeOf` and `dashedStroke` use round joins, round caps and a miter limit of 4. The [style tests](style.md#4-stroke-output-in-pdf-and-svg) cover inheritance and local overrides. The six stress sheets and six Lab proofs cover acute corners, alpha, vector assets and prepared frames.
 
 ## 7. Maintainer Daily-Use Feedback (Open Slots)
 
 - **Most ergonomic APIs in real daily figures**: *[Reserved for maintainer input]*
 - **Most awkward line / friction point in real daily figures**: *[Reserved for maintainer input]*
 - **Final Plain / Std / Delete sign-off**: *[Reserved for maintainer input]*
-
-### Core-Gap-01 follow-up · Core RPC v6
-
-The audit above describes the v5 baseline. The new wire fields are required. Lab's `strokeOf` and `dashedStroke` retain round joins, round caps and a miter limit of 4. `StyleSpec` now resolves `stLineJoin`, `stLineCap` and `stMiterLimit` through the ordinary theme and override rules. GeometryMarks explicitly uses miter joins and limit 20 on its closed triangles. The same path now has independent fill and stroke opacity in PDF.
-
-All twelve sheets passed user review on 2026-12-20, including the six stress sheets and the Lab comparison, alpha, asset and prepared-frame proofs. Core-Gap-01 is closed. The approved Haskell Core interface is frozen again. [Stroke comparison script](../../scripts/audits/check_stroke_exports.py)

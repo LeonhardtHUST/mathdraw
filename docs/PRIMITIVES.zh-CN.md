@@ -271,6 +271,7 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` 将 `Asset2D` 公告牌锚定在三维空间中：资源的**左下角 `(0, 0)`** 对齐至 `project(labelAnchor) + labelOffsetPt`，偏移采用 PostScript `pt` 坐标系（`+X` 向右、`+Y` 向上）。相比之下，`shipoutPdf` 中的 `TexLabel` 会输出配套的 `.pdf_tex` 叠层文件供外部 LaTeX 编译。
+- `shipoutSvg` 生成独立矢量页面。字形按字体实例和字形编号复用轮廓。Gouraud 面片取三个顶点的 RGB 均值，局部可见的面保留源面颜色。导入的位图保留为图像。[SVG 输出细节与复验](SVG.md)
 - `shipoutGlb` 仅导出 `sceneMeshes`，并将 `nodeTransform` 应用到导出的网格顶点和法向（二维叠层、曲线与标注不导出至 `.glb`）。
 - `transformBox` 逐面板转换布局树。`TriKeepRaw` 保留三角形批次，线条仍可能重新拼接；`TriIsoBands` 要求 `isoBands >= 1`、`isoGamma > 0`、`isoMinAreaPt2 >= 0`，`TriContourLines` 要求 `clLevels >= 1`、`clGamma > 0`（级数、指数或最小面积不符合约束时报 `INVALID_ARG`）。`stackBoxes` 只接受非空的同尺寸单面板列表，按列表顺序叠放。色带和等值线会改变画面。`rdoQpPt > 0` 时，色带在投影坐标相同的角点处合并相近的标量采样。色带和等值线的底色以 `min(rdoQpPt, rdoMaxErrPt) / 8` pt 为偏移半径闭合细缝。设 `rdoQpPt = 0` 可关闭这两项处理。保留显式裁剪路径与分组透明度。
 - 动画 ID 为 `Data.Word.Word64`。在创建会话中结束或取消，工作会话可按从 0 开始的帧号提交。乱序提交需限制在途帧数。`mdvaGopSize > 1` 对多帧使用分组压缩，`mdvaPredictivePaths` 控制路径预测编码。定义见 [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs)。
@@ -451,7 +452,7 @@ data TuningSpec = TuningSpec
 
 `TuningSpec` [Core/Tuning.hs](../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs)
 
-每个视图的投影面可见性工作区默认 512 MiB。线协议字段为 `max_visibility_memory_bytes`，单位为字节，0 表示不给工作区分配空间。超出预算或预留失败时返回 `VISIBILITY_BUDGET_EXCEEDED`，不会输出近似画面。例如 `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`
+每个视图的可见性工作区默认 512 MiB。线协议字段 `max_visibility_memory_bytes` 以字节计，0 表示不提供工作区。投影面排序和 PDF、SVG、`transformBox` 所需的覆盖计算分别使用该上限。预算不足或预留失败将中止操作。投影和 SVG 报告 `VISIBILITY_BUDGET_EXCEEDED`，PDF 着色错误由 `PDF_SHADING` 携带原因。使用 MathDraw.Plain 可按视图设置，例如 `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`。
 
 
 #### 描边几何

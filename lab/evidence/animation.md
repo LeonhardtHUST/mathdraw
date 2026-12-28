@@ -4,6 +4,8 @@ Date: 2026-12-20
 Work: `16 OrbitMotion` (`lab/demos/OrbitMotion.hs` + `MathDraw.Lab.Animation`)  
 Session model: Single `prepareRig` (`TransferToParent preparedResource`), per-frame `C.withScope C.ReleaseAll`, dual `.pdf` + `.svg` shipout.
 
+File sizes and hashes below identify the inputs and outputs of this experiment. See the [SVG benchmark](../../docs/SVG.md) for per-page size and display measurements.
+
 ## 1. Out-of-Order & Repeat Frame Consistency
 
 | Frame Index | Sequential `[0,150,299]` SVG SHA | Out-of-Order `[299,150,0]` SVG SHA | PDF Page Size | Match |

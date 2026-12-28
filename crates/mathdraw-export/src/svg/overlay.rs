@@ -1,144 +1,221 @@
-use mathdraw_core::{
-    flatten_cmd_to_pdf_ops, ColorRgba, FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, ProjectedTri2D,
-    StampContent, StampedAsset2D,
+use super::{
+    fmt_rgb, mesh,
+    path::{grid_divisor, Path, Paths, PATH_GRID},
+    rgb, Rgb, SvgViewport,
 };
+use glam::{DVec2, I64Vec2 as Point};
+use mathdraw_core::{
+    text::{FontKey, TextAsset},
+    FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, RenderError, StampContent, StampedAsset2D,
+};
+use std::collections::HashMap;
 use std::fmt::Write;
 
-fn svg_hex(c: ColorRgba) -> String {
-    let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", r, g, b)
+#[derive(Default)]
+pub(super) struct Glyphs {
+    paths: HashMap<(FontKey, u16), Option<(usize, u16)>>,
 }
 
-fn cmds_to_svg_d_flipped(cmds: &[PathCmd], ox: f32, oy: f32, page_h: f32) -> String {
-    let flat = flatten_cmd_to_pdf_ops(cmds);
-    let mut d = String::new();
-    for cmd in flat {
-        match cmd {
-            PathCmd::MoveTo { x, y } => {
-                let _ = write!(d, "M{:.4} {:.4} ", ox + x as f32, page_h - (oy + y as f32));
-            }
-            PathCmd::LineTo { x, y } => {
-                let _ = write!(d, "L{:.4} {:.4} ", ox + x as f32, page_h - (oy + y as f32));
-            }
-            PathCmd::CubicTo { x1, y1, x2, y2, x, y } => {
-                let _ = write!(
-                    d,
-                    "C{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} ",
-                    ox + x1 as f32,
-                    page_h - (oy + y1 as f32),
-                    ox + x2 as f32,
-                    page_h - (oy + y2 as f32),
-                    ox + x as f32,
-                    page_h - (oy + y as f32)
-                );
-            }
-            PathCmd::Close => d.push_str("Z "),
-            PathCmd::QuadTo { .. } | PathCmd::ArcTo { .. } => {}
+impl Glyphs {
+    fn paint(&mut self, out: &mut String, rect: [f64; 4], text: &TextAsset, vp: SvgViewport) {
+        let Some(place) = text.placement(rect) else { return };
+        let run = &text.run;
+        let [sx, sy] = place.scale;
+        let _ = write!(
+            out,
+            r#"<g fill="{}" fill-opacity="{}" transform="translate({} {}) scale(1 -1)">"#,
+            fmt_rgb(text.color),
+            text.color.a,
+            vp.ox,
+            vp.page_h - vp.oy
+        );
+        for item in &run.items {
+            let index = self.paths.len();
+            let id = self.paths.entry((run.font.key().clone(), item.gid)).or_insert_with(|| {
+                let (cmds, units) = run.font.glyph_design_outline(item.gid).expect("validated glyph and snapshot");
+                if cmds.is_empty() {
+                    return None;
+                }
+                let d = mathdraw_core::path_cmds_to_svg_d(&cmds);
+                let _ = write!(out, r#"<defs><path id="t{index}" d="{d}"/></defs>"#);
+                Some((index, units))
+            });
+            let Some((id, units)) = *id else { continue };
+            let [x, y] = place.point(item.origin);
+            let scale = run.size_pt / f64::from(units);
+            let [a, b, c, d] = item.transform.map(|v| v * scale);
+            let _ = write!(
+                out,
+                r##"<use href="#t{id}" transform="matrix({} {} {} {} {x} {y})"/>"##,
+                sx * a,
+                sy * b,
+                sx * c,
+                sy * d
+            );
         }
+        out.push_str("</g>\n");
     }
-    d
 }
 
-/// Emits pure-vector SVG `<clipPath>`, `<g opacity>`, and `<path>` elements for an Overlay2DLayer.
 pub(super) fn emit_layer(
     out: &mut String,
-    panel_idx: usize,
-    layer_idx: usize,
+    prefix: &str,
     layer: &Overlay2DLayer,
-    ox: f32,
-    oy: f32,
-    page_h: f32,
-) {
-    let prefix = format!("{panel_idx}_{layer_idx}");
-    emit_layer_rec(out, &prefix, layer, ox, oy, page_h);
-}
-
-fn emit_layer_rec(out: &mut String, prefix: &str, layer: &Overlay2DLayer, ox: f32, oy: f32, page_h: f32) {
+    vp: SvgViewport,
+    glyphs: &mut Glyphs,
+) -> Result<(), RenderError> {
     if layer.clip_cmds.as_deref().is_some_and(|c| c.is_empty()) || layer.opacity <= 0.0 {
-        return;
+        return Ok(());
     }
     let has_opacity = layer.opacity < 1.0;
     if has_opacity {
         let _ = writeln!(out, "<g opacity=\"{:.4}\">", layer.opacity);
     }
-    let has_clip = layer.clip_cmds.as_deref().is_some_and(|c| !c.is_empty());
     let parity = format!("ovr_{prefix}");
-    if let Some(ref clip_cmds) = layer.clip_cmds {
-        if !clip_cmds.is_empty() {
-            let cid = format!("ovc_{prefix}");
-            let cd = cmds_to_svg_d_flipped(clip_cmds, ox, oy, page_h);
-            let rule_attr = match layer.clip_rule {
-                FillRule::NonZero => "",
-                FillRule::EvenOdd => " clip-rule=\"evenodd\"",
-            };
-            let _ = writeln!(out, "<clipPath id=\"{cid}\"><path d=\"{cd}\"{rule_attr}/></clipPath>");
-            if layer
-                .nodes
-                .iter()
-                .any(|n| matches!(n, OverlayNode::Stamp(s) if matches!(s.content, StampContent::Raster(_))))
-            {
-                let _ = writeln!(out, r#"<clipPath id="{parity}"><path d="{cd}" clip-rule="evenodd"/></clipPath>"#);
+    let mut extra_clip = None;
+    if let Some(cmds) = &layer.clip_cmds {
+        let cid = format!("ovc_{prefix}");
+        let cd = vp.commands(cmds);
+        let rule = if layer.clip_rule == FillRule::EvenOdd { r#" clip-rule="evenodd""# } else { "" };
+        let _ = writeln!(out, r#"<clipPath id="{cid}"><path d="{cd}"{rule}/></clipPath>"#);
+        if layer.clip_rule != FillRule::EvenOdd && layer.nodes.iter().any(is_raster) {
+            let _ = writeln!(out, r#"<clipPath id="{parity}"><path d="{cd}" clip-rule="evenodd"/></clipPath>"#);
+            extra_clip = Some(parity.as_str());
+        }
+        let _ = writeln!(out, r#"<g clip-path="url(#{cid})">"#);
+    }
+    let mut fills = mesh::Batch::new(vp, 0., format!("o{prefix}"));
+    let mut tiles = Vec::new();
+    let mut paths = Paths::default();
+    for (ni, node) in layer.nodes.iter().enumerate() {
+        if !matches!(node, OverlayNode::TriBatch(_)) {
+            fills.flush(out, false)?;
+        }
+        if let Some(tile) = Tile::from_node(node, vp) {
+            paths.flush(out);
+            append_tile(&mut tiles, tile);
+            continue;
+        }
+        flush_tiles(out, &mut tiles);
+        if !matches!(node, OverlayNode::Path(_)) {
+            paths.flush(out);
+        }
+        match node {
+            OverlayNode::Path(item) => paths.push(out, vp.commands(&item.cmds), path_attrs(item)),
+            OverlayNode::Stamp(stamp) => emit_stamp(out, &format!("{prefix}_{ni}"), stamp, extra_clip, vp, glyphs),
+            OverlayNode::TriBatch(tris) => {
+                for group in tris.chunk_by(|a, b| a.vertex_colors[0].a == b.vertex_colors[0].a) {
+                    fills.push(out, group, group[0].vertex_colors[0].a)?;
+                }
             }
-            let _ = writeln!(out, "<g clip-path=\"url(#{cid})\">");
+            OverlayNode::Group(child) => emit_layer(out, &format!("{prefix}_{ni}"), child, vp, glyphs)?,
         }
     }
-
-    for (ni, node) in layer.nodes.iter().enumerate() {
-        let node_prefix = format!("{prefix}_{ni}");
-        emit_node(out, &node_prefix, node, has_clip.then_some(parity.as_str()), ox, oy, page_h);
-    }
-
-    if has_clip {
-        let _ = writeln!(out, "</g>");
+    fills.flush(out, false)?;
+    flush_tiles(out, &mut tiles);
+    paths.flush(out);
+    if layer.clip_cmds.is_some() {
+        out.push_str("</g>\n");
     }
     if has_opacity {
-        let _ = writeln!(out, "</g>");
+        out.push_str("</g>\n");
+    }
+    Ok(())
+}
+
+fn is_raster(node: &OverlayNode) -> bool {
+    matches!(node, OverlayNode::Stamp(s) if matches!(s.content, StampContent::Raster(_)))
+}
+
+struct Tile {
+    lo: Point,
+    hi: Point,
+    color: Rgb,
+}
+
+impl Tile {
+    fn from_node(node: &OverlayNode, vp: SvgViewport) -> Option<Self> {
+        let OverlayNode::Path(item) = node else { return None };
+        let fill = item.fill?;
+        if item.stroke.is_some() || fill.a != 1. {
+            return None;
+        }
+        use PathCmd::*;
+        let [MoveTo { x, y }, LineTo { x: x1, y: y1 }, LineTo { x: x2, y: y2 }, LineTo { x: x3, y: y3 }, Close] =
+            item.cmds[..]
+        else {
+            return None;
+        };
+        let [a, b, c, d] = [(x, y), (x1, y1), (x2, y2), (x3, y3)].map(|(x, y)| vp.detail(DVec2::new(x, y)));
+        let (u, v) = (Point::new(a.x, c.y), Point::new(c.x, a.y));
+        if a.x == c.x || a.y == c.y || !((b == u && d == v) || (b == v && d == u)) {
+            return None;
+        }
+        Some(Self { lo: a.min(c), hi: a.max(c), color: fill.rgb8() })
+    }
+
+    fn extends(&self, other: &Self) -> bool {
+        let (a, b) = (self, other);
+        if self.color != other.color || a.lo.cmpgt(b.hi).any() || b.lo.cmpgt(a.hi).any() {
+            return false;
+        }
+        (a.lo.x == b.lo.x && a.hi.x == b.hi.x) || (a.lo.y == b.lo.y && a.hi.y == b.hi.y)
     }
 }
 
-fn emit_node(
-    out: &mut String,
-    prefix: &str,
-    node: &OverlayNode,
-    raster_parity_clip: Option<&str>,
-    ox: f32,
-    oy: f32,
-    page_h: f32,
-) {
-    match node {
-        OverlayNode::Path(item) => emit_path_item(out, item, ox, oy, page_h),
-        OverlayNode::Stamp(stamp) => emit_stamp(out, prefix, stamp, raster_parity_clip, ox, oy, page_h),
-        OverlayNode::TriBatch(tris) => emit_tri_batch(out, prefix, tris, ox, oy, page_h),
-        OverlayNode::Group(child) => emit_layer_rec(out, prefix, child, ox, oy, page_h),
+fn append_tile(tiles: &mut Vec<Tile>, tile: Tile) {
+    if let Some(prev) = tiles.last_mut().filter(|t| t.extends(&tile)) {
+        prev.lo = prev.lo.min(tile.lo);
+        prev.hi = prev.hi.max(tile.hi);
+    } else {
+        tiles.push(tile);
     }
 }
 
-fn emit_path_item(out: &mut String, item: &Path2DItem, ox: f32, oy: f32, page_h: f32) {
-    if item.cmds.is_empty() {
+fn flush_tiles(out: &mut String, tiles: &mut Vec<Tile>) {
+    if tiles.is_empty() {
         return;
     }
-    let d = cmds_to_svg_d_flipped(&item.cmds, ox, oy, page_h);
-    let fill_str = match item.fill {
-        Some(c) => match item.fill_rule {
-            FillRule::NonZero => format!("fill=\"{}\" fill-opacity=\"{:.3}\"", svg_hex(c), c.a),
-            FillRule::EvenOdd => format!("fill=\"{}\" fill-opacity=\"{:.3}\" fill-rule=\"evenodd\"", svg_hex(c), c.a),
-        },
-        None => "fill=\"none\"".to_string(),
-    };
-    let stroke_str = match &item.stroke {
-        Some(st) if !st.dash_pt.is_empty() && item.dash_offset_pt != 0.0 => {
-            format!(
-                "{} stroke-dashoffset=\"{:.3}\"",
-                super::pen_attrs(st),
-                st.dash_phase(f64::from(item.dash_offset_pt))
-            )
+    let divisor = grid_divisor(tiles.iter().flat_map(|tile| [tile.lo, tile.hi]), PATH_GRID);
+    let scale = PATH_GRID / divisor;
+    if scale > 1 {
+        let _ = write!(out, r#"<g transform="scale({})">"#, 1. / scale as f64);
+    }
+    let mut path = Path::new(1);
+    for group in tiles.chunk_by(|a, b| a.color == b.color) {
+        path.reset();
+        for &Tile { lo, hi, .. } in group {
+            let (lo, hi) = (lo / divisor, hi / divisor);
+            path.ring([lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y)].into_iter());
         }
-        Some(st) => super::pen_attrs(st),
-        None => "stroke=\"none\"".to_string(),
-    };
-    let _ = writeln!(out, "<path d=\"{d}\" {fill_str} {stroke_str}/>");
+        let _ = write!(out, r#"<path d="{}" fill="{}"/>"#, path.data, rgb(group[0].color));
+    }
+    if scale > 1 {
+        out.push_str("</g>");
+    }
+    tiles.clear();
+}
+
+fn path_attrs(item: &Path2DItem) -> String {
+    let mut out = String::new();
+    if let Some(c) = item.fill {
+        let _ = write!(out, r#"fill="{}""#, fmt_rgb(c));
+        if c.a != 1. || item.stroke.is_some() {
+            let _ = write!(out, r#" fill-opacity="{:.3}""#, c.a);
+        }
+        if item.fill_rule == FillRule::EvenOdd {
+            out.push_str(r#" fill-rule="evenodd""#);
+        }
+    } else {
+        out.push_str(r#"fill="none""#);
+    }
+    if let Some(st) = &item.stroke {
+        let _ = write!(out, " {}", super::pen_attrs(st));
+        if !st.dash_pt.is_empty() && item.dash_offset_pt != 0. {
+            let _ = write!(out, r#" stroke-dashoffset="{:.3}""#, st.dash_phase(f64::from(item.dash_offset_pt)));
+        }
+    }
+    out
 }
 
 fn emit_stamp(
@@ -146,95 +223,39 @@ fn emit_stamp(
     prefix: &str,
     stamp: &StampedAsset2D,
     raster_parity_clip: Option<&str>,
-    ox: f32,
-    oy: f32,
-    page_h: f32,
+    vp: SvgViewport,
+    glyphs: &mut Glyphs,
 ) {
     match &stamp.content {
-        StampContent::Vector(shapes) => emit_shapes(out, stamp.rect, shapes, ox, oy, page_h),
-        StampContent::Text(text) => emit_text(out, stamp.rect, text, ox, oy, page_h),
+        StampContent::Vector(shapes) => emit_shapes(out, stamp.rect, shapes, vp),
+        StampContent::Text(text) => glyphs.paint(out, stamp.rect, text, vp),
         StampContent::Raster(r) => {
             let id = format!("overlay_{prefix}");
             super::define_image(out, r, &id);
             let [x, y, w, h] = stamp.rect;
-            let tx = f64::from(ox) + x;
-            let ty = f64::from(page_h - oy) - y - h;
+            let tx = f64::from(vp.ox) + x;
+            let ty = f64::from(vp.page_h - vp.oy) - y - h;
             if let Some(parity) = raster_parity_clip {
                 let _ = writeln!(out, r##"<g clip-path="url(#{parity})">"##);
             }
             let _ = writeln!(out, r##"<use href="#{id}" transform="translate({tx} {ty}) scale({w} {h})"/>"##);
             if raster_parity_clip.is_some() {
-                let _ = writeln!(out, "</g>");
+                out.push_str("</g>\n");
             }
         }
     }
 }
 
-fn emit_tri_batch(out: &mut String, prefix: &str, tris: &[ProjectedTri2D], ox: f32, oy: f32, page_h: f32) {
-    if tris.is_empty() {
-        return;
-    }
-    let alpha = tris[0].vertex_colors[0].a;
-    super::emit_svg_tris(
-        out,
-        tris,
-        &[],
-        super::SvgSheetStyle { clip_id: prefix, alpha, per_sheet: false, bevel_pt: 0.0, mesh_edge: None, edges: &[] },
-        super::SvgViewport { ox, oy, page_h },
-    );
-}
-
-fn emit_text(out: &mut String, rect: [f64; 4], text: &mathdraw_core::text::TextAsset, ox: f32, oy: f32, page_h: f32) {
-    let fill = svg_hex(text.color);
-    let alpha = text.color.a;
-    for path in text.paths(rect).expect("validated run and snapshot") {
-        if path.is_empty() {
-            continue;
+fn emit_shapes(out: &mut String, [x, y, w, h]: [f64; 4], shapes: &[mathdraw_core::VectorShape2D], vp: SvgViewport) {
+    let mut paths = Paths::default();
+    for shape in shapes.iter().filter(|s| s.exterior.len() >= 3) {
+        let Some(fill) = shape.fill else { continue };
+        let mut path = Path::new(PATH_GRID);
+        for ring in std::iter::once(&shape.exterior).chain(&shape.holes) {
+            path.ring(ring.iter().map(|p| vp.detail(DVec2::new(x + p[0] * w, y + p[1] * h))));
         }
-        let d = mathdraw_core::path_cmds_to_svg_d(&path);
-        let _ = writeln!(
-            out,
-            r#"<path d="{d}" fill="{fill}" fill-opacity="{alpha}" fill-rule="nonzero" transform="translate({ox} {}) scale(1 -1)"/>"#,
-            page_h - oy
-        );
+        let style = format!(r#"fill="{}" fill-opacity="{:.3}" fill-rule="evenodd""#, fmt_rgb(fill), fill.a);
+        paths.push(out, path.data, style);
     }
-}
-
-fn emit_shapes(
-    out: &mut String,
-    [x, y, w, h]: [f64; 4],
-    shapes: &[mathdraw_core::VectorShape2D],
-    ox: f32,
-    oy: f32,
-    page_h: f32,
-) {
-    for shape in shapes {
-        if shape.exterior.len() < 3 {
-            continue;
-        }
-        let Some(fill) = shape.fill else {
-            continue;
-        };
-        let mut d = String::new();
-        let mut push_ring = |ring: &[[f64; 2]]| {
-            for (i, p) in ring.iter().enumerate() {
-                let px = ox + (x + p[0] * w) as f32;
-                let py = page_h - (oy + (y + p[1] * h) as f32);
-                let cmd = ["L", "M"][usize::from(i == 0)];
-                let _ = write!(d, "{}{:.4} {:.4} ", cmd, px, py);
-            }
-            d.push_str("Z ");
-        };
-        push_ring(&shape.exterior);
-        for h in &shape.holes {
-            push_ring(h);
-        }
-        let _ = writeln!(
-            out,
-            "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" fill-rule=\"evenodd\"/>",
-            d,
-            svg_hex(fill),
-            fill.a
-        );
-    }
+    paths.flush(out);
 }

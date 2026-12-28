@@ -167,8 +167,10 @@ pub(super) fn pdf_owned(path: &str, resolved: &ResolvedOwnedDiagram, spec: &crat
 
 pub(super) fn svg_owned(path: &str, resolved: &ResolvedOwnedDiagram) -> RpcResponse {
     let panels = borrow_viewport_panels(&resolved.panels);
-    let svg_text = write_vector_svg(resolved.width_pt, resolved.height_pt, &panels);
-    write_output_bytes(path, svg_text.as_bytes())
+    match write_vector_svg(resolved.width_pt, resolved.height_pt, &panels) {
+        Ok(svg) => write_output_bytes(path, svg.as_bytes()),
+        Err(error) => RpcResponse::Err { error: error.into() },
+    }
 }
 
 pub(super) fn glb(

@@ -58,7 +58,7 @@ python3 lab/scripts/check_lab.py --bench   # Compile, shared-split, watch, and 3
 - `lab/evidence/env.md` — toolchain & sandbox environment snapshot
 - `lab/evidence/figures.tsv` — index of all 16 works, commands, assertions, artifacts, and visual status
 - `lab/evidence/recipe.md` — Experiment A (`withSplit` vs `RecipeAst` RPC counts)
-- `lab/evidence/style.md` — Experiment B (`StyleSpec` Record vs `StyleFunc`) + `Core-Gap-01` (closed in Core RPC v6)
+- [Style composition and stroke output](evidence/style.md) — `StyleSpec` inheritance, joins, caps and miter limits
 - `lab/evidence/watch.md` — `--watch` cold/hot compile & save-to-PDF benchmarks
 - `lab/evidence/animation.md` — 300-frame single-session long run, out-of-order SHA & memory profiling
 - `lab/evidence/api.tsv` — symbol-level usage & classification table
@@ -82,4 +82,4 @@ lab/scripts/mathdraw-lab lab/demos/CoaxialPencilsShowcase.hs -o lab/out/coaxial_
 
 ## Text studies
 
-[Typography and region layout](evidence/text-studies.md) provides two runnable demos and six individual checks. [Formula backends](evidence/formula-backends.md) compares LaTeX, Typst and an optional live rtex session. The Lab uses public Core operations and its own Cabal project.
+[Typography and region layout](evidence/text-studies.md) covers the three typography examples and the glyph positioning proof. For file sizes and display times, see the [SVG measurements](../docs/SVG.md). [Formula backends](evidence/formula-backends.md) compares LaTeX, Typst and an optional live rtex session. The Lab uses public Core operations and its own Cabal project.

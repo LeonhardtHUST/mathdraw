@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | `render_demos.py` | 构建并渲染 `examples/` 下的 Haskell（Plain / Core）与 Rust 静态样例 | `review/*.{pdf,svg,glb}` |
 | `render_animations.py` | 构建并渲染独立 MDVA 矢量动画样例 | `review/animations/<sample\|full>/<name>/` |
-| `render_showcase.py` | 生成并压缩 README 首页三联纯矢量 SMIL SVG 展示动画 | `assets/animations/*.svg` |
+| `render_showcase.py` | 组装 README 首页三联纯矢量 SMIL SVG 展示动画，保留单帧坐标和描边 | `assets/animations/*.svg` |
 | `render_lab.py` | 编译并渲染 `lab/demos/` 样例 | `review/lab/*.{pdf,svg}`（可选同步渲染文字排版研究到 `review/text/`） |
 | `render_stress.py` | 渲染压测图件与视频（PDF / SVG / MP4） | `review/stress/<smoke\|full>/` |
 | `assemble_review.py` | **合册门面**：按需调度上述生成器，合并并生成带书签的审阅合册 | `review/mathdraw_demos.pdf` 与 `.index.tsv` |
@@ -40,7 +40,7 @@ python3 -B scripts/render_demos.py --skip-haskell
 # 渲染全部 22 个 Lab 主图件到 review/lab/
 python3 -B scripts/render_lab.py
 
-# 同时把 9 个文字/区域排版研究样例渲染到 review/text/
+# 同时把三个 Lab 文字样例和一页字形定位对照渲染到 review/text/
 python3 -B scripts/render_lab.py --with-text-studies
 
 # 按名称过滤单个 Lab 样例（跳过 daemon 重编）
@@ -63,7 +63,7 @@ python3 -B scripts/render_animations.py --verify-player
 ### 4. 更新 README 首页展示动画
 
 ```sh
-# 重建并压缩全部 3 个 README 纯矢量 SMIL SVG 动画到 assets/animations/
+# 重建全部 3 个 README 纯矢量 SMIL SVG 动画到 assets/animations/
 python3 -B scripts/render_showcase.py
 
 # 跳过 daemon 编译，只重渲染其中单个动画
@@ -148,12 +148,14 @@ python3 -B scripts/tests/test_release.py
 - `scripts/audits/`：专项导出审计与排查工具
   - `check_type4.py`：校验 Type 4 的外轮廓、共边、局部亮点和流调用，并输出 48 份压力 PDF 的体积对比。可用 `--book-baseline FILE` 核对合册页数和体积
   - `check_stage_b.py`：用 MuPDF、Poppler 和 Ghostscript 核对接缝和画序
+  - `benchmark_svg.py` 统计同名 SVG 与 PDF 的实际字节、gzip 大小及路径数，核对本地引用。指定 `--repeat 3` 测量 librsvg 解析、首次绘制及 2 倍重绘，`--check-grid` 检查三种 Mandelbrot 网格的中心颜色。[复验说明](../docs/SVG.md)
   - `benchmark_pdf.c`：按页记录 MuPDF 的加载、显示列表构建和缩放绘制时间
   - `check_text_exports.py`：原生文字与 PDF 字体嵌入回读审计
   - `check_stroke_exports.py`：描边几何契约与样张审计
   - `check_animation.js`：Node.js 侧校验 MDVA 帧解码器
   - `probe_pdf_shader.py`：PDF 着色流离线实验探针
 - `scripts/tests/`：脚本与打包验收测试
+  - `test_review_svg.py` 验证 SMIL 每帧的局部资源引用、视口与路径精度
   - `test_review_assembly.py`：合册裁剪、旋转、书签与失败原子性回归测试
   - `test_release.py`：临时安装前缀下的发版包端到端验收测试
 - `scripts/hygiene/`：Rust AST 复杂度与容差检查器（由 `check_hygiene.py` 调用）

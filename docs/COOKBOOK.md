@@ -82,6 +82,8 @@ panel <- renderScene view vp scene
 
 The dodecahedron stress example bundles 70 vector frames into one SVG, plays them at 20 fps, and keeps its first frame visible in static renderers. Generate it with `python3 -B scripts/render_stress.py --figure 10 --format svg`. [Open the SVG](../assets/animations/dodecahedron-unfolding.svg) · [Example source](../examples/plain/stress/DodecaNetDemo.hs)
 
+When assembling a single SMIL file, preserve each frame’s `viewBox` and path coordinates. Prefix IDs and references with the same frame identifier. See the [assembler](../scripts/lib/showcase_svg.py) and [page and animation results](SVG.md#画面与动画).
+
 ## 6. 2D Scalar Field Region, Glyph Punch-Out, Masked Heatmap & 3D Extrusion
 
 ```haskell

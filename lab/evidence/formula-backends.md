@@ -1,6 +1,6 @@
 # 定位字形与公式后端验收
 
-源码见 [Formula.hs](../src/MathDraw/Lab/Formula.hs)、[FormulaProof.hs](../scripts/FormulaProof.hs)、[桥接程序](../scripts/formula_bridge.py)与[独立检查器](../scripts/check_formula_backends.py)。原实验使用 Core RPC v5。复验时客户端与 daemon 使用同一版本。rtex 进程、Display List 和事件缓存只存在于 Lab。
+源码见 [Formula.hs](../src/MathDraw/Lab/Formula.hs)、[FormulaProof.hs](../scripts/FormulaProof.hs)、[桥接程序](../scripts/formula_bridge.py)与[独立检查器](../scripts/check_formula_backends.py)。复验时客户端与 daemon 使用同一版本。rtex 进程、Display List 和事件缓存只存在于 Lab。
 
 ## 复现
 
@@ -17,7 +17,7 @@ python3 -B lab/scripts/check_formula_backends.py --live
 
 ## 作品
 
-本轮 10 页文字与公式合并样张已通过人工目视审阅。人工复制测试确认，从 PDF 复制 rtex 公式会得到乱码。该缺陷与可见字形的嵌入结果分别记录。历史合并样张路径为 `review/text/text-review.pdf`。[Roadmap](../../docs/ROADMAP.md#1-出版色彩与跨阅读器验证)
+人工复制测试确认，从 PDF 复制 rtex 公式会得到乱码。该缺陷与可见字形的嵌入结果分别记录。[Roadmap](../../docs/ROADMAP.md#1-出版色彩与跨阅读器验证)
 
 - 定位对照与六项文字实验的复现步骤见[文字排版与字形几何](text-studies.md)。
 - 三个后端对照生成 `backends.pdf` 和 `backends.svg`。公式为 `\frac{x_i^2}{\sqrt{1+x}}`，Typst 输入为 `$frac(x_i^2, sqrt(1+x))$`。LaTeX、Typst 仅返回图形，墨迹尺寸分别为 28.200 × 22.429 和 20.840 × 17.660 bp，基线未知。rtex 逻辑宽、高、深为 21.631893、12.692880、7.226410 bp。
@@ -29,7 +29,7 @@ python3 -B lab/scripts/check_formula_backends.py --live
 | 项目 | 复跑入口与实测结果 |
 | --- | --- |
 | G01、G02 | Cargo 的 positioned_round_trip_does_not_shape_or_reapply_offsets 测试。原生 AV To 重建后轮廓与度量相等，第二字上移 3 bp，其余原点与原 run 不变，外部路径未调用塑形器。 |
-| G03 | scripts/audits/check_text_exports.py 比较 Tm、SVG 起点、曲线及公告牌，旋转、镜像、剪切与非等比缩放最大误差 0.00004 bp。 |
+| G03 | scripts/audits/check_text_exports.py 比较 Tm、SVG 起点、曲线及公告牌，解析字形定义及引用变换，旋转、镜像、剪切与非等比缩放的定位误差须小于 0.01 bp。 |
 | G04、G05 | text.rs、TextSpec.hs 和 contracts.py 对照空白、空列表、GID 0、无映射、附标、face、GID、区间、超限与非有限坐标。错误未污染后续请求。 |
 | G06 | aliases.pdf 中 ffi、ﬃ 和无映射同形字只有一份底层字体流。RTL 的逻辑原文与两种 Poppler 输出分别严格比对，另含非 BMP。 |
 | G07、G08 | TextProof.hs、positions.py 和 lifecycle.py 检查重复 Form、轴隔离、三种策略、批量导入、失效租约、文件替换和跨会话拒绝。 |
@@ -41,7 +41,7 @@ python3 -B lab/scripts/check_formula_backends.py --live
 | F06 | 错误命令后修复、中文偏移、更新前导、杀死子进程、按当前全文恢复、空队列超时均已验证。原始错误及重启次数见 bridge.jsonl。 |
 | F07 | 首次、更新、重复和完整回退分别记录。原始样本和计算口径见下文。 |
 
-通用导入失真的原因在 usvg 0.45 的变换引用。hayro-svg 给出 0.00996264，缓存的绝对变换重复叠加为 0.00009925419，Y 轴翻转也被抵消。沿节点树累计局部矩阵后，引用与同位置直接路径一致。PDF 页保留物理边界与留白，普通 SVG 仍按墨迹定尺寸。旧失真样例留在 failed-import/，差异图为 whole-diff.png。另将原生数学公式和 LuaLaTeX 参考页按基线原点对齐，300 dpi 平均绝对灰度差为 8.01 / 255，叠图为 stix-overlay.png。
+通用导入失真的原因在 usvg 0.45 的变换引用。hayro-svg 给出 0.00996264，缓存的绝对变换重复叠加为 0.00009925419，Y 轴翻转也被抵消。沿节点树累计局部矩阵后，引用与同位置直接路径一致。PDF 页保留物理边界与留白，普通 SVG 仍按墨迹定尺寸。
 
 ## 计时
 

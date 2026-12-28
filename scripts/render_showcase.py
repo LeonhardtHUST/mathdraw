@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and compact the pure-vector SMIL SVG showcase animations in assets/animations/."""
+"""Generate the pure-vector SMIL SVG showcase animations in assets/animations/."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from typing import Dict, List, Tuple
 
 from lib.animations import Animation, build_haskell_animation
 from lib.daemon import managed_daemon, run_cmd
-from lib.showcase_svg import compact_smil_svg, pack_frames_to_smil_svg
+from lib.showcase_svg import pack_frames_to_smil_svg
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,6 @@ class ShowcaseSpec:
     source: str
     frames: int
     fps: float
-    decimals: int
     ping_pong: bool = False
     end_hold: int = 1
 
@@ -40,7 +39,6 @@ SHOWCASES: Tuple[ShowcaseSpec, ...] = (
         source="examples/plain/haskell/SphereEversionAnim.hs",
         frames=21,
         fps=10.0,
-        decimals=1,
         ping_pong=True,
         end_hold=2,
     ),
@@ -51,7 +49,6 @@ SHOWCASES: Tuple[ShowcaseSpec, ...] = (
         source="examples/plain/haskell/GenusMorphAnim.hs",
         frames=36,
         fps=9.0,
-        decimals=1,
         ping_pong=False,
     ),
     ShowcaseSpec(
@@ -61,7 +58,6 @@ SHOWCASES: Tuple[ShowcaseSpec, ...] = (
         source="examples/plain/stress/DodecaNetDemo.hs",
         frames=70,
         fps=20.0,
-        decimals=1,
         ping_pong=False,
     ),
 )
@@ -105,35 +101,19 @@ def _render_haskell_showcase(
             frame_files,
             out_path,
             fps=spec.fps,
-            decimals=spec.decimals,
             ping_pong=spec.ping_pong,
             end_hold=spec.end_hold,
         )
     return time.monotonic() - t0
 
 
-def _render_dodeca_showcase(
-    repo_root: Path,
-    spec: ShowcaseSpec,
-    env: Dict[str, str],
-    skip_rust_build: bool,
-) -> float:
+def _render_dodeca_showcase(repo_root: Path, spec: ShowcaseSpec, env: Dict[str, str]) -> float:
     t0 = time.monotonic()
-    _ = skip_rust_build
-    cargo_target = Path(env.get("CARGO_TARGET_DIR", str(repo_root / "target"))).absolute()
-    stress_root = cargo_target / "stress"
-    before = set(stress_root.glob("**/10-anim.svg")) if stress_root.is_dir() else set()
     cmd = [sys.executable, "-B", "scripts/render_stress.py", "--figure", "10", "--format", "svg"]
     run_cmd(cmd, repo_root, env, "render dodecahedron-unfolding")
-    after = sorted(
-        (set(stress_root.glob("**/10-anim.svg")) - before) or set(stress_root.glob("**/10-anim.svg")),
-        key=lambda x: x.stat().st_mtime,
-    )
-    if not after:
-        raise RuntimeError(f"Expected stress animation SVG under {stress_root}/*/10-anim.svg")
-    raw_svg = after[-1]
-    out_path = repo_root / spec.output_rel
-    compact_smil_svg(raw_svg, out_path, fps=spec.fps, decimals=spec.decimals)
+    output = repo_root / spec.output_rel
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(repo_root / "review/stress/smoke/10-anim.svg", output)
     return time.monotonic() - t0
 
 
@@ -180,7 +160,7 @@ def main() -> int:
                 summary.append((spec.name, repo_root / spec.output_rel, dt))
 
     for spec in dodeca_specs:
-        dt = _render_dodeca_showcase(repo_root, spec, env, skip_rust_build=True)
+        dt = _render_dodeca_showcase(repo_root, spec, env)
         summary.append((spec.name, repo_root / spec.output_rel, dt))
 
     print("\n=== README Showcase Summary ===")

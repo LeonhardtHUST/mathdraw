@@ -277,6 +277,7 @@ fn draw_viewport_panel(content: &mut Content, panel: &ViewportPanel<'_>, ctx: &m
     let vp = (panel.scene.viewport_pt.0 as f32, panel.scene.viewport_pt.1 as f32);
 
     ctx.anti_seam_bevel_pt = panel.scene.tuning.anti_seam_bevel_pt.max(0.0);
+    ctx.max_visibility_memory_bytes = panel.scene.tuning.max_visibility_memory_bytes;
 
     if let Some(bg) = panel.scene.background {
         content.save_state();

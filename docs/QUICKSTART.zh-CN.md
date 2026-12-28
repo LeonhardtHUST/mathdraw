@@ -66,6 +66,8 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 运行后，当前目录会出现 `sphere.pdf`、`sphere.svg` 和 `sphere.glb`。`meshSphere` 在绘图会话内创建网格，`meshNode` 把它放进 `Scene3D`，`renderScene` 返回用于二维导出的 `Box2D`，`shipoutGlb` 直接接收三维场景。
 
+在浏览器中打开 SVG 就能查看矢量图。若曲面采用顶点着色，SVG 在每片内使用顶点平均色，PDF 则在片内平滑插值。[文件体积和显示效果](SVG.md)
+
 `runMathDrawDefault` 来自 `MathDraw.Plain`。它读取 `MATHDRAW_SOCKET`，未设置时连接 `/tmp/mathdraw-daemon.sock`。Core 的对应入口 `runMathDraw` 接受显式套接字路径。`main` 将 `Draw` 动作交给会话运行，遇到 `Left` 时打印错误并以非零状态退出。
 
 ---

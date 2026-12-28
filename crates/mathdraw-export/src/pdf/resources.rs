@@ -83,6 +83,7 @@ pub(super) struct PdfRenderCtx {
     images: Vec<ImageXObjEntry>,
     shadings: Vec<ShadingEntry>,
     pub(super) anti_seam_bevel_pt: f32,
+    pub(super) max_visibility_memory_bytes: usize,
     pub(super) coord_bits: CoordBits,
 }
 
@@ -98,7 +99,8 @@ impl PdfRenderCtx {
             xobjects: Vec::new(),
             images: Vec::new(),
             shadings: Vec::new(),
-            anti_seam_bevel_pt: 0.18,
+            anti_seam_bevel_pt: mathdraw_core::TuningSpec::default().anti_seam_bevel_pt,
+            max_visibility_memory_bytes: mathdraw_core::TuningSpec::default().max_visibility_memory_bytes,
             coord_bits: CoordBits::DEFAULT,
         }
     }

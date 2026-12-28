@@ -4,7 +4,6 @@
 import argparse
 import hashlib
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -69,7 +68,14 @@ def export(rpc, diagram, base):
 
 
 def paths(svg, width):
-    return [e.attrib for e in svg.findall(".//{*}path") if float(e.get("stroke-width", 0)) == width]
+    def walk(node, inherited):
+        local = {**inherited, **node.attrib}
+        if node.tag.endswith("}path") and float(local.get("stroke-width", 0)) == width:
+            yield local
+        for child in node:
+            yield from walk(child, local)
+
+    return list(walk(svg, {}))
 
 
 def check_matrix():
@@ -115,6 +121,15 @@ def validate(rpc):
     print("Rejected", len(bad), "invalid strokes. A/B/A widths", sizes)
 
 
+def path_coordinates(d):
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.svgLib.path import parse_path
+
+    pen = RecordingPen()
+    parse_path(d, pen)
+    return [v for _, points in pen.value for point in points for v in point]
+
+
 def coordinates(rpc):
     values = [
         11.123457,
@@ -147,7 +162,7 @@ def coordinates(rpc):
     ]
     xml = paths(svg, 1.25)
     assert all(float(p["stroke-dasharray"].split()[0]) > 0 for p in xml)
-    svg_coords = [list(map(float, re.findall(r"[-.0-9]+", p["d"]))) for p in xml]
+    svg_coords = [path_coordinates(p["d"]) for p in xml]
     result = {}
     for fmt, samples in [("svg", svg_coords), ("pdf", pdf)]:
         assert len(samples) == 9 and samples == [samples[0]] * 9

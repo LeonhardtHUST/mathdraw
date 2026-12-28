@@ -614,7 +614,7 @@ mod tests {
         let pdf_bytes =
             write_vector_pdf(100.0, 100.0, &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         assert!(pdf_bytes.starts_with(b"%PDF-"));
-        let svg_text = write_vector_svg(100.0, 100.0, &panels);
+        let svg_text = write_vector_svg(100.0, 100.0, &panels).expect("SVG export");
         assert!(svg_text.contains("clip-rule=\"evenodd\""));
     }
 
@@ -673,7 +673,7 @@ mod tests {
         let pdf =
             write_vector_pdf(100.0, 100.0, &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
-        let svg = write_vector_svg(100.0, 100.0, &panels);
+        let svg = write_vector_svg(100.0, 100.0, &panels).expect("SVG export");
         assert!(svg.contains("<image "));
 
         let empty_clip_layer = Overlay2DLayerRef {
@@ -688,7 +688,7 @@ mod tests {
         };
         let epanel = cache.get_panel(GeomHandle(eid)).expect("empty-clip panel cached");
         let empty = [ViewportPanel { scene: epanel, offset_x_pt: 0., offset_y_pt: 0. }];
-        assert!(!write_vector_svg(100., 100., &empty).contains("<image "));
+        assert!(!write_vector_svg(100., 100., &empty).expect("SVG export").contains("<image "));
         assert!(!String::from_utf8_lossy(
             &write_vector_pdf(100., 100., &empty, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0
         )

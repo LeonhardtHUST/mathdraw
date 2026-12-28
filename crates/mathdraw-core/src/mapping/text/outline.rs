@@ -114,10 +114,21 @@ fn place(path: &BezPath, matrix: Affine) -> Vec<PathCmd> {
 }
 
 impl FontInstance {
-    pub fn glyph_outline(&self, gid: u16) -> Result<Vec<PathCmd>, TextError> {
+    fn design_path(&self, gid: u16) -> Result<(BezPath, u16), TextError> {
         let face = self.face()?;
         let path = read(&face, gid).map_err(|e| e.context(self, "glyphOutline"))?;
-        Ok(place(&path, Affine::scale(1. / f64::from(face.units_per_em()))))
+        Ok((path, face.units_per_em()))
+    }
+
+    /// Preserve the font's native coordinates for reusable vector outlines.
+    pub fn glyph_design_outline(&self, gid: u16) -> Result<(Vec<PathCmd>, u16), TextError> {
+        let (path, units) = self.design_path(gid)?;
+        Ok((place(&path, Affine::IDENTITY), units))
+    }
+
+    pub fn glyph_outline(&self, gid: u16) -> Result<Vec<PathCmd>, TextError> {
+        let (path, units) = self.design_path(gid)?;
+        Ok(place(&path, Affine::scale(1. / f64::from(units))))
     }
 }
 

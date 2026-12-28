@@ -86,18 +86,24 @@ fn validate_tri_mode(tri_mode: &TriVectorizeMode, tri_count: usize) -> Result<()
     }
 }
 
+#[derive(Clone, Copy)]
+struct Limits {
+    max_threads: usize,
+    visibility_bytes: usize,
+}
+
 struct TransformSink<'a> {
     page_h: f64,
     spec: &'a BoxTransformSpec,
-    max_threads: usize,
+    limits: Limits,
     stack: Vec<Overlay2DLayer>,
     /// Tracks whether the outer panel viewport clip pushed by `lower_page_to_sink` is active.
     depth: usize,
 }
 
 impl<'a> TransformSink<'a> {
-    fn new(page_h: f64, spec: &'a BoxTransformSpec, max_threads: usize) -> Self {
-        Self { page_h, spec, max_threads: max_threads.max(1), stack: vec![Overlay2DLayer::default()], depth: 0 }
+    fn new(page_h: f64, spec: &'a BoxTransformSpec, limits: Limits) -> Self {
+        Self { page_h, spec, limits, stack: vec![Overlay2DLayer::default()], depth: 0 }
     }
 
     fn current(&mut self) -> &mut Overlay2DLayer {
@@ -176,7 +182,7 @@ impl DisplaySink for TransformSink<'_> {
                 ProjectedTri2D::from_display(p, t.colors)
             })
             .collect();
-        let nodes = iso_bands::vectorize(projected, &self.spec.tri_mode, self.max_threads)?;
+        let nodes = iso_bands::vectorize(projected, &self.spec.tri_mode, self.limits)?;
         self.current().nodes.extend(nodes);
         Ok(())
     }
@@ -287,7 +293,7 @@ impl DisplaySink for TransformSink<'_> {
 fn transform_overlay_layer(
     layer: &Overlay2DLayer,
     spec: &BoxTransformSpec,
-    max_threads: usize,
+    limits: Limits,
 ) -> Result<Overlay2DLayer, String> {
     if layer.clip_cmds.as_deref().is_some_and(|c| c.is_empty()) || layer.opacity <= 0.0 {
         return Ok(Overlay2DLayer { clip_cmds: Some(Vec::new()), ..Overlay2DLayer::default() });
@@ -304,10 +310,10 @@ fn transform_overlay_layer(
                 }
             }
             OverlayNode::TriBatch(tris) => {
-                nodes.extend(iso_bands::vectorize(tris.clone(), &spec.tri_mode, max_threads)?);
+                nodes.extend(iso_bands::vectorize(tris.clone(), &spec.tri_mode, limits)?);
             }
             OverlayNode::Group(child) => {
-                let transformed = transform_overlay_layer(child, spec, max_threads)?;
+                let transformed = transform_overlay_layer(child, spec, limits)?;
                 if !transformed.nodes.is_empty() {
                     nodes.push(OverlayNode::Group(transformed));
                 }
@@ -348,7 +354,7 @@ pub fn transform_scene_with_threads(
     max_threads: usize,
 ) -> Result<RenderedScene2D, String> {
     validate_tri_mode(&spec.tri_mode, 0)?;
-    let max_threads = max_threads.max(1);
+    let limits = Limits { max_threads: max_threads.max(1), visibility_bytes: scene.tuning.max_visibility_memory_bytes };
     let mut out = RenderedScene2D::empty(scene.viewport_pt);
     out.background = scene.background;
     out.tuning = scene.tuning;
@@ -371,7 +377,7 @@ pub fn transform_scene_with_threads(
             background: ColorRgba::new(0.0, 0.0, 0.0, 0.0),
             panels: &panels,
         };
-        let mut sink = TransformSink::new(scene.viewport_pt.1, spec, max_threads);
+        let mut sink = TransformSink::new(scene.viewport_pt.1, spec, limits);
         lower_page_to_sink(&page, &mut sink)?;
         let mut layer = sink.finish();
         if let Some(rdo) = spec.stroke_rdo {
@@ -383,7 +389,7 @@ pub fn transform_scene_with_threads(
     }
 
     for layer in &scene.overlays_2d {
-        let transformed = transform_overlay_layer(layer, spec, max_threads)?;
+        let transformed = transform_overlay_layer(layer, spec, limits)?;
         if !transformed.nodes.is_empty() {
             out.overlays_2d.push(transformed);
         }
@@ -531,7 +537,7 @@ mod tests {
         let panels = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &stacked }];
         let (pdf, _) = crate::write_vector_pdf(200.0, 200.0, &panels, crate::PdfTextMode::PdfOutlines).expect("pdf");
         assert!(String::from_utf8_lossy(&pdf).contains("/S /Transparency"));
-        let svg = crate::write_vector_svg(200.0, 200.0, &panels);
+        let svg = crate::write_vector_svg(200.0, 200.0, &panels).expect("SVG export");
         assert!(svg.contains("opacity=\"0.6000\""));
     }
 
@@ -588,9 +594,11 @@ mod tests {
         let seq = transform_scene_with_threads(&raw, &iso_spec, 1).expect("seq iso");
         let par = transform_scene_with_threads(&raw, &iso_spec, 4).expect("par iso");
         let svg_seq =
-            crate::write_vector_svg(200.0, 200.0, &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &seq }]);
+            crate::write_vector_svg(200.0, 200.0, &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &seq }])
+                .expect("SVG export");
         let svg_par =
-            crate::write_vector_svg(200.0, 200.0, &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &par }]);
+            crate::write_vector_svg(200.0, 200.0, &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &par }])
+                .expect("SVG export");
         assert_eq!(svg_seq, svg_par, "parallel iso-bands must be bit-for-bit identical to single-threaded");
 
         let cl_spec = BoxTransformSpec {
@@ -612,12 +620,14 @@ mod tests {
             200.0,
             200.0,
             &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &cl_seq }],
-        );
+        )
+        .expect("SVG export");
         let cl_svg_par = crate::write_vector_svg(
             200.0,
             200.0,
             &[ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &cl_par }],
-        );
+        )
+        .expect("SVG export");
         assert_eq!(cl_svg_seq, cl_svg_par, "parallel contours must be bit-for-bit identical to single-threaded");
     }
 
@@ -673,8 +683,12 @@ mod tests {
             min_area_pt2: 0.5,
             rdo: RdoProfile { max_err_pt: 0.72, qp_pt: 1.0, lambda: 0.045 },
         };
-        let nodes = iso_bands::vectorize(vec![back_bright, front_dark], &TriVectorizeMode::IsoBands(spec), 1)
-            .expect("iso bands");
+        let nodes = iso_bands::vectorize(
+            vec![back_bright, front_dark],
+            &TriVectorizeMode::IsoBands(spec),
+            Limits { max_threads: 1, visibility_bytes: usize::MAX },
+        )
+        .expect("iso bands");
         assert!(!nodes.is_empty());
         for node in &nodes {
             if let OverlayNode::Path(p) = node {

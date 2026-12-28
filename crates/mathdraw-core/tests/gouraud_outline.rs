@@ -60,7 +60,7 @@ fn sampling_a_small_ring_covers_the_window_without_filling_its_hole() {
             tris.push(Tri::from_display(points, colors));
         }
     }
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, WINDOW, usize::MAX).unwrap();
     let layer = &layers[0];
     assert_eq!(layer.clip.len(), 2, "the hole must survive independently of the sampling domain");
     assert_eq!(layer.regions.len(), 1);
@@ -176,7 +176,7 @@ fn separated_fans_share_local_paints_without_reordering_their_seams() {
             faces.push(Tri::from_display(points, [grey(i as f32 / 3.), grey(0.5), grey(0.8)]));
         }
     }
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW, usize::MAX).unwrap();
     assert_eq!(layers.len(), 1);
     let paints = &layers[0].regions;
     assert_eq!(paints.len(), 3);
@@ -213,7 +213,7 @@ fn distant_patches_use_local_clips_but_keep_the_complete_sampling_window() {
         })
     };
     let tris = [make(10., 620., 0.), make(20., 10., 0.3), make(600., 10., 0.7)].concat();
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, window).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&tris, false, window, usize::MAX).unwrap();
     assert_eq!(layers.len(), 1);
     let regions = &layers[0].regions;
     assert_eq!(regions.len(), 3, "distant patches would shade the entire gap");
@@ -243,7 +243,7 @@ fn a_thin_intervening_facet_cannot_bring_the_light_rim_into_the_dark_field() {
         }
     }
     for faces in [bands.clone(), bands.into_iter().rev().collect()] {
-        let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
+        let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW, usize::MAX).unwrap();
         assert_eq!(layers.len(), 1);
         let dark = layers[0].regions.iter().find(|m| mesh_tris(m).any(|t| t.vertex_colors[0].r == 0.)).unwrap();
         assert!(mesh_tris(dark).all(|t| t.vertex_colors[0].r == 0.), "unrelated colours have intersecting support");
@@ -261,7 +261,7 @@ fn occlusion_fragments_share_one_original_affine_field() {
         let x = 5. * f64::from(n);
         fields.push(Tri::from_display([p(x, -2.), p(x + 2., -2.), p(x, 102.)], [grey(1.), grey(0.9), grey(0.8)]));
     }
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&fields, false, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&fields, false, WINDOW, usize::MAX).unwrap();
     let ink: Vec<_> = layers[0].regions.iter().flat_map(mesh_tris).collect();
     assert_eq!(ink.len(), fields.len(), "coverage cuts must not tessellate the original ink");
     let field = ink.into_iter().find(|t| t.p == base.p).unwrap();
@@ -277,7 +277,7 @@ fn a_uniform_disc_needs_one_fill_and_preserves_every_boundary_knot() {
     assert_eq!(mesh.clip.len(), 1);
     assert_eq!(mesh.clip[0].points.len(), n);
     assert_eq!(mesh.tris.len(), n);
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&mesh.tris, false, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&mesh.tris, false, WINDOW, usize::MAX).unwrap();
     assert_eq!(layers[0].regions.len(), 1);
     assert!(matches!(layers[0].regions[0].paint, GouraudPaint::Solid([128, 128, 128])));
     assert_eq!(layers[0].clip[0].points.len(), n);
@@ -327,7 +327,7 @@ fn nearby_islands_of_one_solid_colour_share_their_paint() {
             band(lo, lo + 1. / 64., 0.25)
         })
         .collect();
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, true, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, true, WINDOW, usize::MAX).unwrap();
     assert_eq!(layers.len(), 1);
     assert_eq!(layers[0].clip.len(), 12);
     assert_eq!(layers[0].regions.len(), 1);
@@ -365,7 +365,7 @@ fn a_hidden_diagonal_needs_no_new_rim_on_either_side() {
         Tri::from_display([u, v, w], [grey(0.7); 3]),
         Tri::from_display([u, w, x], [grey(0.7); 3]),
     ];
-    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap();
+    let layers = mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW, usize::MAX).unwrap();
     let GouraudPaint::Mesh(mesh) = &layers[0].regions[0].paint else { panic!("missing gradient") };
     assert_eq!(mesh.tris.len(), 2, "a cover must not break up the underlying colour field");
     assert_eq!(mesh.clip.len(), 1);
@@ -402,7 +402,7 @@ fn adjoining_facets(split: f64) -> Vec<GouraudRegion> {
         }
         faces.extend(section);
     }
-    mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW).unwrap().remove(0).regions
+    mathdraw_core::clip_contour::gouraud_layers(&faces, false, WINDOW, usize::MAX).unwrap().remove(0).regions
 }
 
 fn solid(regions: &[GouraudRegion], level: u8) -> &GouraudRegion {

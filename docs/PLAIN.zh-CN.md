@@ -217,6 +217,7 @@ defaultSsi        :: SsiSpec
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`、`ssiGridRes = 24`、`ssiTimeoutMs = Nothing`、`ssiMaxNewtonIters = 12`、`ssiTol = 1.0e-10`、`ssiMaxTraceSteps = 4000`、`ssiRequireSymbolic = False` |
 
 - `viewTuning = Nothing` 使用守护进程的默认调优参数。需要覆盖个别字段时，可传入 `Just (defaultTuning { ... })`。普通渲染的缓存键使用收到的视图配置，显式默认值与 `Nothing` 可能产生不同缓存键。
+- 每次投影面排序或覆盖计算都受 `tunMaxVisibilityMemoryBytes` 限制。PDF、SVG 和 `transformBox` 读取同一视图设置。守护进程缓存与输出文件另计。
 
 `defaultSsi` 的 `ssiTimeoutMs = Nothing` 表示采用守护进程的 CAS 超时配置，`ssiRequireSymbolic = False` 允许在符号求解失败时使用数值回退。
 
@@ -269,6 +270,8 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 **注意：`meshNode` 与 `meshNodeAt` 返回 `Scene3D`，不是 `MeshNode` 记录。需要记录时使用 `MeshNode` 构造器。**
 
 `Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](SYMBOLS.md)
+
+SVG 将相邻且同色的不透明矩形合并为完整矩形时保留图层顺序。透明叠加、描边和裁剪均有独立边界。[SVG 输出与复验](SVG.md)
 
 ### 2.6 记录修改器
 

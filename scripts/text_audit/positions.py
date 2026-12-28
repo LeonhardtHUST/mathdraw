@@ -64,8 +64,15 @@ def positions(rpc):
     expected = [((p[0]["x"]-l)*1.25+20,(p[0]["y"]-b)*.8+15) for p in paths if p]
     def starts(name):
         root = ElementTree.parse(DEST/(name+".svg"))
-        return [tuple(map(float,re.match(r"M([-\d.]+) ([-\d.]+)",s.get("d")).groups()))
-                for s in root.iter("{http://www.w3.org/2000/svg}path") if s.get("fill-rule")=="nonzero"]
+        paths = {p.get("id"): p.get("d") for p in root.findall(".//{*}path") if p.get("id")}
+        points = []
+        for use in root.findall(".//{*}use"):
+            ref = use.get("href")[1:]
+            path = paths[ref]
+            x,y = map(float,re.match(r"M([-\d.]+) ([-\d.]+)",path).groups())
+            a,b,c,d,u,v = map(float,re.fullmatch(r"matrix\(([^)]+)\)",use.get("transform"))[1].split())
+            points.append((a*x+c*y+u,b*x+d*y+v))
+        return points
     label = dict(anchor=[0.,0.,0.],offset_pt=[-105.,-25.],asset=ink["handle"],
                  width_pt=rect["width_pt"],height_pt=rect["height_pt"],color_override=COLOR)
     scene = dict(meshes=[],curves=[],decals=[],labels=[label])

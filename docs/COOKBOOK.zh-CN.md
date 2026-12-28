@@ -82,6 +82,8 @@ panel <- renderScene view vp scene
 
 十二面体样例把 70 帧矢量图封进同一个 SVG，以 20 fps 循环播放。静态查看时首帧可见。运行 `python3 -B scripts/render_stress.py --figure 10 --format svg` 可复现。[打开 SVG](../assets/animations/dodecahedron-unfolding.svg) · [样例源码](../examples/plain/stress/DodecaNetDemo.hs)
 
+将独立帧组装成一个 SMIL 文件时，保留各帧的 `viewBox` 与路径坐标，为 `id` 和相应引用加上相同的帧前缀。可参考[组装脚本](../scripts/lib/showcase_svg.py)和[单页与动画实测](SVG.md#画面与动画)。
+
 ## 6. 标量场等值区、字形布尔镂空、热图遮罩与三维拉伸
 
 ```haskell

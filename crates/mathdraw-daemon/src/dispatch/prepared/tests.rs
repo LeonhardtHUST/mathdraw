@@ -68,6 +68,7 @@ fn svg(response: RpcResponse, cache: &DaemonCache) -> String {
     };
     let scene = cache.get_panel(GeomHandle(id)).unwrap();
     write_vector_svg(VP[0] as f32, VP[1] as f32, &[ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene }])
+        .expect("SVG export")
 }
 
 #[test]

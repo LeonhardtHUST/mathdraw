@@ -18,7 +18,7 @@ def main() -> int:
     parser.add_argument(
         "--with-text-studies",
         action="store_true",
-        help="Also render the 9 Lab typography/region studies into review/text/ via lab/scripts/check_text_studies.py.",
+        help="Render three Lab typography studies and the glyph positioning proof into review/text/.",
     )
     parser.add_argument("--socket", type=str, default=None, help="Unix socket path for temporary mathdraw-daemon.")
     args = parser.parse_args()

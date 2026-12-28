@@ -264,8 +264,9 @@ pub fn gouraud_layers(
     tris: &[ProjectedTri2D],
     per_facet: bool,
     bounds: [DVec2; 2],
+    budget: usize,
 ) -> Result<Vec<GouraudLayer>, RenderError> {
-    order::coverage_layers(tris, !per_facet)?
+    order::coverage_layers(tris, !per_facet, budget)?
         .into_iter()
         .map(|visible| prepare(visible, (!per_facet).then_some(tris), bounds))
         .collect()
