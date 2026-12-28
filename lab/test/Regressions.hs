@@ -9,6 +9,7 @@ import qualified Data.ByteString as BS
 import Data.Either (isLeft)
 import Data.List (isPrefixOf, nub, sort)
 import qualified MathDraw.Core as C
+import MathDraw.Core.Dual (constD)
 import MathDraw.Lab
 import MathDraw.Lab.Formula
 import qualified MathDraw.Lab.Internal.Grid as G
@@ -420,9 +421,49 @@ intersectionChecks =
          (interLCNextTo (1.0e200,0) (0,0) (1,0) (0,0) 1 == Right (1,0))
      ]
 
+manifoldChecks :: [Check]
+manifoldChecks =
+  let b1 = (defaultBlobSpec 42)
+             { blobDents = [LocalDent (0.5 * pi) 0.35 0.45, LocalDent (1.5 * pi) 0.30 0.45] }
+      b2 = defaultBlobSpec 43
+      deepDent = (defaultBlobSpec 7)
+             { blobAspect = (1.0, 1.0), blobMinRadius = 0.28
+             , blobDents = [LocalDent 0.0 5.0 0.5] }
+      circleDual r th = (constD r * cos th, constD r * sin th)
+      mkTub r eps = TubularSpec (circleDual r) (0.0, 2.0 * pi) True eps 96 [0.0, 1.0]
+                      inkBlack inkBlack inkBlack inkBlack
+      homSp = defaultHomotopySpec (\t -> (t, 4.0 * t * (1.0 - t))) (\t -> (t, -3.2 * t * (1.0 - t)))
+      tsSp = TangentSpaceSpec
+               (\u v -> (u, v, constD 0.4 - constD 0.25 * u * u - constD 0.18 * v * v))
+               (-1.5, 1.5) (-1.5, 1.5) (16, 16) (0.2, -0.1)
+               (\t -> (constD 0.2 + t, constD (-0.1) + constD 0.6 * t))
+               (-0.8, 0.8) 0.9 0.7 (cameraFrom (2.5, -2.5, 2.0) (0.0, 0.0, 0.0) 32.0)
+  in [ check "smoothBlob is bitwise deterministic per seed and varies across seeds"
+         (blobPoints b1 == blobPoints b1 && blobPoints b1 /= blobPoints b2)
+     , check "smoothBlob enforces positive radial floor with deep dents"
+         (all (\(x, y) -> sqrt (x * x + y * y) >= 0.279) (blobPoints deepDent)
+          && blobContains deepDent (0.0, 0.0))
+     , check "tubularNeighborhood measures exact circle curvature and checks injectivity"
+         (case (checkTubular (mkTub 2.0 0.5), checkTubular (mkTub 2.0 2.5)) of
+            (Right okC, Right badC) ->
+              abs (tcMaxCurvature okC - 0.5) < 1.0e-8
+              && tcLocalInjective okC && tcGlobalInjective okC
+              && not (tcLocalInjective badC)
+            _ -> False)
+     , check "homotopyFamily fixes endpoints for every s in [0,1]"
+         (all (\sVal -> evalHomotopy homSp 0.0 sVal == (0.0, 0.0)
+                        && evalHomotopy homSp 1.0 sVal == (1.0, 0.0))
+              [0.0, 0.2, 0.5, 0.8, 1.0])
+     , check "tangentSpaceScene tangent vector is orthogonal to exact Dual normal"
+         (case evalTangentFrame tsSp of
+            Right (_, _, _, (nx, ny, nz), (vx, vy, vz)) ->
+              abs (nx * vx + ny * vy + nz * vz) < 1.0e-12
+            Left _ -> False)
+     ]
+
 pureRegressions :: IO ()
 pureRegressions = runChecks $ concat [geometryChecks, proofChecks, scalarChecks, domainChecks, fieldChecks, plotChecks,
-  diffusionChecks, intersectionChecks,
+  diffusionChecks, intersectionChecks, manifoldChecks,
   [ ioCheck "animation cancellation joins all workers" workerCancellation
   , ioCheck "interrupted formula does not shift replies" formulaSession ]]
 

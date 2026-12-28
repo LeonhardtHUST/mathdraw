@@ -15,12 +15,14 @@ module MathDraw.Lab
   , module MathDraw.Lab.Topology
   , module MathDraw.Lab.Animation
   , module MathDraw.Lab.DiffusionCurves
+  , module MathDraw.Lab.Manifold
   ) where
 
 import MathDraw.Lab.Annotation
 import MathDraw.Lab.Base
 import MathDraw.Lab.Calculus
 import MathDraw.Lab.DiffusionCurves
+import MathDraw.Lab.Manifold
 import MathDraw.Lab.Geometry
 import MathDraw.Lab.Layout
 import MathDraw.Lab.Style

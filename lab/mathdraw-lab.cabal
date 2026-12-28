@@ -27,6 +27,7 @@ library
     MathDraw.Lab.Topology
     MathDraw.Lab.Animation
     MathDraw.Lab.DiffusionCurves
+    MathDraw.Lab.Manifold
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
   other-modules:
@@ -44,6 +45,7 @@ library
     MathDraw.Lab.Internal.Workers
     MathDraw.Lab.Internal.WuProver
     MathDraw.Lab.Internal.LabelPlacer
+    MathDraw.Lab.Internal.ManifoldMath
   build-depends:
     base >= 4.14 && < 5,
     array >= 0.5,
@@ -75,6 +77,7 @@ test-suite lab-test
     MathDraw.Lab.Topology
     MathDraw.Lab.Animation
     MathDraw.Lab.DiffusionCurves
+    MathDraw.Lab.Manifold
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
     MathDraw.Lab.Internal.Diagnostic
@@ -91,6 +94,7 @@ test-suite lab-test
     MathDraw.Lab.Internal.Workers
     MathDraw.Lab.Internal.WuProver
     MathDraw.Lab.Internal.LabelPlacer
+    MathDraw.Lab.Internal.ManifoldMath
   build-depends:
     base >= 4.14 && < 5,
     array >= 0.5,

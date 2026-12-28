@@ -289,3 +289,18 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
 `exportFigure` 按扩展名选择格式，大小写均可。`exportFigureBoth` 共享一次绘图会话。CLI 的 `--both` 先校验两个临时文件和目标路径，再逐个改名，第二次改名失败时恢复首次改名之前的文件状态。两个独立路径无法保证同时可见或断电时跨文件原子性。
 
 串行与并行动画共用帧分配、作用域释放和结束流程。取消或异常时先停止并等待工作线程退出，再中止动画。`--watch` 按 GHC 列出的本地模块依赖监视变动，语法错误时保留成功出版的文件。
+
+---
+
+## 17. `MathDraw.Lab.Manifold` — 流形与拓扑示意图原语
+
+确定性、解析可微的流形与拓扑示意图构建原语，全部基于纯函数 PRNG 与 `MathDraw.Core.Dual`，相同 seed 输出逐比特一致：
+
+| 用途 | 接口及说明 |
+| --- | --- |
+| 光滑流形轮廓 | `LocalDent`、`BlobSpec`、`defaultBlobSpec` 定义有限阶傅里叶径向基与局部高斯凹陷，半径做正下界钳位保证简单闭曲线不自交。`evalBlob`、`evalBlobDual`、`blobPoints`、`blobAnchor`、`blobContains`、`blobMaxCurvature` 提供求值、锚点、内外判定与最大曲率估计；`smoothBlob`、`blobOverlapItems` 与 `intersectConvexPolys` 直接生成填充/描边与凸交集图元。 |
+| 映射箭头 | `MapArrowSpec`、`defaultMapArrow`、`mapArrow` 绘制带弯曲度、起止缩进、均匀弧长虚线与 TeX 公式标签的映射箭头。 |
+| 道路同伦族 | `HomotopySpec`、`defaultHomotopySpec`、`evalHomotopy`、`homotopyFamily` 生成固定或自由端点的连续同伦曲线族 $H(t,s)$ 与见证点标注。 |
+| 管状邻域 | `TubularSpec`、`TubularCheck`、`checkTubular`、`tubularNeighborhood` 基于 `Dual` 自动微分计算单位法向与最大曲率 $\kappa_{\max}$，同时校验局部无折叠（$\epsilon < 1/\kappa_{\max}$）与离散全局无自交；`tubularDomainStrip` 绘制对应平直矩形域 $(-\epsilon,\epsilon)\times[a,b]$。 |
+| 纤维丛示意图 | `FiberShape`、`FiberBundleSpec`、`fiberBundleDiagram` 沿基空间曲线按弧长均匀挂载纤维，并用 Catmull-Rom 样条连接截面曲线与可选局部对称箭头。 |
+| 3D 切空间 | `TangentSpaceSpec`、`evalTangentFrame`、`tangentSpaceScene` 基于 `paramSurfaceDual` 与 `Dual` 构造 3D 光滑曲面、半透明切平面 $T_x M$、曲面曲线 $\gamma(t)$ 与严格正交于法向的切向量 $v$。 |
