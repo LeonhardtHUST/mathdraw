@@ -29,6 +29,7 @@ import GHC.Stack (HasCallStack)
 import qualified MathDraw.Core as C
 import MathDraw.Lab.Base
 import MathDraw.Lab.Internal.Diagnostic
+import MathDraw.Lab.Internal.Numeric (finite)
 import MathDraw.Lab.Internal.Plot2D
 
 data StopReason
@@ -64,7 +65,7 @@ inBounds ((x0, x1), (y0, y1)) (x, y) =
   x >= x0 && x <= x1 && y >= y0 && y <= y1
 
 finitePt :: C.Pt2 -> Bool
-finitePt (x, y) = isFiniteDouble x && isFiniteDouble y
+finitePt (x, y) = finite x && finite y
 
 vecNorm2 :: (Double, Double) -> Double
 vecNorm2 (vx, vy) = sqrt (vx * vx + vy * vy)
@@ -137,7 +138,7 @@ sampleVectorGrid ((x0, x1), (y0, y1)) (nx, ny) arrowLen f
           mk x y =
             let (vx, vy) = f x y
                 mag = vecNorm2 (vx, vy)
-            in if finitePt (vx, vy) && isFiniteDouble mag && mag > 1.0e-9
+            in if finitePt (vx, vy) && finite mag && mag > 1.0e-9
                  then
                    let ux = vx / mag
                        uy = vy / mag
@@ -160,7 +161,9 @@ data ContourSegment = ContourSegment
 interpEdge :: Double -> C.Pt2 -> Double -> C.Pt2 -> Double -> C.Pt2
 interpEdge lvl (x0, y0) v0 (x1, y1) v1 =
   let dv = v1 - v0
-      t = if abs dv < 1.0e-12 then 0.5 else max 0.0 (min 1.0 ((lvl - v0) / dv))
+      t | dv == 0 = 0.5
+        | finite dv = (lvl - v0) / dv
+        | otherwise = fromRational ((toRational lvl - toRational v0) / (toRational v1 - toRational v0))
   in (x0 + t * (x1 - x0), y0 + t * (y1 - y0))
 
 cellContour :: Double -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> Double -> Double -> Double -> [ContourSegment]
@@ -175,17 +178,24 @@ cellContour lvl p00 p10 p11 p01 v00 v10 v11 v01 =
       e2 = interpEdge lvl p01 v01 p11 v11
       e3 = interpEdge lvl p00 v00 p01 v01
       mk a b = ContourSegment lvl a b
+      -- Asymptotic decider for the bilinear interpolant. At the saddle
+      -- itself the zero set consists of two crossing lines.
+      delta v = toRational v - toRational lvl
+      saddle = case compare (delta v00 * delta v11) (delta v01 * delta v10) of
+        LT -> [mk e0 e3, mk e1 e2]
+        GT -> [mk e3 e2, mk e0 e1]
+        EQ -> [mk e0 e2, mk e1 e3]
   in case idx of
        1  -> [mk e3 e0]
        2  -> [mk e0 e1]
        3  -> [mk e3 e1]
        4  -> [mk e1 e2]
-       5  -> [mk e3 e2, mk e0 e1]
+       5  -> saddle
        6  -> [mk e0 e2]
        7  -> [mk e3 e2]
        8  -> [mk e2 e3]
        9  -> [mk e0 e2]
-       10 -> [mk e0 e3, mk e1 e2]
+       10 -> saddle
        11 -> [mk e1 e2]
        12 -> [mk e1 e3]
        13 -> [mk e0 e1]
@@ -213,10 +223,10 @@ marchingSquares ((x0, x1), (y0, y1)) (nx, ny) levels scalarFn
                 (p10, v10) = val (i + 1) j
                 (p11, v11) = val (i + 1) (j + 1)
                 (p01, v01) = val i (j + 1)
-            in if all isFiniteDouble [v00, v10, v11, v01]
+            in if all finite [v00, v10, v11, v01]
                  then cellContour lvl p00 p10 p11 p01 v00 v10 v11 v01
                  else []
-      in [s | lvl <- levels, j <- [0 .. ny - 1], i <- [0 .. nx - 1], s <- cell i j lvl]
+      in [s | lvl <- levels, finite lvl, j <- [0 .. ny-1], i <- [0 .. nx-1], s <- cell i j lvl, segStart s /= segEnd s]
 
 -- Central finite-difference gradient of a smooth 2D scalar field.
 finiteDiffGrad :: Double -> (Double -> Double -> Double) -> Double -> Double -> (Double, Double)
@@ -363,7 +373,7 @@ colorbarItems rect _ =
 renderField2d :: HasCallStack => FieldPlot2D -> Figure
 renderField2d fp = panelScope $ do
   let ((x0, x1), (y0, y1)) = fpBounds fp
-  if not (all isFiniteDouble [x0, x1, y0, y1]) || x0 >= x1 || y0 >= y1
+  if not (all finite [x0, x1, y0, y1]) || x0 >= x1 || y0 >= y1
     then failDiag (LabDiagnostic "LAB_INVALID_BOUNDS" "fieldPlot2d.bounds"
            "Vector field domain must have finite xMin < xMax and yMin < yMax"
            "pass ((xMin, xMax), (yMin, yMax)) with strictly increasing finite bounds"

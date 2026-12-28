@@ -1,4 +1,3 @@
-{-# LANGUAGE BangPatterns #-}
 -- Pure-Haskell Wu's Method (Ritt-Wu Characteristic Set) automated theorem prover
 -- over exact integer-primitive multivariate polynomials Z[u_1..u_d, x_1..x_m].
 -- Zero external dependencies: uses sparse sorted monomials, divide-and-conquer
@@ -11,6 +10,7 @@ module MathDraw.Lab.Internal.WuProver
   , polyConst
   , polyVar
   , polyIsZero
+  , polyIsConstant
   , polyNumTerms
   , polyAdd
   , polySub
@@ -28,9 +28,10 @@ import Data.List (intercalate, minimumBy)
 import Data.Ord (comparing)
 
 type VarId = Int
+type Exponent = Integer
 
 -- Monomial: strictly ascending list of (VarId, positive exponent).
-newtype Mono = Mono [(VarId, Int)] deriving (Eq, Show)
+newtype Mono = Mono [(VarId, Exponent)] deriving (Eq, Show)
 
 -- True lexicographic monomial order (compatible with multiplication: m1 < m2 => m*m1 < m*m2).
 instance Ord Mono where
@@ -51,7 +52,7 @@ newtype Poly = Poly [(Mono, Integer)] deriving (Eq, Show)
 monoOne :: Mono
 monoOne = Mono []
 
-monoVar :: VarId -> Int -> Mono
+monoVar :: VarId -> Exponent -> Mono
 monoVar v e
   | e <= 0    = monoOne
   | otherwise = Mono [(v, e)]
@@ -66,7 +67,7 @@ monoMul (Mono a) (Mono b) = Mono (go a b)
       | v1 > v2   = (v2, e2) : go xs yt
       | otherwise = (v1, e1 + e2) : go xt yt
 
-monoDeg :: VarId -> Mono -> Int
+monoDeg :: VarId -> Mono -> Exponent
 monoDeg v (Mono xs) = maybe 0 id (lookup v xs)
 
 monoDropVar :: VarId -> Mono -> Mono
@@ -92,6 +93,9 @@ polyVar v = Poly [(monoVar v 1, 1)]
 polyIsZero :: Poly -> Bool
 polyIsZero (Poly ts) = null ts
 
+polyIsConstant :: Poly -> Bool
+polyIsConstant (Poly ts) = all ((== monoOne) . fst) ts
+
 polyNumTerms :: Poly -> Int
 polyNumTerms (Poly ts) = length ts
 
@@ -111,7 +115,7 @@ polyAdd (Poly a) (Poly b) = Poly (merge a b)
       | m1 < m2   = (m1, c1) : merge xt ys
       | m1 > m2   = (m2, c2) : merge xs yt
       | otherwise =
-          let !s = c1 + c2
+          let s = c1 + c2
           in if s == 0 then merge xt yt else (m1, s) : merge xt yt
 
 polySub :: Poly -> Poly -> Poly
@@ -129,7 +133,7 @@ polySumList ps  = polySumList (pairUp ps)
   where
     pairUp []           = []
     pairUp [x]          = [x]
-    pairUp (x : y : zs) = let !s = polyAdd x y in s : pairUp zs
+    pairUp (x : y : zs) = let s = polyAdd x y in s : pairUp zs
 
 polyMul :: Poly -> Poly -> Poly
 polyMul (Poly []) _ = polyZero
@@ -156,7 +160,7 @@ polyClass rankFn (Poly ts) =
   let vs = [(rankFn v, v) | (m, _) <- ts, v <- monoVars m, rankFn v > 0]
   in if null vs then Nothing else Just (maximum vs)
 
-polyDeg :: VarId -> Poly -> Int
+polyDeg :: VarId -> Poly -> Exponent
 polyDeg v (Poly ts) = foldl (\acc (m, _) -> max acc (monoDeg v m)) 0 ts
 
 polyInitial :: VarId -> Poly -> Poly
@@ -179,55 +183,44 @@ polyPremBounded maxTerms v a0 b0 =
     go a used
       | polyIsZero a = Just (polyZero, [ib | used])
       | polyNumTerms a > maxTerms = Nothing
+      | da < db = Just (polyPrimitive a, [ib | used])
+      | tooLarge ib a || tooLarge ca b0 = Nothing
       | otherwise =
-          let da = polyDeg v a
-          in if da < db
-               then Just (polyPrimitive a, [ib | used])
-               else
-                 let ca = polyInitial v a
-                     est1 = polyNumTerms ib * polyNumTerms a
-                     est2 = polyNumTerms ca * polyNumTerms b0
-                 in if est1 > maxTerms * 6 || est2 > maxTerms * 6
-                      then Nothing
-                      else
-                        let shift = Poly [(monoVar v (da - db), 1)]
-                            term = polyMul (polyMul ca shift) b0
-                            a' = polyPrimitive (polySub (polyMul ib a) term)
-                        in if polyNumTerms a' > maxTerms
-                             then Nothing
-                             else go a' True
+          let shift = Poly [(monoVar v (da - db), 1)]
+              term = polyMul (polyMul ca shift) b0
+              reduced = polySub (polyMul ib a) term
+          in go (polyPrimitive reduced) True
+      where
+        da = polyDeg v a
+        ca = polyInitial v a
+    tooLarge p q = polyNumTerms p * polyNumTerms q > maxTerms * 6
 
--- ============================================================================
--- Ritt-Wu Triangulation & Bounded Sequential Pseudo-Reduction
--- ============================================================================
-
-wuTriangulate :: Int -> (VarId -> Int) -> [Poly] -> Maybe ([(VarId, Poly)], [Poly])
-wuTriangulate maxTerms rankFn rawPolys =
-  go (filter (not . polyIsZero) (map polyPrimitive rawPolys)) [] [] (0 :: Int)
+-- Each replacement is a polynomial consequence of the original hypotheses.
+-- Only multipliers used when reducing the goal require nonzero evidence.
+wuTriangulate :: Int -> (VarId -> Int) -> [Poly] -> Either String [(VarId, Poly)]
+wuTriangulate budget rankFn raw = go budget (nonzero (map polyPrimitive raw)) []
   where
-    go [] accTri accInits _ = Just (reverse accTri, accInits)
-    go pool accTri accInits steps
-      | steps > 200 = Nothing
+    nonzero = filter (not . polyIsZero)
+    go _ [] acc = Right (reverse acc)
+    go remaining pool acc
+      | any polyIsConstant pool = Left "inconsistent polynomial hypotheses"
+      | remaining <= 0 || sum (map polyNumTerms pool) > budget = Left "triangulation budget exceeded"
       | otherwise =
           let classed = [(cls, p) | p <- pool, Just cls <- [polyClass rankFn p]]
-          in if null classed
-               then Just (reverse accTri, accInits)
-               else
-                 let maxCls@(_, topV) = maximum (map fst classed)
-                     atTop  = [p | (c, p) <- classed, c == maxCls]
-                     below  = [p | (c, p) <- classed, c /= maxCls]
-                     pivot  = minimumBy (comparing (\p -> (polyDeg topV p, polyNumTerms p))) atTop
-                     others = removeFirst pivot atTop
-                 in if null others
-                      then
-                        let pivInit = polyPrimitive (polyInitial topV pivot)
-                        in go below ((topV, pivot) : accTri) (pivInit : accInits) (steps + 1)
-                      else case mapM (\q -> polyPremBounded maxTerms topV q pivot) others of
-                        Nothing -> Nothing
-                        Just reduced ->
-                          let newPolys = filter (not . polyIsZero) (map fst reduced)
-                              newInits = concatMap snd reduced
-                          in go (pivot : newPolys ++ below) accTri (newInits ++ accInits) (steps + 1)
+          in case classed of
+            [] -> Left "unclassified hypothesis"
+            _ -> eliminate remaining classed acc
+    eliminate remaining classed acc =
+      let top@(_,v) = maximum (map fst classed)
+          atTop = [p | (c,p) <- classed, c == top]
+          below = [p | (c,p) <- classed, c /= top]
+          pivot = minimumBy (comparing (\p -> (polyDeg v p, polyNumTerms p))) atTop
+          others = removeFirst pivot atTop
+      in case mapM (\q -> polyPremBounded budget v q pivot) others of
+        Nothing -> Left "pseudo-division budget exceeded"
+        Just reduced -> case nonzero (map fst reduced) of
+          [] -> go (remaining-1) below ((v,pivot):acc)
+          rest -> go (remaining-1) (pivot:rest ++ below) acc
 
 removeFirst :: Eq a => a -> [a] -> [a]
 removeFirst _ [] = []

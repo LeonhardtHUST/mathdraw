@@ -18,6 +18,7 @@ module MathDraw.Lab.Internal.GeoSolver
 
 import Data.List (maximumBy)
 import Data.Ord (comparing)
+import MathDraw.Lab.Internal.Numeric (finite)
 
 -- ============================================================================
 -- Forward-Mode Dual Numbers
@@ -38,20 +39,28 @@ instance Num Dual where
   fromInteger n         = Dual (fromInteger n) 0.0
 
 instance Fractional Dual where
-  Dual a da / Dual b db = Dual (a / b) ((da * b - a * db) / (b * b))
+  Dual a da / Dual b db = let q = a / b in Dual q ((da - q * db) / b)
   fromRational r        = Dual (fromRational r) 0.0
 
 dSqrt :: Dual -> Dual
 dSqrt (Dual a da)
-  | a <= 1.0e-18 = Dual 1.0e-9 0.0
+  | a == 0 && da == 0 = dConst 0
   | otherwise    = let s = sqrt a in Dual s (da / (2.0 * s))
 
 dHypot :: Dual -> Dual -> Dual
-dHypot x y = dSqrt (x * x + y * y)
+dHypot x@(Dual a _) y@(Dual b _)
+  | not (finite a && finite b) = dConst (0/0)
+  | m == 0 = dConst 0
+  | otherwise = let u = x / dConst m
+                    v = y / dConst m
+                in dConst m * dSqrt (u*u + v*v)
+  where m = max (abs a) (abs b)
 
 -- Smooth hinge barrier: active only when v > 0 (penalizes violation).
 dHinge :: Dual -> Dual
-dHinge v@(Dual a _) = if a > 0.0 then v else Dual 0.0 0.0
+dHinge v@(Dual a da)
+  | a <= 0 && finite a && finite da = dConst 0
+  | otherwise = v
 
 -- ============================================================================
 -- Vector Helpers & Dense Linear Solver (Partial Pivoting)
@@ -62,7 +71,9 @@ dot u v = sum (zipWith (*) u v)
 
 normInf :: [Double] -> Double
 normInf [] = 0.0
-normInf xs = maximum (map abs xs)
+normInf xs
+  | all finite xs = maximum (map abs xs)
+  | otherwise = 1/0
 
 costSq :: [Double] -> Double
 costSq r = 0.5 * dot r r
@@ -75,7 +86,7 @@ forwardElim [] = Just []
 forwardElim rows =
   let (pivIdx, pivRow) = maximumBy (comparing (abs . head . snd)) (zip [0 :: Int ..] rows)
       pivVal = head pivRow
-  in if abs pivVal < 1.0e-15 || isNaN pivVal
+  in if abs pivVal < 1.0e-15 || not (finite pivVal)
        then Nothing
        else
          let rest = [r | (i, r) <- zip [0 :: Int ..] rows, i /= pivIdx]
@@ -100,8 +111,7 @@ backSub = foldr step []
 
 lmStep :: [Double] -> [[Double]] -> Double -> Maybe [Double]
 lmStep r jCols lambda =
-  let n = length jCols
-      jtj = [[dot (jCols !! i) (jCols !! j) | j <- [0 .. n - 1]] | i <- [0 .. n - 1]]
+  let jtj = [[dot u v | v <- jCols] | u <- jCols]
       g   = [negate (dot col r) | col <- jCols]
       damped =
         [ [ if i == j then val + lambda * (max 1.0e-6 val + 1.0e-6) else val
@@ -109,33 +119,29 @@ lmStep r jCols lambda =
         | (i, row) <- zip [0 :: Int ..] jtj ]
   in solveLinear damped g
 
--- Run LM given a residual evaluator and a (residual, jacobian-columns) evaluator.
+-- The residual is independent of the number of variables. Never reduce a
+-- non-finite Jacobian or accept an invalid trial step.
 runLM
   :: ([Double] -> [Double])
-  -> ([Double] -> ([Double], [[Double]]))
-  -> Int
-  -> Double
-  -> [Double]
-  -> ([Double], Double, Int)
-runLM evalRes evalResJac maxIter tol xInit = go 0 1.0e-3 xInit
+  -> ([Double] -> [[Double]])
+  -> Int -> Double -> [Double] -> Maybe ([Double], Int)
+runLM residual jacobian maxIter tol initial = go 0 1.0e-3 initial (residual initial)
   where
-    go iter lambda x
-      | iter >= maxIter =
-          let r = evalRes x
-          in (x, normInf r, iter)
-      | otherwise =
-          let (r, jCols) = evalResJac x
-              err = normInf r
-          in if err <= tol
-               then (x, err, iter)
-               else case lmStep r jCols lambda of
-                 Nothing -> go (iter + 1) (min 1.0e8 (lambda * 10.0)) x
-                 Just dx ->
-                   let xTry = zipWith (+) x dx
-                       rTry = evalRes xTry
-                   in if costSq rTry < costSq r
-                        then go (iter + 1) (max 1.0e-12 (lambda * 0.3)) xTry
-                        else go (iter + 1) (min 1.0e8 (lambda * 5.0)) x
+    go iter lambda x r
+      | not (all finite x && all finite r && all (all finite) cols) = Nothing
+      | normInf r <= tol = Just (x,iter)
+      | iter >= maxIter || null x = Nothing
+      | otherwise = case lmStep r cols lambda of
+          Nothing -> retry
+          Just dx -> tryStep (zipWith (+) x dx)
+      where
+        cols = jacobian x
+        retry = go (iter+1) (min 1.0e8 (lambda * 10)) x r
+        tryStep x' =
+          let r' = residual x'
+          in if all finite x' && all finite r' && costSq r' < costSq r
+               then go (iter+1) (max 1.0e-12 (lambda * 0.3)) x' r'
+               else retry
 
 -- ============================================================================
 -- Deterministic PRNG (LCG) for Multi-Start & RandomInstance

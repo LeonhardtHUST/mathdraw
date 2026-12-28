@@ -1,19 +1,18 @@
 # Animation & 300-Frame Long-Run Evidence (`lab/evidence/animation.md`)
 
-Date: 2026-12-20  
-Work: `16 OrbitMotion` (`lab/demos/OrbitMotion.hs` + `MathDraw.Lab.Animation`)  
-Session model: Single `prepareRig` (`TransferToParent preparedResource`), per-frame `C.withScope C.ReleaseAll`, dual `.pdf` + `.svg` shipout.
+Run date 2026-12-29
 
-File sizes and hashes below identify the inputs and outputs of this experiment. See the [SVG benchmark](../../docs/SVG.md) for per-page size and display measurements.
+Work: `16 OrbitMotion` (`lab/demos/OrbitMotion.hs` + `MathDraw.Lab.Animation`)
+Session model: Single `prepareRig` (`TransferToParent preparedResource`), per-frame `C.withScope C.ReleaseAll`, dual `.pdf` + `.svg` shipout.
 
 ## 1. Out-of-Order & Repeat Frame Consistency
 
 | Frame Index | Sequential `[0,150,299]` SVG SHA | Out-of-Order `[299,150,0]` SVG SHA | PDF Page Size | Match |
 |---|---|---|---|---|
-| 0 | `75eeca48ee78` | `75eeca48ee78` | 248 x 218 pts | EXACT |
-| 150 | `746699b027d9` | `746699b027d9` | 248 x 218 pts | EXACT |
-| 299 | `c3fbb5a6cc65` | `c3fbb5a6cc65` | 248 x 218 pts | EXACT |
-| 0 (repeat after 299) | `75eeca48ee78` | `75eeca48ee78` | 248 x 218 pts | EXACT |
+| 0 | `2a42f9f17720` | `2a42f9f17720` | 248 x 218 pts | EXACT |
+| 150 | `724fdc3862b7` | `724fdc3862b7` | 248 x 218 pts | EXACT |
+| 299 | `597547d4947e` | `597547d4947e` | 248 x 218 pts | EXACT |
+| 0 (repeat after 299) | `2a42f9f17720` | `2a42f9f17720` | 248 x 218 pts | EXACT |
 
 ## 2. Contract & Resumable Manifest Checks
 
@@ -26,20 +25,20 @@ File sizes and hashes below identify the inputs and outputs of this experiment. 
 ## 3. 300-Frame Single-Session Long Run (600 Files: 300 PDF + 300 SVG)
 
 ### External OS & Wall-Clock Measurements
-- **Total wall time (300 frames, dual PDF+SVG)**: **14.75 s** (mean **49.2 ms/frame**)
-- **Per-frame delta distribution**: median **49.0 ms**, p95 **58.0 ms**, min **42.0 ms**, max **76.0 ms**
-- **Daemon RSS (`VmRSS`)**: before = **14.4 MB**, after 300 frames = **14.9 MB**, max sampled = **17.1 MB**, OS peak (`VmHWM`) = **17.1 MB**
-- **Output footprint**: 300 PDFs = **18643.5 KB** (62.1 KB/frame), 300 SVGs = **296931.4 KB** (989.8 KB/frame)
+- **Total wall time (300 frames, dual PDF+SVG)**: **41.58 s** (mean **138.6 ms/frame**)
+- **Per-frame delta distribution**: median **135.0 ms**, p95 **165.0 ms**, min **115.0 ms**, max **193.0 ms**
+- **Daemon RSS (`VmRSS`)**: before = **25.6 MiB**, after 300 frames = **10.4 MiB**, max sampled = **27.1 MiB**, OS peak (`VmHWM`) = **27.1 MiB**
+- **Output footprint**: 300 PDFs = **7466.4 KiB** (24.9 KiB/frame), 300 SVGs = **28008.7 KiB** (93.4 KiB/frame)
 
 ### Daemon `MATHDRAW_PROFILE=1` Excerpt
 ```text
-profile request_bytes=491 decode_us=9 dispatch_us=20834 export_us=20834
-profile entries=9 own_bytes=8026140 shared_bytes=1680 root_pins=0 local_pins=6
-profile request_bytes=479 decode_us=11 dispatch_us=44474 export_us=44474
+profile request_bytes=536 decode_us=9 dispatch_us=352826 export_us=352826
+profile entries=9 own_bytes=7088588 shared_bytes=1680 root_pins=0 local_pins=6
+profile request_bytes=486 decode_us=10 dispatch_us=165308 export_us=165308
 profile entries=3 own_bytes=869292 shared_bytes=1680 root_pins=0 local_pins=0
-profile request_bytes=23 decode_us=3 dispatch_us=46 session_us=46
+profile request_bytes=23 decode_us=4 dispatch_us=31 session_us=31
 profile entries=3 own_bytes=869292 shared_bytes=1680 root_pins=0 local_pins=0
-profile request_bytes=15 decode_us=0 dispatch_us=5 session_us=5
+profile request_bytes=15 decode_us=0 dispatch_us=6 session_us=6
 profile entries=3 own_bytes=869292 shared_bytes=1680 root_pins=0 local_pins=0
 ```
 

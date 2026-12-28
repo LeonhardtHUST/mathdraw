@@ -13,13 +13,14 @@ module GeometricSceneShowcase
 
 import qualified MathDraw.Core as C
 import MathDraw.Lab
+import Text.Printf (printf)
 
 -- ============================================================================
 -- 1. Malfatti's Problem (Declared purely via tangency predicates)
 -- ============================================================================
 
 malfattiCircles :: Figure
-malfattiCircles =
+malfattiCircles = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
@@ -28,27 +29,23 @@ malfattiCircles =
       pine    = figureAccent fig 2
 
       (sceneSpec, (vA, vB, vC), (c1, c2, c3)) = sceneMalfatti
-      sol = case solveScene defaultSolveConfig sceneSpec of
-              Right r  -> r
-              Left err -> error ("Malfatti solve failed: " ++ err)
-
-      ptA = solvedPoint sol vA
-      ptB = solvedPoint sol vB
-      ptC = solvedPoint sol vC
-      (o1, r1) = solvedCircle sol c1
-      (o2, r2) = solvedCircle sol c2
-      (o3, r3) = solvedCircle sol c3
-
-      t12 = lerp2 (r1 / (r1 + r2)) o1 o2
+  sol <- labResult (solveScene defaultSolveConfig sceneSpec)
+  ptA <- labResult (solvedPoint sol vA)
+  ptB <- labResult (solvedPoint sol vB)
+  ptC <- labResult (solvedPoint sol vC)
+  (o1,r1) <- labResult (solvedCircle sol c1)
+  (o2,r2) <- labResult (solvedCircle sol c2)
+  (o3,r3) <- labResult (solvedCircle sol c3)
+  let t12 = lerp2 (r1 / (r1 + r2)) o1 o2
       t23 = lerp2 (r2 / (r2 + r3)) o2 o3
       t31 = lerp2 (r3 / (r3 + r1)) o3 o1
-      sideTangs =
+  sideTangs <- labResult $ sequence
         [ projectOntoLine o1 ptA ptB, projectOntoLine o1 ptC ptA
         , projectOntoLine o2 ptA ptB, projectOntoLine o2 ptB ptC
         , projectOntoLine o3 ptB ptC, projectOntoLine o3 ptC ptA
         ]
 
-      items =
+  let items =
         [ euFillCircle (rgba 0.11 0.29 0.58 0.11) cobalt  (ssThick ss) o1 r1
         , euFillCircle (rgba 0.72 0.14 0.18 0.11) carmine (ssThick ss) o2 r2
         , euFillCircle (rgba 0.11 0.45 0.26 0.11) pine    (ssThick ss) o3 r3
@@ -67,14 +64,14 @@ malfattiCircles =
            , euCenterLabel 0.70 pine    (fst o3 - 0.05, snd o3 + 0.18) "C_3"
            , euCenterLabel 0.72 ink (2.8, -0.58) "\\text{Malfatti's Problem (9 nonlinear constraints)}"
            ]
-  in renderEuclid (euclidScene fig (-0.45, 6.05, -0.82, 4.55) (C.Viewport 280.0 235.0) items)
+  renderEuclid (euclidScene fig (-0.45, 6.05, -0.82, 4.55) (C.Viewport 280.0 235.0) items)
 
 -- ============================================================================
 -- 2. Non-Concentric 6-Circle Steiner Chain (21 unknowns solved simultaneously)
 -- ============================================================================
 
 steinerChain6 :: Figure
-steinerChain6 =
+steinerChain6 = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
@@ -104,13 +101,10 @@ steinerChain6 =
           ++ [CPositiveRadius k 0.05 | k <- ring]
         ) s8
 
-      sol = case solveScene defaultSolveConfig porismSpec of
-              Right r  -> r
-              Left err -> error ("Steiner chain solve failed: " ++ err)
-
-      (oIn, rIn) = solvedCircle sol cIn
-      solvedRing = map (solvedCircle sol) ring
-      centers    = map fst solvedRing
+  sol <- labResult (solveScene defaultSolveConfig porismSpec)
+  (oIn,rIn) <- labResult (solvedCircle sol cIn)
+  solvedRing <- labResult (mapM (solvedCircle sol) ring)
+  let centers    = map fst solvedRing
 
       ringColors = [rgba 0.11 0.29 0.58 0.14, rgba 0.14 0.52 0.54 0.14]
       chainItems =
@@ -134,14 +128,14 @@ steinerChain6 =
            , euLabel PosAboveRight 0.70 ink (0.74, 0.72) "\\Gamma_O"
            , euCenterLabel 0.72 ink (0.0, -1.16) "\\text{Steiner 6-Chain (21 unknowns, LM solved)}"
            ]
-  in renderEuclid (euclidScene fig (-1.14, 1.14, -1.26, 1.10) (C.Viewport 280.0 235.0) items)
+  renderEuclid (euclidScene fig (-1.14, 1.14, -1.26, 1.10) (C.Viewport 280.0 235.0) items)
 
 -- ============================================================================
 -- 3. Simson's Line: RandomInstance + FindGeometricConjectures
 -- ============================================================================
 
 simsonConjecture :: Figure
-simsonConjecture =
+simsonConjecture = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
@@ -150,21 +144,20 @@ simsonConjecture =
       pine    = figureAccent fig 2
 
       (sc, (vA, vB, vC), vP, cO, (vD, vE, vF)) = sceneSimsonLine
-      -- Discover Collinear(D, E, F) numerically, then prove it algebraically with Wu's Method!
+      -- Discover Collinear(D, E, F) numerically, then check the algebraic conditions.
       proved = findAndProveConjectures 7 5 sc
-      foundSimson = any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F" && isProved (pcProof pc)) proved
+      simsonProof = [pcProof pc | pc <- proved, conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F"]
 
-      sol = case randomInstance 42 defaultSolveConfig sc of
-              Right r  -> r
-              Left err -> error ("Simson RandomInstance failed: " ++ err)
-
-      pA = solvedPoint sol vA; pB = solvedPoint sol vB; pC = solvedPoint sol vC
-      pP = solvedPoint sol vP
-      pD = solvedPoint sol vD; pE = solvedPoint sol vE; pF = solvedPoint sol vF
-      (oCen, oRad) = solvedCircle sol cO
-
-      -- Extend Simson line slightly beyond extreme feet
-      extLine a b = (lerp2 (-0.18) a b, lerp2 1.18 a b)
+  sol <- labResult (randomInstance 42 defaultSolveConfig sc)
+  pA <- labResult (solvedPoint sol vA)
+  pB <- labResult (solvedPoint sol vB)
+  pC <- labResult (solvedPoint sol vC)
+  pP <- labResult (solvedPoint sol vP)
+  pD <- labResult (solvedPoint sol vD)
+  pE <- labResult (solvedPoint sol vE)
+  pF <- labResult (solvedPoint sol vF)
+  (oCen,oRad) <- labResult (solvedCircle sol cO)
+  let extLine a b = (lerp2 (-0.18) a b, lerp2 1.18 a b)
       (sStart, sEnd) = extLine pE pF
       xs = map fst [pA, pB, pC, pP, pD, pE, pF, (fst oCen - oRad, 0.0), (fst oCen + oRad, 0.0)]
       ys = map snd [pA, pB, pC, pP, pD, pE, pF, (0.0, snd oCen - oRad), (0.0, snd oCen + oRad)]
@@ -172,9 +165,10 @@ simsonConjecture =
       yMin = minimum ys - 0.85; yMax = maximum ys + 0.35
       midX = 0.5 * (xMin + xMax)
 
-      badge = if foundSimson
-                then "\\text{Simson Line: } \\mathsf{Collinear}(D,E,F) \\text{ — Wu-Proved (QED)}"
-                else "\\text{Simson Line}"
+      badge = case simsonProof of
+        ProofProved {} : _ -> "\\text{Simson line (QED)}"
+        ProofConditional {} : _ -> "\\text{Simson line (conditional proof)}"
+        _ -> "\\text{Simson line (unproved)}"
 
       items =
         [ euCircle (rgba 0.11 0.29 0.58 0.45) (ssThin ss * 1.1) oCen oRad
@@ -205,14 +199,14 @@ simsonConjecture =
            , euLabel PosBelowRight 0.68 carmine pF "F"
            , euCenterLabel 0.70 ink (midX, yMin + 0.30) badge
            ]
-  in renderEuclid (euclidScene fig (xMin, xMax, yMin, yMax) (C.Viewport 280.0 235.0) items)
+  renderEuclid (euclidScene fig (xMin, xMax, yMin, yMax) (C.Viewport 280.0 235.0) items)
 
 -- ============================================================================
 -- 4. Varignon's Theorem: RandomInstance x2 + GeometricSolveValues
 -- ============================================================================
 
 varignonRandomPanel :: Figure
-varignonRandomPanel =
+varignonRandomPanel = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
@@ -228,15 +222,20 @@ varignonRandomPanel =
       areaQuad a b c d = ExprAdd (ExprArea a b c) (ExprArea a c d)
       ratioExpr = ExprDiv (areaQuad m1 m2 m3 m4) (areaQuad vA vB vC vD)
 
-      drawInst dxShift sol =
-        let sh (x, y) = (x + dxShift, y)
-            pA = sh (solvedPoint sol vA); pB = sh (solvedPoint sol vB)
-            pC = sh (solvedPoint sol vC); pD = sh (solvedPoint sol vD)
-            q1 = sh (solvedPoint sol m1); q2 = sh (solvedPoint sol m2)
-            q3 = sh (solvedPoint sol m3); q4 = sh (solvedPoint sol m4)
-            ratio = geometricSolveValue sol ratioExpr
-            rStr  = take 5 (show (ratio + 1.0e-9))
-        in [ euFillPolygon (rgba 0.11 0.29 0.58 0.06) [pA, pB, pC, pD]
+      drawInst dxShift sol = do
+        let shift (x,y) = (x + dxShift,y)
+            pt key = shift <$> solvedPoint sol key
+        pA <- pt vA
+        pB <- pt vB
+        pC <- pt vC
+        pD <- pt vD
+        q1 <- pt m1
+        q2 <- pt m2
+        q3 <- pt m3
+        q4 <- pt m4
+        ratio <- geometricSolveValue sol ratioExpr
+        let rStr = printf "%.3f" ratio
+        pure $ [ euFillPolygon (rgba 0.11 0.29 0.58 0.06) [pA, pB, pC, pD]
            , euPolygon ink (ssSemiThick ss) [pA, pB, pC, pD]
            , euFillPolygon (rgba 0.72 0.14 0.18 0.13) [q1, q2, q3, q4]
            , euPolygon carmine (ssThick ss * 0.95) [q1, q2, q3, q4]
@@ -249,15 +248,15 @@ varignonRandomPanel =
               , euLabel PosBelowRight 0.66 ink pB "B"
               , euLabel PosAboveRight 0.66 ink pC "C"
               , euLabel PosAboveLeft  0.66 ink pD "D"
-              , euCenterLabel 0.64 cobalt (dxShift + 2.2, -0.52) ("\\text{Area ratio} = " ++ rStr)
+              , euCenterLabel 0.64 cobalt (dxShift + 2.2, -0.52) ("\\text{Area ratio} \\approx " ++ rStr)
               ]
 
-      instItems = concat [drawInst (fromIntegral i * 5.3) s | (i, s) <- zip [0 :: Int ..] sols]
-      caption = if hasPar
+  instItems <- labResult (concat <$> sequence (zipWith drawInst [0,5.3] sols))
+  let caption = if hasPar
                   then "\\text{Varignon (}\\mathsf{RandomInstance}\\times 2\\text{, } M_1M_2 \\parallel M_3M_4\\text{, QED)}"
                   else "\\text{Varignon (}\\mathsf{RandomInstance}\\times 2\\text{)}"
       items = instItems ++ [euCenterLabel 0.70 ink (4.95, -1.18) caption]
-  in renderEuclid (euclidScene fig (-0.45, 10.35, -1.52, 4.15) (C.Viewport 280.0 235.0) items)
+  renderEuclid (euclidScene fig (-0.45, 10.35, -1.52, 4.15) (C.Viewport 280.0 235.0) items)
 
 figure :: Figure
 figure =

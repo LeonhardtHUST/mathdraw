@@ -1,5 +1,5 @@
 -- 2D synthetic Euclidean geometry DSL over MathDraw.Core and FigureTheme.
--- Provides exact triangle centers, line/circle intersections, compass-and-straightedge
+-- Provides checked triangle centers, line/circle intersections, compass-and-straightedge
 -- marks, circle clipping (in/out), and TeX math labels styled via FigureTheme.
 module MathDraw.Lab.Euclid
   ( -- * Pure 2D Euclidean Constructions
@@ -12,6 +12,7 @@ module MathDraw.Lab.Euclid
   , reflectOverLine
   , parallelThrough
   , squareFromEdge
+  , ConstructionError (..), CircleHit (..), Geodesic (..), chordEnds
   , interLL
   , interLC
   , interLCNextTo
@@ -20,7 +21,7 @@ module MathDraw.Lab.Euclid
   , invertCircle
   , poincareGeodesic
     -- * Triangle Centers & Special Triangles
-  , centroid
+  , Triangle, centroid
   , circumcenter
   , orthocenter
   , eulerCenter
@@ -61,8 +62,10 @@ module MathDraw.Lab.Euclid
   , renderEuclid
   ) where
 
+import Control.Monad (unless)
 import qualified MathDraw.Core as C
-import MathDraw.Lab.Base (Figure, dashedStroke, rgba, strokeOf)
+import MathDraw.Lab.Internal.Numeric (finite, validSpan, distance2)
+import MathDraw.Lab.Base (Figure, labResult, labError, dashedStroke, rgba, strokeOf)
 import MathDraw.Lab.Internal.LabelPlacer
 import MathDraw.Lab.Theme
 
@@ -71,39 +74,28 @@ import MathDraw.Lab.Theme
 -- ============================================================================
 
 dist2 :: C.Pt2 -> C.Pt2 -> Double
-dist2 (x1, y1) (x2, y2) = hypot (x2 - x1) (y2 - y1)
-  where
-    hypot a b = sqrt (a * a + b * b)
+dist2 = distance2
 
 midpoint2 :: C.Pt2 -> C.Pt2 -> C.Pt2
-midpoint2 (x1, y1) (x2, y2) = (0.5 * (x1 + x2), 0.5 * (y1 + y2))
+midpoint2 (x1, y1) (x2, y2) = (x1/2 + x2/2, y1/2 + y2/2)
 
 lerp2 :: Double -> C.Pt2 -> C.Pt2 -> C.Pt2
 lerp2 t (x1, y1) (x2, y2) = (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
 
-unit2 :: C.Pt2 -> C.Pt2 -> C.Pt2
-unit2 (x1, y1) (x2, y2) =
-  let dx = x2 - x1
-      dy = y2 - y1
-      len = max 1.0e-12 (sqrt (dx * dx + dy * dy))
-  in (dx / len, dy / len)
+unit2 :: C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+unit2 a b = do
+  p <- exact a
+  q <- exact b
+  unless (p /= q) (Left DegenerateLine)
+  let (x,y) = offset q p
+      m = max (abs x) (abs y)
+      u = fromRational (x/m)
+      v = fromRational (y/m)
+      len = sqrt (u*u + v*v)
+  pure (u/len,v/len)
 
 perp2 :: (Double, Double) -> (Double, Double)
 perp2 (ux, uy) = (-uy, ux)
-
-projectOntoLine :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-projectOntoLine (px, py) (ax, ay) (bx, by) =
-  let dx = bx - ax
-      dy = by - ay
-      d2 = max 1.0e-18 (dx * dx + dy * dy)
-      t  = ((px - ax) * dx + (py - ay) * dy) / d2
-  in (ax + t * dx, ay + t * dy)
-
-reflectOverLine :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-reflectOverLine p a b =
-  let (hx, hy) = projectOntoLine p a b
-      (px, py) = p
-  in (2.0 * hx - px, 2.0 * hy - py)
 
 parallelThrough :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
 parallelThrough (px, py) (ax, ay) (bx, by) = (px + (bx - ax), py + (by - ay))
@@ -117,159 +109,292 @@ squareFromEdge (ax, ay) (bx, by) =
       d  = (ax - dy, ay + dx)
   in (c, d)
 
-interLL :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-interLL (x1, y1) (x2, y2) (x3, y3) (x4, y4) =
-  let d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
-      denom = if abs d < 1.0e-15 then 1.0e-15 else d
-      a = x1 * y2 - y1 * x2
-      b = x3 * y4 - y3 * x4
-      px = (a * (x3 - x4) - (x1 - x2) * b) / denom
-      py = (a * (y3 - y4) - (y1 - y2) * b) / denom
-  in (px, py)
+data ConstructionError
+  = InvalidCoordinates | DegenerateLine | ParallelLines | CoincidentLines
+  | NoIntersection | NoSecondIntersection | UnrepresentableResult
+  | InvalidRadius | DegenerateTriangle | InversionPole | LineImage | OutsideUnitDisk
+  deriving (Eq,Show)
 
--- Line (p1, p2) intersected with circle (center, radius), ordered along p1 -> p2.
-interLC :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> (C.Pt2, C.Pt2)
-interLC p1 p2 (cx, cy) r =
-  let (ux, uy) = unit2 p1 p2
-      (px, py) = p1
-      fx = px - cx
-      fy = py - cy
-      b = fx * ux + fy * uy
-      c = fx * fx + fy * fy - r * r
-      disc = max 0.0 (b * b - c)
-      s = sqrt disc
-      t1 = -b - s
-      t2 = -b + s
-  in ((px + t1 * ux, py + t1 * uy), (px + t2 * ux, py + t2 * uy))
+data CircleHit = Tangent C.Pt2 | Secant C.Pt2 C.Pt2 deriving (Eq,Show)
 
--- Pick the line-circle intersection closest to refPt (tkzInterLC[next to=...]).
-interLCNextTo :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> C.Pt2
-interLCNextTo refPt p1 p2 c r =
-  let (q1, q2) = interLC p1 p2 c r
-  in if dist2 refPt q1 <= dist2 refPt q2 then q1 else q2
+type ExactPoint = (Rational,Rational)
 
--- Pick the line-circle intersection farthest from commonPt (tkzInterLC[common=...]).
-interLCOther :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> C.Pt2
-interLCOther commonPt p1 p2 c r =
-  let (q1, q2) = interLC p1 p2 c r
-  in if dist2 commonPt q1 >= dist2 commonPt q2 then q1 else q2
+exact :: C.Pt2 -> Either ConstructionError ExactPoint
+exact (x,y)
+  | finite x && finite y = Right (toRational x,toRational y)
+  | otherwise = Left InvalidCoordinates
 
--- Circle inversion of point p across circle (center, radius).
-invertPoint :: C.Pt2 -> Double -> C.Pt2 -> C.Pt2
-invertPoint (ox, oy) r (px, py) =
-  let dx = px - ox
-      dy = py - oy
-      d2 = max 1.0e-18 (dx * dx + dy * dy)
-      k  = (r * r) / d2
-  in (ox + k * dx, oy + k * dy)
+offset :: ExactPoint -> ExactPoint -> ExactPoint
+offset (x,y) (a,b) = (x-a,y-b)
 
--- Circle inversion of circle (c, rc) across circle (o, r) (not passing through o).
-invertCircle :: C.Pt2 -> Double -> (C.Pt2, Double) -> (C.Pt2, Double)
-invertCircle (ox, oy) r ((cx, cy), rc) =
-  let dx = cx - ox
-      dy = cy - oy
-      d2 = dx * dx + dy * dy
-      denom = d2 - rc * rc
-      s  = (r * r) / (if abs denom < 1.0e-15 then 1.0e-15 else denom)
-  in ((ox + s * dx, oy + s * dy), abs s * rc)
+det :: ExactPoint -> ExactPoint -> Rational
+det (a,b) (x,y) = a*y-b*x
 
--- Exact geodesic between two points inside the unit Poincare disk:
--- Left (p, q) if collinear with origin; Right (center, radius) of the orthogonal circle.
-poincareGeodesic :: C.Pt2 -> C.Pt2 -> Either (C.Pt2, C.Pt2) (C.Pt2, Double)
-poincareGeodesic p@(x1, y1) q@(x2, y2) =
-  let cross = x1 * y2 - y1 * x2
-  in if abs cross < 1.0e-9
-       then Left (p, q)
-       else
-         let n1 = x1 * x1 + y1 * y1 + 1.0
-             n2 = x2 * x2 + y2 * y2 + 1.0
-             cx = (y2 * n1 - y1 * n2) / (2.0 * cross)
-             cy = (x1 * n2 - x2 * n1) / (2.0 * cross)
-             rad = sqrt (max 0.0 (cx * cx + cy * cy - 1.0))
-         in Right ((cx, cy), rad)
+checkedPoint :: C.Pt2 -> Either ConstructionError C.Pt2
+checkedPoint p@(x,y)
+  | finite x && finite y = Right p
+  | otherwise = Left UnrepresentableResult
 
--- ============================================================================
--- Triangle Centers & Special Triangles
--- ============================================================================
+-- Classify with exact determinants of the supplied binary coordinates.
+interLL :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+interLL a b c d = do
+  p@(x,y) <- exact a
+  q <- exact b
+  u <- exact c
+  v <- exact d
+  let dir@(dx,dy) = offset q p
+      other = offset v u
+      denom = det dir other
+      num = det (offset u p) other
+      t = num / denom
+  if p == q || u == v then Left DegenerateLine
+  else if denom == 0 then Left (if num == 0 then CoincidentLines else ParallelLines)
+  else roundPoint (x+t*dx,y+t*dy)
 
-barycentric :: (Double, Double, Double) -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-barycentric (wa, wb, wc) (ax, ay) (bx, by) (cx, cy) =
-  let s = max 1.0e-15 (wa + wb + wc)
-  in ((wa * ax + wb * bx + wc * cx) / s, (wa * ay + wb * by + wc * cy) / s)
+-- Project the centre first. The sign of the discriminant is exact even
+-- near tangency. The two endpoints are ordered along the directed line.
+interLC :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> Either ConstructionError CircleHit
+interLC a b center radius
+  | not (finite radius) || radius < 0 = Left InvalidRadius
+  | a == b = Left DegenerateLine
+  | otherwise = do
+      p <- exact a
+      q <- exact b
+      o <- exact center
+      foot <- project o p q
+      let dir = offset q p
+          len2 = normSquared dir
+          cross = det dir (offset o p)
+          r = toRational radius
+          disc = r*r*len2-cross*cross
+      case compare disc 0 of
+        LT -> Left NoIntersection
+        EQ -> Tangent <$> roundPoint foot
+        GT -> secant foot dir (disc/(len2*len2))
 
-sideLengths :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (Double, Double, Double)
-sideLengths a b c = (dist2 b c, dist2 c a, dist2 a b)
+-- Scale the square before conversion. A representable displacement can
+-- have a square outside the binary64 exponent range.
+root :: Rational -> Double
+root q
+  | q == 0 = 0
+  | isInfinite x = scaleFloat 512 (root (q/factor))
+  | x == 0 || isDenormalized x = scaleFloat (-512) (root (q*factor))
+  | otherwise = sqrt x
+  where
+    x = fromRational q
+    factor = 2 ^ (1024 :: Int)
+
+secant :: ExactPoint -> ExactPoint -> Rational -> Either ConstructionError CircleHit
+secant (x,y) (dx,dy) factor = do
+  let component z d
+        | z*d < 0 = fromRational ((z*z-q)/(z-toRational shift))
+        | otherwise = fromRational z + shift
+        where
+          q = d*d*factor
+          shift = fromRational (signum d) * root q
+      endpoint s = checkedPoint (component x (s*dx),component y (s*dy))
+  p <- endpoint (-1)
+  q <- endpoint 1
+  if p == q then Left UnrepresentableResult else Right (Secant p q)
+
+chordEnds :: CircleHit -> Either ConstructionError (C.Pt2,C.Pt2)
+chordEnds (Tangent _) = Left NoSecondIntersection
+chordEnds (Secant a b) = Right (a,b)
+
+-- Compare squared distances before rounding their common large offset.
+nearer :: ExactPoint -> C.Pt2 -> C.Pt2 -> Bool
+nearer (x,y) p q = squared p <= squared q
+  where
+    squared (u,v) = let a = x-toRational u; b = y-toRational v in a*a + b*b
+
+interLCNextTo :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> Either ConstructionError C.Pt2
+interLCNextTo ref a b c r = do
+  reference <- exact ref
+  hit <- interLC a b c r
+  pure $ case hit of
+    Tangent p -> p
+    Secant p q -> if nearer reference p q then p else q
+
+interLCOther :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> Either ConstructionError C.Pt2
+interLCOther ref a b c r = do
+  reference <- exact ref
+  (p,q) <- interLC a b c r >>= chordEnds
+  pure (if nearer reference p q then q else p)
+
+-- All rank and domain tests use the exact binary input. The constructed
+-- coordinates are rounded only when a point is returned to the caller.
+normSquared :: ExactPoint -> Rational
+normSquared (x,y) = x*x+y*y
+
+roundPoint :: ExactPoint -> Either ConstructionError C.Pt2
+roundPoint (x,y) = checkedPoint (fromRational x,fromRational y)
+
+project :: ExactPoint -> ExactPoint -> ExactPoint -> Either ConstructionError ExactPoint
+project p a@(x,y) b
+  | a == b = Left DegenerateLine
+  | otherwise =
+      let dir@(dx,dy) = offset b a
+          (u,v) = offset p a
+          t = (dx*u+dy*v)/normSquared dir
+      in Right (x+t*dx,y+t*dy)
+
+projectOntoLine :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+projectOntoLine p a b = do
+  foot <- project <$> exact p <*> exact a <*> exact b
+  foot >>= roundPoint
+
+reflectOverLine :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+reflectOverLine p a b = do
+  pt@(x,y) <- exact p
+  start <- exact a
+  end <- exact b
+  (u,v) <- project pt start end
+  roundPoint (2*u-x,2*v-y)
+
+-- Scale the displacement by the inversion factor. A source circle
+-- through the pole has a line as its image, so no circle can be returned.
+inversion :: C.Pt2 -> Double -> C.Pt2 -> Double -> Either ConstructionError (C.Pt2,Double)
+inversion pole r center radius = do
+  o@(x,y) <- exact pole
+  p <- exact center
+  let delta@(dx,dy) = offset p o
+      den = normSquared delta - toRational radius * toRational radius
+      scale = toRational r * toRational r / den
+  unless (finite r && r > 0 && finite radius && radius >= 0) (Left InvalidRadius)
+  unless (den /= 0) (Left (if radius == 0 then InversionPole else LineImage))
+  c <- roundPoint (x+scale*dx,y+scale*dy)
+  let imageRadius = fromRational (abs scale * toRational radius)
+  unless (finite imageRadius && (radius == 0 || imageRadius > 0)) (Left UnrepresentableResult)
+  pure (c,imageRadius)
+
+invertPoint :: C.Pt2 -> Double -> C.Pt2 -> Either ConstructionError C.Pt2
+invertPoint pole r p = fst <$> inversion pole r p 0
+
+invertCircle :: C.Pt2 -> Double -> (C.Pt2, Double) -> Either ConstructionError (C.Pt2,Double)
+invertCircle pole r (c,radius) = inversion pole r c radius
+
+data Geodesic = Diameter | OrthogonalCircle C.Pt2 Double deriving (Eq,Show)
+
+poincareGeodesic :: C.Pt2 -> C.Pt2 -> Either ConstructionError Geodesic
+poincareGeodesic a b = do
+  p@(x1,y1) <- exact a
+  q@(x2,y2) <- exact b
+  unless (normSquared p < 1 && normSquared q < 1) (Left OutsideUnitDisk)
+  unless (p /= q) (Left DegenerateLine)
+  let d = 2 * det p q
+      n1 = normSquared p + 1
+      n2 = normSquared q + 1
+      center = ((y2*n1-y1*n2)/d,(x1*n2-x2*n1)/d)
+  if d == 0 then pure Diameter
+  else do
+    c <- roundPoint center
+    let radius = root (normSquared (offset p center))
+    unless (finite radius && radius > 0) (Left UnrepresentableResult)
+    pure (OrthogonalCircle c radius)
+
+-- Triangle centers and special triangles.
+type Triangle = (C.Pt2,C.Pt2,C.Pt2)
+
+triangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError (ExactPoint,ExactPoint,ExactPoint)
+triangle a b c = do
+  p <- exact a
+  q <- exact b
+  r <- exact c
+  unless (det (offset q p) (offset r p) /= 0) (Left DegenerateTriangle)
+  pure (p,q,r)
+
+-- Work with side lengths relative to the longest edge. In particular,
+-- never replace the denominator of an excenter by a fixed distance.
+weightedCenter :: (Rational,Rational,Rational) -> (ExactPoint,ExactPoint,ExactPoint)
+               -> Either ConstructionError C.Pt2
+weightedCenter (u,v,w) ((x,y),(a,b),(p,q)) =
+  let s = u+v+w
+  in if s <= 0 then Left UnrepresentableResult
+     else roundPoint ((u*x+v*a+w*p)/s,(u*y+v*b+w*q)/s)
+
+triangleWeights :: (ExactPoint,ExactPoint,ExactPoint) -> (Rational,Rational,Rational)
+triangleWeights (a,b,c) =
+  (normSquared (offset b c),normSquared (offset c a),normSquared (offset a b))
+
+sideWeights :: (ExactPoint,ExactPoint,ExactPoint) -> (Rational,Rational,Rational)
+sideWeights tri =
+  let (a,b,c) = triangleWeights tri
+      longest = max a (max b c)
+      weight s = toRational (root (s/longest))
+  in (weight a,weight b,weight c)
 
 centroid :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-centroid = barycentric (1.0, 1.0, 1.0)
+centroid (x,y) (a,b) (p,q) = (x/3+a/3+p/3,y/3+b/3+q/3)
 
-incenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-incenter a b c =
-  let (sa, sb, sc) = sideLengths a b c
-  in barycentric (sa, sb, sc) a b c
+incenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+incenter a b c = do
+  tri <- triangle a b c
+  weightedCenter (sideWeights tri) tri
 
-lemoinePoint :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-lemoinePoint a b c =
-  let (sa, sb, sc) = sideLengths a b c
-  in barycentric (sa * sa, sb * sb, sc * sc) a b c
+lemoinePoint :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+lemoinePoint a b c = do
+  tri <- triangle a b c
+  weightedCenter (triangleWeights tri) tri
 
-circumcenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-circumcenter (ax, ay) (bx, by) (cx, cy) =
-  let d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
-      denom = if abs d < 1.0e-15 then 1.0e-15 else d
-      a2 = ax * ax + ay * ay
-      b2 = bx * bx + by * by
-      c2 = cx * cx + cy * cy
-      ox = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / denom
-      oy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / denom
-  in (ox, oy)
+circumcenterExact :: (ExactPoint,ExactPoint,ExactPoint) -> ExactPoint
+circumcenterExact (a@(x,y),b,c) =
+  let u@(p,q) = offset b a
+      v@(m,n) = offset c a
+      d = 2*det u v
+  in (x+(n*normSquared u-q*normSquared v)/d,y+(p*normSquared v-m*normSquared u)/d)
 
-orthocenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-orthocenter a@(ax, ay) b@(bx, by) c@(cx, cy) =
-  let (ox, oy) = circumcenter a b c
-  in (ax + bx + cx - 2.0 * ox, ay + by + cy - 2.0 * oy)
+circumcenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+circumcenter a b c = triangle a b c >>= roundPoint . circumcenterExact
 
-eulerCenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-eulerCenter a b c = midpoint2 (circumcenter a b c) (orthocenter a b c)
+orthocenterExact :: (ExactPoint,ExactPoint,ExactPoint) -> ExactPoint
+orthocenterExact t@((a,b),(c,d),(e,f)) =
+  let (x,y) = circumcenterExact t in (a+c+e-2*x,b+d+f-2*y)
 
-excenters :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, C.Pt2, C.Pt2)
-excenters a b c =
-  let (sa, sb, sc) = sideLengths a b c
-      ja = barycentric (-sa, sb, sc) a b c
-      jb = barycentric (sa, -sb, sc) a b c
-      jc = barycentric (sa, sb, -sc) a b c
-  in (ja, jb, jc)
+orthocenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+orthocenter a b c = triangle a b c >>= roundPoint . orthocenterExact
 
-medialTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, C.Pt2, C.Pt2)
-medialTriangle a b c = (midpoint2 b c, midpoint2 c a, midpoint2 a b)
+eulerCenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+eulerCenter a b c = do
+  tri <- triangle a b c
+  let (x,y) = circumcenterExact tri
+      (u,v) = orthocenterExact tri
+  roundPoint ((x+u)/2,(y+v)/2)
 
-incentralTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, C.Pt2, C.Pt2)
-incentralTriangle a b c =
-  let iPt = incenter a b c
-  in (interLL a iPt b c, interLL b iPt c a, interLL c iPt a b)
+excenters :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError Triangle
+excenters a b c = do
+  tri <- triangle a b c
+  let (u,v,w) = sideWeights tri
+      center weights = weightedCenter weights tri
+  (,,) <$> center (-u,v,w) <*> center (u,-v,w) <*> center (u,v,-w)
 
-symmedianTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, C.Pt2, C.Pt2)
-symmedianTriangle a b c =
-  let kPt = lemoinePoint a b c
-  in (interLL a kPt b c, interLL b kPt c a, interLL c kPt a b)
+medialTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Triangle
+medialTriangle a b c = (midpoint2 b c,midpoint2 c a,midpoint2 a b)
 
-spiekerCenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
+cevianFeet :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError Triangle
+cevianFeet p a b c = (,,) <$> interLL a p b c <*> interLL b p c a <*> interLL c p a b
+
+incentralTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError Triangle
+incentralTriangle a b c = incenter a b c >>= \p -> cevianFeet p a b c
+
+symmedianTriangle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError Triangle
+symmedianTriangle a b c = lemoinePoint a b c >>= \p -> cevianFeet p a b c
+
+spiekerCenter :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
 spiekerCenter a b c =
-  let (ma, mb, mc) = medialTriangle a b c
-  in incenter ma mb mc
+  let (ma,mb,mc) = medialTriangle a b c in incenter ma mb mc
 
-ninePointCircle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, Double)
-ninePointCircle a b c =
-  let nPt = eulerCenter a b c
-      ma  = midpoint2 b c
-  in (nPt, dist2 nPt ma)
+circleThrough :: C.Pt2 -> C.Pt2 -> Either ConstructionError (C.Pt2,Double)
+circleThrough center point =
+  let r = dist2 center point
+  in if finite r && r > 0 then Right (center,r) else Left UnrepresentableResult
 
--- Excircle opposite the first vertex (a).
-excircle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> (C.Pt2, Double)
-excircle a b c =
-  let (ja, _, _) = excenters a b c
-      foot = projectOntoLine ja b c
-  in (ja, dist2 ja foot)
+ninePointCircle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError (C.Pt2,Double)
+ninePointCircle a b c = eulerCenter a b c >>= flip circleThrough (midpoint2 b c)
+
+excircle :: C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError (C.Pt2,Double)
+excircle a b c = do
+  (ja,_,_) <- excenters a b c
+  projectOntoLine ja b c >>= circleThrough ja
 
 -- ============================================================================
 -- Themed 2D Euclidean Drawing Canvas
@@ -333,10 +458,10 @@ euPoincarePoly mFill mSt pts = EuPoincarePoly pts mFill mSt
 euSemicircle :: C.Color -> Double -> C.Pt2 -> C.Pt2 -> EuclidItem
 euSemicircle col w center startPt = EuSemicircle center startPt (strokeOf col w)
 
-euLineInCircle :: C.Color -> Double -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> EuclidItem
-euLineInCircle col w p1 p2 c r =
-  let (q1, q2) = interLC p1 p2 c r
-  in EuSegment q1 q2 (strokeOf col w)
+euLineInCircle :: C.Color -> Double -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Double -> Either ConstructionError EuclidItem
+euLineInCircle col w p1 p2 c r = do
+  (q1,q2) <- interLC p1 p2 c r >>= chordEnds
+  pure (EuSegment q1 q2 (strokeOf col w))
 
 euClipCircleIn :: C.Pt2 -> Double -> [EuclidItem] -> EuclidItem
 euClipCircleIn c r = EuClipped c r False
@@ -421,18 +546,20 @@ arcSegmentCmds (cx, cy) r a0 a1 =
              (cx + r * c1,            cy + r * s1)
   in [mkSeg i | i <- [0 .. nSegs - 1]]
 
-poincarePolyCmds :: Double -> (C.Pt2 -> C.Pt2) -> [C.Pt2] -> [C.PathCmd]
-poincarePolyCmds _ _ [] = []
-poincarePolyCmds uScale toScr pts@(p0 : _) =
+poincarePolyCmds :: Double -> (C.Pt2 -> C.Pt2) -> [C.Pt2] -> Either ConstructionError [C.PathCmd]
+poincarePolyCmds _ _ [] = pure []
+poincarePolyCmds uScale toScr pts@(p0 : _) = do
   let edges = zip pts (drop 1 pts ++ [p0])
-      edgeCmd (a, b) = case poincareGeodesic a b of
-        Left _        -> [C.LineTo (toScr b)]
-        Right (c, r)  ->
-          let sc@(cx, cy) = toScr c
-              (ax, ay) = toScr a
-              (bx, by) = toScr b
-          in arcSegmentCmds sc (r * uScale) (atan2 (ay - cy) (ax - cx)) (atan2 (by - cy) (bx - cx))
-  in C.MoveTo (toScr p0) : concatMap edgeCmd edges ++ [C.ClosePath]
+      edgeCmd (a,b) = do
+        curve <- poincareGeodesic a b
+        pure $ case curve of
+          Diameter -> [C.LineTo (toScr b)]
+          OrthogonalCircle c r ->
+            let sc@(cx,cy) = toScr c
+                angle p = let (x,y) = toScr p in atan2 (y-cy) (x-cx)
+            in arcSegmentCmds sc (r*uScale) (angle a) (angle b)
+  commands <- concat <$> mapM edgeCmd edges
+  pure (C.MoveTo (toScr p0) : commands ++ [C.ClosePath])
 
 ensureMath :: String -> String
 ensureMath s = case s of
@@ -456,8 +583,8 @@ renderEuclid sc = do
       vp@(C.Viewport vw vh) = esViewport sc
       (x0, x1, y0, y1) = esBounds sc
       pad = esPadding sc
-      scaleX = (vw - 2.0 * pad) / max 1.0e-9 (x1 - x0)
-      scaleY = (vh - 2.0 * pad) / max 1.0e-9 (y1 - y0)
+      scaleX = (vw - 2.0 * pad) / (x1 - x0)
+      scaleY = (vh - 2.0 * pad) / (y1 - y0)
       uScale = min scaleX scaleY
       usedW = (x1 - x0) * uScale
       usedH = (y1 - y0) * uScale
@@ -467,10 +594,17 @@ renderEuclid sc = do
       bg = C.OverlayPath $ C.Path2DItem
              (polygonCmds [(0, 0), (vw, 0), (vw, vh), (0, vh)])
              (Just (fpBackground (ftPalette th))) C.FillNonZero Nothing
-  let (regularItems, autoSpecs) = partitionAutoItems (esItems sc)
-  regNodes  <- mapM (emitItem vw vh uScale toScr) regularItems
-  autoNodes <- emitAutoLabels vw vh uScale toScr regularItems autoSpecs
-  C.renderOverlay vp (C.Overlay2DLayer Nothing C.FillNonZero 1.0 (bg : regNodes ++ autoNodes))
+  unless (validSpan x0 x1 && validSpan y0 y1 && all finite [vw,vh,pad,uScale,ox,oy] && uScale > 0 && pad >= 0)
+    (labError "LAB_EUCLID" "Invalid canvas or coordinate range")
+  nodes <- emitScope vw vh uScale toScr (esItems sc)
+  C.renderOverlay vp (C.Overlay2DLayer Nothing C.FillNonZero 1.0 (bg:nodes))
+
+emitScope :: Double -> Double -> Double -> (C.Pt2 -> C.Pt2) -> [EuclidItem] -> C.Draw [C.OverlayNode]
+emitScope vw vh uScale toScr items = do
+  let (regular,specs) = partitionAutoItems items
+  shapes <- mapM (emitItem vw vh uScale toScr) regular
+  labels <- emitAutoLabels vw vh uScale toScr regular specs
+  pure (shapes ++ labels)
 
 emitItem :: Double -> Double -> Double -> (C.Pt2 -> C.Pt2) -> EuclidItem -> C.Draw C.OverlayNode
 emitItem vw vh uScale toScr item = case item of
@@ -482,15 +616,16 @@ emitItem vw vh uScale toScr item = case item of
     pure $ C.OverlayPath $ C.Path2DItem (circleCmds (toScr c) (r * uScale)) mFill C.FillNonZero mSt
   EuSemicircle c s st ->
     pure $ C.OverlayPath $ C.Path2DItem (semicircleCmds (toScr c) (toScr s)) Nothing C.FillNonZero (Just st)
-  EuFillEvenOdd col kids ->
-    let toSubpath kid = case kid of
-          EuPolygon pts _ _ -> polygonCmds (map toScr pts)
-          EuCircle c r _ _ -> circleCmds (toScr c) (r * uScale)
-          EuSemicircle c stPt _ -> semicircleCmds (toScr c) (toScr stPt) ++ [C.ClosePath]
-          _ -> []
-    in pure $ C.OverlayPath $ C.Path2DItem (concatMap toSubpath kids) (Just col) C.FillEvenOdd Nothing
+  EuFillEvenOdd col kids -> do
+    let subpath kid = case kid of
+          EuPolygon pts _ _ | length pts >= 3 -> pure (polygonCmds (map toScr pts))
+          EuCircle c r _ _ -> pure (circleCmds (toScr c) (r*uScale))
+          EuSemicircle c start _ -> pure (semicircleCmds (toScr c) (toScr start) ++ [C.ClosePath])
+          _ -> labError "LAB_EVEN_ODD" "Expected a polygon, circle or semicircle boundary"
+    cmds <- concat <$> mapM subpath kids
+    pure $ C.OverlayPath $ C.Path2DItem cmds (Just col) C.FillEvenOdd Nothing
   EuClipped c r isOut children -> do
-    childNodes <- mapM (emitItem vw vh uScale toScr) children
+    childNodes <- emitScope vw vh uScale toScr children
     let circ = circleCmds (toScr c) (r * uScale)
         clipPath = if isOut
                      then polygonCmds [(0, 0), (vw, 0), (vw, vh), (0, vh)] ++ circ
@@ -501,24 +636,25 @@ emitItem vw vh uScale toScr item = case item of
     let fillCol = if hollow then Just (rgba 1.0 1.0 1.0 1.0) else Just col
         st      = if hollow then Just (strokeOf col 0.55) else Nothing
     in pure $ C.OverlayPath $ C.Path2DItem (circleCmds (toScr p) rPt) fillCol C.FillNonZero st
-  EuRightAngle a v b sz st ->
-    let vs@(vx, vy) = toScr v
-        (u1x, u1y) = unit2 vs (toScr a)
-        (u2x, u2y) = unit2 vs (toScr b)
-        p1 = (vx + sz * u1x, vy + sz * u1y)
+  EuRightAngle a v b sz st -> do
+    let vs@(vx,vy) = toScr v
+    (u1x,u1y) <- labResult (unit2 vs (toScr a))
+    (u2x,u2y) <- labResult (unit2 vs (toScr b))
+    let p1 = (vx + sz * u1x, vy + sz * u1y)
         p2 = (vx + sz * (u1x + u2x), vy + sz * (u1y + u2y))
         p3 = (vx + sz * u2x, vy + sz * u2y)
-    in pure $ C.OverlayPath $ C.Path2DItem [C.MoveTo p1, C.LineTo p2, C.LineTo p3] Nothing C.FillNonZero (Just st)
-  EuSegmentMark a b halfLen st ->
+    pure $ C.OverlayPath $ C.Path2DItem [C.MoveTo p1, C.LineTo p2, C.LineTo p3] Nothing C.FillNonZero (Just st)
+  EuSegmentMark a b halfLen st -> do
     let sa = toScr a
         sb = toScr b
         (mx, my) = midpoint2 sa sb
-        (nx, ny) = perp2 (unit2 sa sb)
-    in pure $ C.OverlayPath $ C.Path2DItem
+    (nx,ny) <- perp2 <$> labResult (unit2 sa sb)
+    pure $ C.OverlayPath $ C.Path2DItem
          [C.MoveTo (mx - halfLen * nx, my - halfLen * ny), C.LineTo (mx + halfLen * nx, my + halfLen * ny)]
          Nothing C.FillNonZero (Just st)
-  EuPoincarePoly pts mFill mSt ->
-    pure $ C.OverlayPath $ C.Path2DItem (poincarePolyCmds uScale toScr pts) mFill C.FillNonZero mSt
+  EuPoincarePoly pts mFill mSt -> do
+    cmds <- labResult (poincarePolyCmds uScale toScr pts)
+    pure $ C.OverlayPath $ C.Path2DItem cmds mFill C.FillNonZero mSt
   EuLabel p pos sc col tex -> do
     a <- C.assetFormula C.FormulaLaTeX (ensureMath tex)
     let (w0, h0) = C.assetSizePt a
@@ -532,8 +668,7 @@ emitItem vw vh uScale toScr item = case item of
         (w, h) = (w0 * sc, h0 * sc)
         (sx, sy) = toScr p
     pure $ C.OverlayStamp (C.StampedAsset2D (sx - 0.5 * w) (sy - 0.5 * h) w h a (Just col))
-  EuAutoLabel {} ->
-    pure $ C.OverlayGroup (C.Overlay2DLayer Nothing C.FillNonZero 1.0 [])
+  EuAutoLabel {} -> labError "LAB_LABEL" "Automatic label outside layout scope"
 
 partitionAutoItems :: [EuclidItem] -> ([EuclidItem], [(C.Pt2, Double, C.Color, String)])
 partitionAutoItems [] = ([], [])

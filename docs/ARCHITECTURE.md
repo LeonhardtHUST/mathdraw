@@ -301,6 +301,19 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 
 | 现象与原因 | 修复和复现入口 |
 | --- | --- |
+| Lab 证明器把微小常数近似成零，误证 `5e-7` 与 `9e-7` 等长、面积行列式为 5 的三点共线。 | 每个有限输入先按实际二进制值转成有理数，再做平方与清分母。多项式系数和指数使用 `Integer`。[`geometryChecks`、`proofChecks`](../lab/test/Regressions.hs) 覆盖相邻浮点数及平方会溢出或下溢的长度。 |
+| 共圆行列式也会在共线或重合时消失。伪除的首项系数可能为零，部分表达式假设未参与证明。 | [`GeoProof`](../lab/src/MathDraw/Lab/Internal/GeoProof.hs) 检查假设和非零条件，区分已证明、附条件和未证明。[`proofChecks`](../lab/test/Regressions.hs) 对比正方形与共线点，[`runGeometricSceneTests`](../lab/test/LabSpec.hs) 核对 Varignon、Euler 和 Simson 的证明状态。 |
+| 无未知数的矛盾等式、含 NaN 的残差及超出指定容差的近似解都可能被接受。编号相同的无关变量可能被混用。 | [`geometryChecks`](../lab/test/Regressions.hs) 检查常量等式、交换非法约束顺序、冲突固定值和跨声明引用。求解和读值先验证变量声明，求解后按原始约束重新计算有限残差，严格使用 `scTol`。 |
+| 反向三角形的内点判定不同，退化多边形通过凸性检查。重合圆或零半径点通过相切检查，小尺度的非共圆点也可能通过检验。 | [`geometryChecks`](../lab/test/Regressions.hs) 检查两种绕向、自交、零面积、退化圆和同一构型的多种尺度。按多边形绕向逐边检查所有顶点，单独验证相切的定义域，共圆残差按相对坐标归一化。 |
+| 平行线、圆外直线和退化三角形会得到虚构的交点或中心。短方向向量使投影和反演偏移。 | [`intersectionChecks`](../lab/test/Regressions.hs) 检查相切、双交、无交、反演极点及单位圆盘测地线。构造先用精确行列式、判别式和分母分类，根式按尺度求值，无法构造时返回 `ConstructionError`。 |
+| 正交共轴圆系示例将分布在两组圆上的 32 个点描述成全在同一个圆上。 | [`checkPencils`](../lab/test/Regressions.hs) 直接读取[示例构型](../lab/demos/CoaxialPencilsShowcase.hs)，数值核对每圆 8 点、每点在每组中恰落在一个圆上，跨组的 16 对圆满足正交关系。 |
+| 自动范围会截断陡直线，固定的断点留白会吃掉短区间，不同刻度显示同一数字。变号还会改变鞍点格的连线。 | [`plotChecks`](../lab/test/Regressions.hs) 检查 `3000x`、短区间、窄刻度、双线性鞍点和变号。先取有限样本估计尺度，按断点邻域留白，用有理步长生成刻度，用双线性判别式选取连线。 |
+| 扩散曲线的小网格采样使用了另一组尺寸。非等距网格两侧的颜色互相覆盖，丝带末段丢失，超大维度会使分配尺寸溢出。 | [`Grid`](../lab/src/MathDraw/Lab/Internal/Grid.hs) 绑定形状、实际步长和连续数组。分配前用 `Integer` 检查字节预算，三类场共用加权迭代。[`diffusionChecks`、`ribbon`](../lab/test/Regressions.hs) 验证 8×8 取色、反转对称、调和场、64 KiB 预算拒绝及 40、64、220 列的终点。 |
+| 三维场混合会截短缓冲区，等长但形状不同的场也能合并。正交取景只看宽高，偏心物体会移出画面。 | [`fieldChecks`、`framing`](../lab/test/Regressions.hs) 检查不完整样本、网格边界与维度、偏心球和相机背后的场景。`Field3D` 绑定规格和数据。相机按联合墨迹居中、退避并复测四边留白。 |
+| 裁剪组中的自动标签被丢弃，奇偶填充静默忽略不支持的子项。 | 在所属裁剪组内递归排版并验证闭合边界。[`nestedLabel`、`invalidBoundary`](../lab/test/Regressions.hs) 比较实际 SVG 并检查 `LAB_EVEN_ODD` 诊断。 |
+| 公式请求中途取消会把迟到的应答交给下一个请求。动画协调线程退出后工作线程可能仍在运行。 | 每次请求和应答共用会话锁，中断后关闭失去同步的会话。动画工作线程随导出作用域结束并等待清理。[`formulaSession`、`workerCancellation`](../lab/test/Regressions.hs) 使用延迟应答进程和阻塞线程复现。 |
+| Lab CLI 的 `.SVG` 可能实际写成 PDF。双文件发布的第二次替换失败后，旧 PDF 已经丢失。 | 统一扩展名，发布前校验全部临时文件和目标，部分替换失败时恢复原有文件。[`check_cli_formats`、`check_publication`](../lab/scripts/check_lab.py) 解析 XML，模拟第二次替换失败并核对有无旧文件两种情况。 |
+| 独立 GHC 注册的公开模块与 Cabal 不一致，监视模式漏掉子目录依赖。手册和验收摘要的固定计数掩盖了漏项。 | 两种构建都读取 Cabal 清单。`ghc -M` 提供本地导入关系。[`check_lab.py`](../lab/scripts/check_lab.py) 验证公开导入、内部模块隐藏、嵌套文件修改与编译错误恢复，按名称核对测试和手册，按 `review_jobs()` 统计样张。 |
 | 三维 SVG 按原始画序逐面写入，背面和被几个前面联合遮住的区域仍占用大量路径。 | 直接导出和叠放网格共用覆盖计算。[`a_jointly_hidden_face_disappears_but_a_visible_corner_keeps_its_source`、`disjoint_paints_can_share_a_path_but_crossings_keep_their_order`](../crates/mathdraw-export/tests/svg_output.rs) 核对完整遮挡、露出一个网格的角和交叉画序。 |
 | 密集网格的内部共边分别抗锯齿，低倍率时本该全黑的区域变灰。仅消掉共边还可能封住小孔。 | 同色面消去内部边，多色面按可见色铺底并整批裁剪。[`a_hole_survives_half_edge_cancellation`](../crates/mathdraw-export/tests/svg_output.rs) 检查内外环。[`benchmark_svg.py --check-grid`](../scripts/audits/benchmark_svg.py) 在三种密度和三档倍率下要求中心取样区每个像素均为不透明黑。 |
 | 重复的文字轮廓和描边属性占用大量 XML。直接把路径连起来会改变端帽、虚线相位和半透明叠加。 | 字形复用原始轮廓，路径共享可继承的样式。[`repeated_letters_share_outlines_across_sizes_but_keep_each_placement_and_ink`、`sharing_pen_attributes_keeps_stroke_caps_dash_phases_and_independent_alpha`、`overlapping_glass_shares_ink_but_each_face_is_composited_in_order`](../crates/mathdraw-export/tests/svg_output.rs) 以及[网格边回读](../crates/mathdraw-export/tests/export_regression.rs)检查实际绘制次数和位置。 |
@@ -461,6 +474,15 @@ python3 -B scripts/verify_all.py
 python3 -B scripts/render_demos.py
 ```
 
+Lab 使用独立的 [Cabal 项目](../lab/cabal.project)，只依赖公开的 `MathDraw.Core` 绘图接口。改动 Lab 时从仓库根目录另行运行以下命令。第一条在临时目录验收，第二条刷新 `review/lab/` 供人工审阅。
+
+```sh
+python3 -B lab/scripts/check_lab.py --all
+python3 -B scripts/render_lab.py --skip-rust-build
+```
+
+Lab 的数值求解、样本检验和符号证明共享场景声明及约束定义。只有 `ProofProved` 可以标为已证明。条件未消解或无法证明时，`prSummary` 以 `MathDraw Lab Prover can not prove it now.` 开头并给出原因。证明针对满足假设的构型，不推断构型存在，也无法恢复进入 `Double` 前丢失的精度。详见 [Lab 接口使用手册](../lab/API_REFERENCE.md#数值解候选命题和证明)。
+
 改动字形、二维贴印或 PDF 时再运行 `python3 -B scripts/audits/check_text_exports.py --out target/text-audit/after`。通用导入回归使用 `python3 -B scripts/text_audit/atlas.py`，需先构建 release daemon。Lab 的复验步骤和依赖见[文字排版与字形几何](../lab/evidence/text-studies.md#独立复验)。
 
 示例脚本还会运行 Rust 测试与 Haskell `DualSpec`（含实时 daemon 集成测试），由脚本启动临时 daemon。通过独立套接字避免干扰正在运行的服务，必要时用 `--socket` 指定空闲路径。默认使用 Cabal 构建全部匹配的 Haskell 目标，也支持 `--use-ghc`。后者要求 `ghc-pkg` 或 `GHC_PACKAGE_PATH` 能找到 `network` 等依赖。
@@ -531,7 +553,8 @@ python3 -B scripts/tests/test_review_assembly.py
 
 `--run` 重新生成所选类别，只收录此次刷新的文件。`--strict` 要求所选类别有输出且压测未报错。无 `--run` 时只合并已有文件。`-o` 相对仓库根解析，`--filter` 按最终 PDF 路径筛选。可重复指定 `--only demo|rust|stress|lab|text|stroke|animation`。`--full` 切换压力测试档位，动画档位独立使用 `--animations sample|full|off`。合册只纳入动画自带的 PDF 关键帧。默认 smoke 不含交互式 PDF 动画。选中带表单控件的交互式 PDF 时，合册保留静态屏幕外观，原文件仍供单独播放。带不支持的批注的外部文件可用 `--original-width` 保留页面尺寸。
 
-文字组运行[原生文字检查](../scripts/audits/check_text_exports.py)、[三份 Lab 文字作品及定位字形](../lab/scripts/TextStudies.hs)和[公式对照](../lab/scripts/FormulaProof.hs)，使用 Poppler、Python 的 msgpack、fontTools、Pillow、所需字体和 TeX 工具。实时对照需要[已核对的 rtex、STIX、LuaLaTeX 和 Typst](../lab/evidence/formula-backends.md)，也可指定 `--formula replay` 使用录制的布局或 `--formula off` 跳过公式对照。自动模式在 rtex 或 Typst 缺席时选择回放，实时运行失败会明确报错。描边组三份独立样张由 [check_stroke_exports.py](../scripts/audits/check_stroke_exports.py) 生成。第 14 号压测的六张极限页和 Lab 几何标记分别保留在原分组，合订时保持各自的分组。Lab 分组由 `scripts/render_lab.py` 调用 `lab/scripts/check_lab.py` 的 `review_jobs` 统一渲染，包含两层出版主题示例（`18_theme_showcase`，验证 `MathDraw.Lab.Theme` 的 `FigureTheme + PlotChrome` 三预设）、二维尺规作图示例（`19_euclid_showcase`，验证 `MathDraw.Lab.Euclid` 的三角形中心、圆内外裁切与 LaTeX 标注）、进阶反演/双曲几何示例（`20_advanced_euclid`，验证阿波罗尼奥斯垫片、庞加莱圆盘 $\{5,4\}$ 铺砌与庞斯莱闭合包络）、声明式几何约束求解示例（`21_geometric_scene`，验证 `MathDraw.Lab.GeometricScene` 的对偶数 LM 求解器、`RandomInstance` 多实例采样、`GeometricSolveValues` 与 `FindGeometricConjectures` + 吴方法自动定理证明）与密集标签自动避让示例（`22_auto_label_showcase`，验证 `euAutoLabels` 在 33 标签阿波罗尼奥斯图上的零重叠自动排版）。
+文字组运行[原生文字检查](../scripts/audits/check_text_exports.py)、[三份 Lab 文字作品及定位字形](../lab/scripts/TextStudies.hs)和[公式对照](../lab/scripts/FormulaProof.hs)，使用 Poppler、Python 的 msgpack、fontTools、Pillow、所需字体和 TeX 工具。实时对照需要[已核对的 rtex、STIX、LuaLaTeX 和 Typst](../lab/evidence/formula-backends.md)，也可指定 `--formula replay` 使用录制的布局或 `--formula off` 跳过公式对照。自动模式在 rtex 或 Typst 缺席时选择回放，实时运行失败会明确报错。描边组三份独立样张由 [check_stroke_exports.py](../scripts/audits/check_stroke_exports.py) 生成。第 14 号压测的六张极限页和 Lab 几何标记分别保留在原分组，合订时保持各自的分组。
+Lab 样张统一由 [review_jobs](../lab/scripts/check_lab.py) 登记，[render_lab.py](../scripts/render_lab.py) 生成两种格式。第 18 至 20 号展示出版主题、三角形中心与圆形裁剪、反演及双曲几何。第 21 号用对偶数求解约束，从多个构型发现猜想，分别标注 Varignon 中点关系的证明、面积比近似值和 Simson 线的附条件结论。第 22、23 号展示自动标签排版，第 24、25 号展示扩散曲线、丝带与流场。
 
 运行器从 `mathdraw-stress --list-cases` 取得图号、变体、档位和产物清单。新增用例在 Haskell 侧登记。2400 帧装配动画通过 `python3 -B scripts/render_stress.py --figure 13 --format mp4 --timeout 900` 显式运行。样例逐帧导出 SVG，再用带 librsvg 和 libx264 的 FFmpeg 编成 120 fps 的 MP4。FFprobe 校验帧数、帧率和时长。
 

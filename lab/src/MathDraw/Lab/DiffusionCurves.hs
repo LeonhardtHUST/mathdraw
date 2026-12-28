@@ -1,10 +1,9 @@
-{-# LANGUAGE BangPatterns #-}
 -- | Experimental PDE-based Diffusion Curves & Translucent Diffusion Ribbons
 -- for MathDraw.Lab, inspired by Orzan et al. (SIGGRAPH 2008):
 -- "Diffusion Curves: A Vector Representation for Smooth-Shaded Images".
 --
 -- Maps 2D elliptic PDE solutions (Laplace / Poisson + spatially varying blur)
--- directly onto MathDraw's pure-vector PDF Type 4 C.Gouraud triangle meshes.
+-- directly onto MathDraw's pure-vector PDF Type 4 Gouraud triangle meshes.
 module MathDraw.Lab.DiffusionCurves
   ( RGB
   , ColorStop (..)
@@ -12,6 +11,7 @@ module MathDraw.Lab.DiffusionCurves
   , DiffusionCurve (..)
   , DiffusionCanvasSpec (..)
   , DiffusionRibbonSpec (..)
+  , defaultGridBudget
   , defaultDiffusionCanvasSpec
   , sampleCubicBezier
   , sampleBezierSpline
@@ -28,16 +28,18 @@ module MathDraw.Lab.DiffusionCurves
   , renderFlowVeil
   ) where
 
-import Foreign.Marshal.Array (allocaArray)
-import Foreign.Ptr (Ptr)
-import Foreign.Storable (peekElemOff, pokeElemOff)
+import Control.Monad (forM_, unless)
+import qualified Data.Array as A
+import Data.Array.ST (newArray, readArray, runSTArray, writeArray)
+import Data.List (foldl')
+import qualified MathDraw.Lab.Internal.Grid as G
+import MathDraw.Lab.Internal.Numeric (finite, validSpan, distance2)
 import qualified MathDraw.Core as C
-import MathDraw.Lab.Base (rgb, rgba, strokeOf, dashedStroke)
+import MathDraw.Lab.Base (labResult, rgb, rgba, strokeOf, dashedStroke)
 import MathDraw.Lab.Internal.Mat4 (matIdentity)
-import System.IO.Unsafe (unsafePerformIO)
 
 --------------------------------------------------------------------------------
--- 1. Core Data Structures (Orzan et al. 2008 + Translucent Silk Ribbon)
+-- Core Data Structures (Orzan et al. 2008 + Translucent Silk Ribbon)
 --------------------------------------------------------------------------------
 
 type RGB = (Double, Double, Double)
@@ -66,6 +68,7 @@ data DiffusionCurve = DiffusionCurve
 -- | Configuration for full-canvas Poisson Diffusion Curves.
 data DiffusionCanvasSpec = DiffusionCanvasSpec
   { dcsBounds     :: !(Double, Double, Double, Double) -- ^ (xMin, xMax, yMin, yMax)
+  , dcsBudgetBytes :: !Integer
   , dcsGrid       :: !(Int, Int)                       -- ^ (nx, ny) PDE grid resolution
   , dcsIterations :: !Int                              -- ^ Fine-level SOR iterations
   , dcsShowCurves :: !Bool                             -- ^ Overlay subtle curve guide strokes
@@ -74,6 +77,7 @@ data DiffusionCanvasSpec = DiffusionCanvasSpec
 defaultDiffusionCanvasSpec :: DiffusionCanvasSpec
 defaultDiffusionCanvasSpec = DiffusionCanvasSpec
   { dcsBounds     = (-1.4, 1.4, -1.0, 1.0)
+  , dcsBudgetBytes = defaultGridBudget
   , dcsGrid       = (136, 96)
   , dcsIterations = 240
   , dcsShowCurves = True
@@ -87,13 +91,14 @@ data DiffusionRibbonSpec = DiffusionRibbonSpec
   , drsZProfile  :: Double -> Double -> Double        -- ^ Subtle 3D fold height z(u, v) for alpha layering
   , drsTopColors :: ![ColorStop]                      -- ^ Dirichlet colors along v = 1
   , drsBotColors :: ![ColorStop]                      -- ^ Dirichlet colors along v = 0
+  , drsBudgetBytes :: !Integer
   , drsGrid      :: !(Int, Int)                       -- ^ (nU, nV) structured ribbon mesh
   , drsOpacity   :: !Double                           -- ^ Base translucency alpha in (0, 1]
   , drsFilaments :: !Int                              -- ^ Count of fine translucent silk streamlines
   }
 
 --------------------------------------------------------------------------------
--- 2. Curve & Attribute Interpolation Helpers
+-- Curve & Attribute Interpolation Helpers
 --------------------------------------------------------------------------------
 
 clamp01 :: Double -> Double
@@ -143,7 +148,7 @@ evalColorStops (ColorStop t0 c0 : rest) t
     go _ cPrev [] = cPrev
     go tPrev cPrev (ColorStop tCur cCur : xs)
       | t <= tCur =
-          let u = if tCur > tPrev + 1.0e-12 then (t - tPrev) / (tCur - tPrev) else 0.0
+          let u = if tCur > tPrev then (t - tPrev) / (tCur - tPrev) else 0.0
           in lerpRgb cPrev cCur (clamp01 u)
       | otherwise = go tCur cCur xs
 
@@ -158,31 +163,9 @@ evalBlurStops (BlurStop t0 s0 : rest) t
     go _ sPrev [] = max 0.0 sPrev
     go tPrev sPrev (BlurStop tCur sCur : xs)
       | t <= tCur =
-          let u = if tCur > tPrev + 1.0e-12 then (t - tPrev) / (tCur - tPrev) else 0.0
+          let u = if tCur > tPrev then (t - tPrev) / (tCur - tPrev) else 0.0
           in max 0.0 (lerp sPrev sCur (clamp01 u))
       | otherwise = go tCur sCur xs
-
--- Balanced binary tree for O(log N) vertex color lookup
-data IdxTree a = Leaf a | Node Int (IdxTree a) (IdxTree a)
-
-buildTree :: [a] -> IdxTree a
-buildTree xs = go (length xs) xs
-  where
-    go _ [x] = Leaf x
-    go n ys  =
-      let mid = n `div` 2
-          (ls, rs) = splitAt mid ys
-      in Node mid (go mid ls) (go (n - mid) rs)
-
-lookupTree :: IdxTree a -> Int -> a
-lookupTree (Leaf x) _ = x
-lookupTree (Node mid l r) i
-  | i < mid   = lookupTree l i
-  | otherwise = lookupTree r (i - mid)
-
---------------------------------------------------------------------------------
--- 3. Fast Pure-Base 2D Poisson / Laplace SOR Solver (Orzan et al. 2008)
---------------------------------------------------------------------------------
 
 -- Core defaults over MathDraw.Core (no external Plain dependency inside Lab).
 labDefaultMaterial :: C.MaterialSpec
@@ -215,236 +198,170 @@ labCurveNode geom vis hid = mempty { C.sceneCurves = [C.CurveNode geom vis hid N
 
 labOverlayNode :: C.Overlay2DLayer -> C.Scene3D
 labOverlayNode o = mempty { C.sceneOverlays2d = [o] }
+-- Budget for the lattice, constraint accumulators and solver planes, in bytes.
+defaultGridBudget :: Integer
+defaultGridBudget = 256 * 1024 * 1024
 
-initCanvasBuffers
-  :: Int
-  -> Ptr Int -> Ptr Double -> Ptr Double -> Ptr Double
-  -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double
-  -> Ptr Int -> Ptr Double -> IO ()
-initCanvasBuffers nCells maskPtr rPtr gPtr bPtr wxR wyR wxG wyG wxB wyB bMask bVal = go 0
-  where
-    go !i
-      | i >= nCells = pure ()
-      | otherwise = do
-          pokeElemOff maskPtr i (0 :: Int)
-          pokeElemOff rPtr    i (0.98 :: Double)
-          pokeElemOff gPtr    i (0.98 :: Double)
-          pokeElemOff bPtr    i (0.99 :: Double)
-          pokeElemOff wxR     i (0.0 :: Double)
-          pokeElemOff wyR     i (0.0 :: Double)
-          pokeElemOff wxG     i (0.0 :: Double)
-          pokeElemOff wyG     i (0.0 :: Double)
-          pokeElemOff wxB     i (0.0 :: Double)
-          pokeElemOff wyB     i (0.0 :: Double)
-          pokeElemOff bMask   i (0 :: Int)
-          pokeElemOff bVal    i (0.0 :: Double)
-          go (i + 1)
+validPoint :: C.Pt2 -> Bool
+validPoint (x,y) = finite x && finite y
 
-rasterDiffusionCurve
-  :: (Double, Double, Double, Double) -> (Int, Int)
-  -> Ptr Int -> Ptr Double -> Ptr Double -> Ptr Double
-  -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double
-  -> Ptr Int -> Ptr Double
-  -> DiffusionCurve -> IO ()
-rasterDiffusionCurve (xMin, xMax, yMin, yMax) (nx, ny) maskPtr rPtr gPtr bPtr wxR wyR wxG wyG wxB wyB bMask bVal dc =
-  mapM_ rasterSeg segs
-  where
-    dx = (xMax - xMin) / fromIntegral (nx - 1)
-    dy = (yMax - yMin) / fromIntegral (ny - 1)
-    toIx x = round ((x - xMin) / dx) :: Int
-    toIy y = round ((y - yMin) / dy) :: Int
-    inB ix iy = ix >= 0 && ix < nx && iy >= 0 && iy < ny
-    stampRgb ix iy (cr, cg, cb) =
-      if inB ix iy then do
-        let idx = iy * nx + ix
-        pokeElemOff maskPtr idx (1 :: Int)
-        pokeElemOff rPtr idx cr
-        pokeElemOff gPtr idx cg
-        pokeElemOff bPtr idx cb
-      else pure ()
-    stampGrad ix iy (dr, dg, db) nxN nyN =
-      if inB ix iy then do
-        let idx = iy * nx + ix
-        pokeElemOff wxR idx (dr * nxN); pokeElemOff wyR idx (dr * nyN)
-        pokeElemOff wxG idx (dg * nxN); pokeElemOff wyG idx (dg * nyN)
-        pokeElemOff wxB idx (db * nxN); pokeElemOff wyB idx (db * nyN)
-      else pure ()
-    stampBlur ix iy sig =
-      if inB ix iy then do
-        let idx = iy * nx + ix
-        pokeElemOff bMask idx (1 :: Int)
-        pokeElemOff bVal idx sig
-      else pure ()
-    pts = dcPath dc
-    segLens = zipWith (\(x0, y0) (x1, y1) ->
-                sqrt ((x1 - x0)*(x1 - x0) + (y1 - y0)*(y1 - y0))) pts (drop 1 pts)
-    cumLens = scanl (+) 0.0 segLens
-    totLen  = max 1.0e-9 (last cumLens)
-    segs    = zip3 pts (drop 1 pts) cumLens
-    dOff    = 1.45 * min dx dy
-    rasterSeg ((x0, y0), (x1, y1), s0) = do
-      let slen = sqrt ((x1 - x0)*(x1 - x0) + (y1 - y0)*(y1 - y0))
-      if slen < 1.0e-9 then pure () else do
-        let nxN = -(y1 - y0) / slen
-            nyN =  (x1 - x0) / slen
-            nSub = max 1 (ceiling (slen / (0.42 * min dx dy)) :: Int)
-            goSub !k
-              | k > nSub = pure ()
-              | otherwise = do
-                  let f = fromIntegral k / fromIntegral nSub
-                      px = lerp x0 x1 f; py = lerp y0 y1 f
-                      t = clamp01 ((s0 + f * slen) / totLen)
-                      cl@(lr, lg, lb) = evalColorStops (dcLeftColors dc) t
-                      cr@(rr, rg, rb) = evalColorStops (dcRightColors dc) t
-                      sig = evalBlurStops (dcBlur dc) t
-                  stampRgb (toIx (px + dOff * nxN)) (toIy (py + dOff * nyN)) cl
-                  stampRgb (toIx (px - dOff * nxN)) (toIy (py - dOff * nyN)) cr
-                  stampGrad (toIx px) (toIy py) (lr - rr, lg - rg, lb - rb) nxN nyN
-                  stampBlur (toIx px) (toIy py) (sig / min dx dy)
-                  goSub (k + 1)
-        goSub 0
+inUnit :: Double -> Bool
+inUnit t = 0 <= t && t <= 1
 
-buildDivergence :: Int -> Int -> Ptr Double -> Ptr Double -> Ptr Double -> IO ()
-buildDivergence nx ny wx wy rhs = goY 0
+validStops :: [ColorStop] -> Bool
+validStops stops = ordered (map csParam stops) &&
+  all (\(ColorStop _ (r,g,b)) -> all inUnit [r,g,b]) stops
+
+ordered :: [Double] -> Bool
+ordered ts = all inUnit ts && and (zipWith (<) ts (drop 1 ts))
+
+-- Strict sums keep the memory used by repeated hits bounded per node.
+data Total = Total !Double !Double !Double !Double
+data Constraint = Constraint !Total !Total !Total !Double
+data Stamp = Pin RGB | Jump RGB RGB Double
+
+emptyConstraint :: Constraint
+emptyConstraint = let zero = Total 0 0 0 0 in Constraint zero zero zero 0
+
+add :: Total -> RGB -> Total
+add (Total n r g b) (x,y,z) = Total (n+1) (r+x) (g+y) (b+z)
+
+mean :: Total -> RGB
+mean (Total n r g b) = (r/k,g/k,b/k) where k = max 1 n
+
+stamp :: Constraint -> Stamp -> Constraint
+stamp (Constraint c a b s) (Pin ink) = Constraint (add c ink) a b s
+stamp (Constraint c a b s) (Jump x y sigma) = Constraint c (add a x) (add b y) (s+sigma)
+
+-- Parameterize stops in physical arc length, but measure offsets normal to
+-- the segment in lattice coordinates. Opposite pins cannot round to one cell.
+curveStamps :: G.Grid -> DiffusionCurve -> Either String [(Int, Stamp)]
+curveStamps g dc = do
+  let pts = dcPath dc
+      ls = zipWith distance2 pts (drop 1 pts)
+      total = sum ls
+      latticePts = map (G.lattice g) pts
+  unless (all validPoint pts && all validPoint latticePts && finite total && total > 0)
+    (Left "Diffusion curve requires a finite path of positive length")
+  unless (validStops (dcLeftColors dc) && validStops (dcRightColors dc) &&
+          ordered (map bsParam (dcBlur dc)) && all (\s -> finite (bsSigma s) && bsSigma s >= 0) (dcBlur dc))
+    (Left "Invalid diffusion curve stops")
+  let offsets = scanl (+) 0 ls
+      edges = zip (zip latticePts (drop 1 latticePts)) (zip offsets ls)
+  unless (all (finite . uncurry distance2 . fst) edges) (Left "Unrepresentable curve span")
+  pure (concatMap (segment total) edges)
   where
-    goY !iy
-      | iy >= ny = pure ()
-      | otherwise = goX 0 >> goY (iy + 1)
+    at x y val
+      | x < -0.5 || y < -0.5 || x > fromIntegral (G.width g) - 0.5 || y > fromIntegral (G.height g) - 0.5 = []
+      | ix < 0 || iy < 0 || ix >= G.width g || iy >= G.height g = []
+      | otherwise = [(iy * G.width g + ix,val)]
+      where (ix,iy) = (round x,round y)
+    segment total ((p@(x0,y0),q@(x1,y1)),(s,len))
+      | d == 0 = []
+      | otherwise = concatMap emit (samples p q)
       where
-        goX !ix
-          | ix >= nx = pure ()
-          | otherwise = do
-              let ixM = max 0 (ix - 1); ixP = min (nx - 1) (ix + 1)
-                  iyM = max 0 (iy - 1); iyP = min (ny - 1) (iy + 1)
-              wxP <- peekElemOff wx (iy * nx + ixP)
-              wxM <- peekElemOff wx (iy * nx + ixM)
-              wyP <- peekElemOff wy (iyP * nx + ix)
-              wyM <- peekElemOff wy (iyM * nx + ix)
-              pokeElemOff rhs (iy * nx + ix) (0.5 * ((wxP - wxM) + (wyP - wyM)))
-              goX (ix + 1)
+        d = distance2 p q
+        nx = (y0-y1)/d
+        ny = (x1-x0)/d
+        emit f =
+          let x = lerp x0 x1 f
+              y = lerp y0 y1 f
+              t = clamp01 ((s+f*len)/total)
+              l@(r,gc,b) = evalColorStops (dcLeftColors dc) t
+              rgt@(u,v,w) = evalColorStops (dcRightColors dc) t
+              delta z = ((r-u)*z,(gc-v)*z,(b-w)*z)
+              sigma = evalBlurStops (dcBlur dc) t
+          in at (x+nx) (y+ny) (Pin l) ++ at (x-nx) (y-ny) (Pin rgt) ++
+             at x y (Jump (delta nx) (delta ny) sigma)
+    -- Half-cell spacing on the major axis, bounded by the actual window.
+    samples (x,y) (u,v)
+      | abs (u-x) >= abs (v-y) = sweep (G.width g) x u
+      | otherwise = sweep (G.height g) y v
+    sweep n a b =
+      let low = max (-2) (min a b)
+          high = min (fromIntegral n + 1) (max a b)
+          first = floor (2*low) + 1 :: Int
+          final = ceiling (2*high) - 1
+      in if low > high then [] else 0:1:[(fromIntegral i/2-a)/(b-a) | i <- [first..final]]
 
-solveMaskedSOR :: Int -> Int -> Ptr Int -> Ptr Double -> Maybe (Ptr Double) -> Int -> IO ()
-solveMaskedSOR nx ny mPtr uPtr mRhs nIt = loop 0
+raster :: G.Grid -> [[(Int,Stamp)]] -> A.Array Int Constraint
+raster g strokes = runSTArray $ do
+  a <- newArray (G.bounds g) emptyConstraint
+  forM_ strokes $ \stroke -> forM_ stroke $ \(i,s) -> do
+    c <- readArray a i
+    writeArray a i $! stamp c s
+  pure a
+
+-- Fields keep their grid so callers cannot supply a different sampling stride.
+data Colors = Colors !G.Scalar !G.Scalar !G.Scalar
+
+colorAt :: (G.Scalar -> a -> Double) -> Colors -> a -> RGB
+colorAt lookupValue (Colors r g b) p = (lookupValue r p,lookupValue g p,lookupValue b p)
+
+channels :: ((RGB -> Double) -> Either String G.Scalar) -> Either String Colors
+channels f = Colors <$> f (\(r,_,_) -> r) <*> f (\(_,g,_) -> g) <*> f (\(_,_,b) -> b)
+
+solveDiffusionCanvasGrid :: DiffusionCanvasSpec -> [DiffusionCurve] -> Either String Colors
+solveDiffusionCanvasGrid spec curves = do
+  g <- G.grid (dcsBudgetBytes spec) 512 (dcsBounds spec) (dcsGrid spec)
+  strokes <- mapM (curveStamps g) curves
+  let constraints = raster g strokes
+      at i = constraints A.! i
+      hits i = let Constraint _ (Total n _ _ _) _ _ = at i in n
+      sigma i = let Constraint _ _ _ s = at i in s / max 1 (hits i)
+      iters = dcsIterations spec
+  blur <- G.solve g iters ((>0) . hits) sigma (const 0)
+  let fixed i = let Constraint (Total n _ _ _) _ _ _ = at i in n > 0
+      seed i = let Constraint c _ _ _ = at i in if fixed i then mean c else (0.98,0.98,0.99)
+      gradX i = let Constraint _ a _ _ = at i in mean a
+      gradY i = let Constraint _ _ b _ = at i in mean b
+      channel component = do
+        plane <- G.solve g iters fixed (component . seed) (divergence g (component . gradX) (component . gradY))
+        G.tabulate g (clamp01 . gaussian g blur plane)
+  channels channel
+
+-- Source for -Delta I = -div w, with w measured as a jump per grid edge.
+divergence :: G.Grid -> (Int -> Double) -> (Int -> Double) -> Int -> Double
+divergence g gx gy i = 0.5 * (wx*(gx left - gx right) + wy*(gy down - gy up))
   where
-    omega = 1.88 :: Double
-    loop !it
-      | it >= nIt = pure ()
-      | otherwise = sweep 0 >> sweep 1 >> loop (it + 1)
-    sweep !parity = goY 0
-      where
-        goY !iy
-          | iy >= ny = pure ()
-          | otherwise = goX ((iy + parity) `mod` 2) >> goY (iy + 1)
-          where
-            goX !ix
-              | ix >= nx = pure ()
-              | otherwise = do
-                  let idx = iy * nx + ix
-                  fixed <- peekElemOff mPtr idx
-                  if fixed /= 0 then goX (ix + 2) else do
-                    let ixM = max 0 (ix - 1); ixP = min (nx - 1) (ix + 1)
-                        iyM = max 0 (iy - 1); iyP = min (ny - 1) (iy + 1)
-                    uL <- peekElemOff uPtr (iy * nx + ixM)
-                    uR <- peekElemOff uPtr (iy * nx + ixP)
-                    uD <- peekElemOff uPtr (iyM * nx + ix)
-                    uU <- peekElemOff uPtr (iyP * nx + ix)
-                    rhsV <- case mRhs of
-                      Nothing -> pure 0.0
-                      Just rp -> peekElemOff rp idx
-                    uOld <- peekElemOff uPtr idx
-                    let !uTarget = 0.25 * (uL + uR + uD + uU - rhsV)
-                        !uNew    = uOld + omega * (uTarget - uOld)
-                    pokeElemOff uPtr idx uNew
-                    goX (ix + 2)
+    (wx,wy) = G.weights g
+    (x,y) = G.coordinates g i
+    nx = G.width g
+    left = if x == 0 then i else i-1
+    right = if x+1 == nx then i else i+1
+    down = if y == 0 then i else i-nx
+    up = if y+1 == G.height g then i else i+nx
 
-applyVariableBlur
-  :: Int -> Int
-  -> Ptr Double -> Ptr Double -> Ptr Double -> Ptr Double
-  -> Ptr Double -> Ptr Double -> Ptr Double -> IO ()
-applyVariableBlur nx ny rPtr gPtr bPtr bVal outR outG outB = goY 0
+-- A circular Gaussian in domain units, truncated at two standard deviations
+-- along each axis and renormalized at the edge of the domain.
+gaussian :: G.Grid -> G.Scalar -> G.Scalar -> Int -> Double
+gaussian g blur plane i
+  | sigma <= 0 = G.value plane i
+  | otherwise = total / weight
   where
-    goY !iy
-      | iy >= ny = pure ()
-      | otherwise = goX 0 >> goY (iy + 1)
-      where
-        goX !ix
-          | ix >= nx = pure ()
-          | otherwise = do
-              let idx = iy * nx + ix
-              sig <- peekElemOff bVal idx
-              if sig < 0.35 then do
-                cr <- peekElemOff rPtr idx; cg <- peekElemOff gPtr idx; cb <- peekElemOff bPtr idx
-                pokeElemOff outR idx (clamp01 cr)
-                pokeElemOff outG idx (clamp01 cg)
-                pokeElemOff outB idx (clamp01 cb)
-              else do
-                let rad = min 6 (max 1 (ceiling (2.0 * sig) :: Int))
-                    inv2s2 = 1.0 / (2.0 * sig * sig)
-                    accumY !dyOff !sr !sg !sb !sw
-                      | dyOff > rad = pure (sr, sg, sb, sw)
-                      | otherwise = do
-                          let sy = max 0 (min (ny - 1) (iy + dyOff))
-                          (sr1, sg1, sb1, sw1) <- accumX (-rad) sy dyOff sr sg sb sw
-                          accumY (dyOff + 1) sr1 sg1 sb1 sw1
-                    accumX !dxOff !sy !dyOff !sr !sg !sb !sw
-                      | dxOff > rad = pure (sr, sg, sb, sw)
-                      | otherwise = do
-                          let sx = max 0 (min (nx - 1) (ix + dxOff))
-                              d2 = fromIntegral (dxOff*dxOff + dyOff*dyOff) :: Double
-                              w  = exp (-d2 * inv2s2)
-                              j  = sy * nx + sx
-                          cr <- peekElemOff rPtr j; cg <- peekElemOff gPtr j; cb <- peekElemOff bPtr j
-                          accumX (dxOff + 1) sy dyOff (sr + w*cr) (sg + w*cg) (sb + w*cb) (sw + w)
-                (sr, sg, sb, sw) <- accumY (-rad) 0.0 0.0 0.0 0.0
-                let invW = 1.0 / max 1.0e-12 sw
-                pokeElemOff outR idx (clamp01 (sr * invW))
-                pokeElemOff outG idx (clamp01 (sg * invW))
-                pokeElemOff outB idx (clamp01 (sb * invW))
-              goX (ix + 1)
-
--- | Solve 2D Diffusion Curves PDE on an @(nx, ny)@ grid:
---   1. Stamp left/right color sources at offset @+-d * N@ & gradient field @w = (cl - cr) N@
---   2. Solve Poisson equation @Delta I = div w@ via Red-Black SOR (zero external deps)
---   3. Solve blur diffusion @Delta B = 0@ & apply spatially varying Gaussian reblur
-solveDiffusionCanvasGrid :: DiffusionCanvasSpec -> [DiffusionCurve] -> [RGB]
-solveDiffusionCanvasGrid spec curves = unsafePerformIO $ do
-  let bounds = dcsBounds spec
-      (nx, ny) = dcsGrid spec
-      nCells = nx * ny
-      iters  = max 40 (dcsIterations spec)
-  allocaArray nCells $ \maskPtr ->
-    allocaArray nCells $ \rPtr -> allocaArray nCells $ \gPtr -> allocaArray nCells $ \bPtr ->
-    allocaArray nCells $ \wxR -> allocaArray nCells $ \wyR ->
-    allocaArray nCells $ \wxG -> allocaArray nCells $ \wyG ->
-    allocaArray nCells $ \wxB -> allocaArray nCells $ \wyB ->
-    allocaArray nCells $ \bMask -> allocaArray nCells $ \bVal -> do
-      initCanvasBuffers nCells maskPtr rPtr gPtr bPtr wxR wyR wxG wyG wxB wyB bMask bVal
-      mapM_ (rasterDiffusionCurve bounds (nx, ny) maskPtr rPtr gPtr bPtr wxR wyR wxG wyG wxB wyB bMask bVal) curves
-      allocaArray nCells $ \rhsR -> allocaArray nCells $ \rhsG -> allocaArray nCells $ \rhsB -> do
-        buildDivergence nx ny wxR wyR rhsR
-        buildDivergence nx ny wxG wyG rhsG
-        buildDivergence nx ny wxB wyB rhsB
-        solveMaskedSOR nx ny maskPtr rPtr (Just rhsR) iters
-        solveMaskedSOR nx ny maskPtr gPtr (Just rhsG) iters
-        solveMaskedSOR nx ny maskPtr bPtr (Just rhsB) iters
-        solveMaskedSOR nx ny bMask bVal Nothing (max 60 (iters `div` 2))
-        allocaArray nCells $ \outR -> allocaArray nCells $ \outG -> allocaArray nCells $ \outB -> do
-          applyVariableBlur nx ny rPtr gPtr bPtr bVal outR outG outB
-          let collect !i !acc
-                | i < 0     = pure acc
-                | otherwise = do
-                    cr <- peekElemOff outR i; cg <- peekElemOff outG i; cb <- peekElemOff outB i
-                    collect (i - 1) ((cr, cg, cb) : acc)
-          collect (nCells - 1) []
+    sigma = G.value blur i
+    (x,y) = G.coordinates g i
+    axis k n h =
+      let radius = ceiling (min (fromIntegral n) (2*(sigma/h)))
+          w j = let u = fromIntegral (j-k)*h/sigma in exp (-0.5*u*u)
+      in [(j,w j) | j <- [max 0 (k-radius)..min (n-1) (k+radius)]]
+    xs = axis x (G.width g) (G.dx g)
+    ys = axis y (G.height g) (G.dy g)
+    terms = [(v*G.width g+u,a*b) | (u,a) <- xs, (v,b) <- ys]
+    accumulate (s,m) (j,w) =
+      let s' = s + w*G.value plane j
+          m' = m + w
+      in s' `seq` m' `seq` (s',m')
+    (total,weight) = foldl' accumulate (0,0) terms
 
 -- | Build a 3D flat-plane pure-vector Type 4 scene for Orzan Diffusion Curves.
 buildDiffusionCanvasScene :: DiffusionCanvasSpec -> [DiffusionCurve] -> C.Draw C.Scene3D
 buildDiffusionCanvasScene spec curves = do
+  cols <- labResult (solveDiffusionCanvasGrid spec curves)
   let (xMin, xMax, yMin, yMax) = dcsBounds spec
       (nx, ny) = dcsGrid spec
       dx = (xMax - xMin) / fromIntegral (nx - 1)
       dy = (yMax - yMin) / fromIntegral (ny - 1)
-      cols = solveDiffusionCanvasGrid spec curves
       verts =
         [ (xMin + fromIntegral ix * dx, yMin + fromIntegral iy * dy, 0.0)
         | iy <- [0 .. ny - 1]
@@ -458,8 +375,7 @@ buildDiffusionCanvasScene spec curves = do
         | iy <- [0 .. ny - 2]
         , ix <- [0 .. nx - 2]
         ]
-      colTree = buildTree cols
-      cornerCols = [ lookupTree colTree k | tri <- faces, k <- tri ]
+      cornerCols = [ colorAt G.value cols k | tri <- faces, k <- tri ]
 
   mRaw <- C.meshPolyhedron verts faces
   mesh <- C.meshSetVertexColors cornerCols mRaw
@@ -496,85 +412,29 @@ renderDiffusionCanvas vp spec curves = do
       vw  = C.ViewSpec cam lit ren Nothing
   C.renderScene vw vp sc
 
---------------------------------------------------------------------------------
--- 4. Translucent PDE-Diffused Silk Ribbon (Folding Wave + Gossamer Streamlines)
---------------------------------------------------------------------------------
-
--- | Solve 2D Laplace PDE @Delta I = 0@ on the structured @(nU, nV)@ ribbon domain
--- with Dirichlet boundary colors on @v = 0@ (bottom curve) and @v = 1@ (top curve).
-solveRibbonLaplace :: Int -> Int -> [ColorStop] -> [ColorStop] -> [RGB]
-solveRibbonLaplace nU nV botStops topStops = unsafePerformIO $ do
-  let nCells = nU * nV
-  allocaArray nCells $ \rPtr ->
-    allocaArray nCells $ \gPtr ->
-    allocaArray nCells $ \bPtr -> do
-      -- Initialize with linear interpolation between bottom and top curves
-      let initRow !iv
-            | iv >= nV = pure ()
-            | otherwise = goU 0 >> initRow (iv + 1)
-            where
-              v = fromIntegral iv / fromIntegral (nV - 1)
-              goU !iu
-                | iu >= nU = pure ()
-                | otherwise = do
-                    let u = fromIntegral iu / fromIntegral (nU - 1)
-                        cB = evalColorStops botStops u
-                        cT = evalColorStops topStops u
-                        (cr, cg, cb) = lerpRgb cB cT v
-                        idx = iv * nU + iu
-                    pokeElemOff rPtr idx cr
-                    pokeElemOff gPtr idx cg
-                    pokeElemOff bPtr idx cb
-                    goU (iu + 1)
-      initRow 0
-
-      -- 80 sweeps of Red-Black SOR on interior rows (1 .. nV - 2) for true harmonic diffusion
-      let solveCh :: Ptr Double -> IO ()
-          solveCh ptr = loop (0 :: Int)
-            where
-              omega = 1.78 :: Double
-              loop !it
-                | it >= 80 = pure ()
-                | otherwise = sweep 0 >> sweep 1 >> loop (it + 1)
-              sweep !par = goV 1
-                where
-                  goV !iv
-                    | iv >= nV - 1 = pure ()
-                    | otherwise = goU ((iv + par) `mod` 2) >> goV (iv + 1)
-                    where
-                      goU !iu
-                        | iu >= nU = pure ()
-                        | otherwise = do
-                            let iuM = max 0 (iu - 1)
-                                iuP = min (nU - 1) (iu + 1)
-                                idx = iv * nU + iu
-                            uL <- peekElemOff ptr (iv * nU + iuM)
-                            uR <- peekElemOff ptr (iv * nU + iuP)
-                            uD <- peekElemOff ptr ((iv - 1) * nU + iu)
-                            uU <- peekElemOff ptr ((iv + 1) * nU + iu)
-                            u0 <- peekElemOff ptr idx
-                            pokeElemOff ptr idx (u0 + omega * (0.25 * (uL + uR + uD + uU) - u0))
-                            goU (iu + 2)
-      solveCh rPtr
-      solveCh gPtr
-      solveCh bPtr
-
-      let collect !i !acc
-            | i < 0     = pure acc
-            | otherwise = do
-                cr <- peekElemOff rPtr i
-                cg <- peekElemOff gPtr i
-                cb <- peekElemOff bPtr i
-                collect (i - 1) ((clamp01 cr, clamp01 cg, clamp01 cb) : acc)
-      collect (nCells - 1) []
+-- Harmonic interpolation on the parameter square with prescribed end bands.
+solveRibbonLaplace :: DiffusionRibbonSpec -> Either String Colors
+solveRibbonLaplace spec = do
+  let (x0,x1,y0,y1) = drsBounds spec
+      n = drsFilaments spec
+      (nu,_) = drsGrid spec
+      budget = drsBudgetBytes spec - toInteger nu * toInteger n * 3 * 8
+  unless (validSpan x0 x1 && validSpan y0 y1 && n >= 0 &&
+          drsOpacity spec > 0 && drsOpacity spec <= 1 &&
+          validStops (drsBotColors spec) && validStops (drsTopColors spec))
+    (Left "Invalid ribbon domain, opacity, filaments or colors")
+  g <- G.grid budget 256 (0,1,0,1) (drsGrid spec)
+  let fixed i = let (_,j) = G.coordinates g i in j == 0 || j+1 == G.height g
+      seed i = let (u,v) = G.position g i
+               in lerpRgb (evalColorStops (drsBotColors spec) u) (evalColorStops (drsTopColors spec) u) v
+  channels (\f -> G.solve g 80 fixed (f . seed) (const 0))
 
 -- | Build a translucent folding PDE-diffused silk ribbon scene with caustic edge
 -- concentration and gossamer translucent streamlines.
 buildDiffusionRibbonScene :: DiffusionRibbonSpec -> C.Draw C.Scene3D
 buildDiffusionRibbonScene spec = do
+  baseCols <- labResult (solveRibbonLaplace spec)
   let (nU, nV) = drsGrid spec
-      baseCols = solveRibbonLaplace nU nV (drsBotColors spec) (drsTopColors spec)
-      colTree  = buildTree baseCols
 
       -- Evaluate ribbon geometry and silk-organza caustic density (pinched folds & edges saturate!)
       evalPt iu iv =
@@ -590,7 +450,7 @@ buildDiffusionRibbonScene spec = do
             edgeRim   = (abs (2.0 * v - 1.0)) ** 1.65
             pinchDens = clamp01 (0.36 / max 0.10 width)
             satMix    = clamp01 (0.38 + 0.48 * edgeRim + 0.38 * pinchDens)
-            cHarm     = lookupTree colTree (iv * nU + iu)
+            cHarm     = colorAt G.value baseCols (iv * nU + iu)
             cSilk     = lerpRgb (0.985, 0.985, 0.992) cHarm satMix
         in ((x, y, z), cSilk)
 
@@ -598,17 +458,17 @@ buildDiffusionRibbonScene spec = do
       verts = map fst ptsAndCols
       cols  = map snd ptsAndCols
       idx iu iv = iv * nU + iu
-      vPosTree = buildTree verts
+      positions = A.listArray (0,nU*nV-1) verts
       orientTri [a, b, c] =
-        let (x0, y0, z0) = lookupTree vPosTree a
-            (x1, y1, z1) = lookupTree vPosTree b
-            (x2, y2, z2) = lookupTree vPosTree c
+        let (x0, y0, z0) = positions A.! a
+            (x1, y1, z1) = positions A.! b
+            (x2, y2, z2) = positions A.! c
             ux = x1 - x0; uy = y1 - y0; uz = z1 - z0
             vx = x2 - x0; vy = y2 - y0; vz = z2 - z0
             cx = uy * vz - uz * vy
             cy = uz * vx - ux * vz
             cz = ux * vy - uy * vx
-        in if (cx * cx + cy * cy + cz * cz) <= 1.0e-12
+        in if cx == 0 && cy == 0 && cz == 0
              then []
              else [if cz < 0.0 then [a, c, b] else [a, b, c]]
       orientTri _ = []
@@ -619,9 +479,10 @@ buildDiffusionRibbonScene spec = do
         | iv <- [0 .. nV - 2]
         , iu <- [0 .. nU - 2]
         ]
-      vColTree = buildTree cols
-      cornerCols = [ lookupTree vColTree k | tri <- faces, k <- tri ]
+      colors = A.listArray (0,nU*nV-1) cols
+      cornerCols = [ colors A.! k | tri <- faces, k <- tri ]
 
+  labResult (unless (all (\(x,y,z) -> all finite [x,y,z]) verts) (Left "Nonfinite ribbon geometry"))
   mRaw <- C.meshPolyhedron verts faces
   ribbonMesh <- C.meshSetVertexColors cornerCols mRaw
 
@@ -646,11 +507,10 @@ buildDiffusionRibbonScene spec = do
                   -- Split each streamline into color-matched segments for smooth spectral tint
                   nChunks = 14 :: Int
                   chunkU  = max 2 ((nU - 1) `div` nChunks)
-                  mkChunk cIdx =
-                    let u0 = cIdx * chunkU
-                        u1 = min (nU - 1) (u0 + chunkU)
+                  mkChunk u0 =
+                    let u1 = min (nU - 1) (u0 + chunkU)
                         uMid = (u0 + u1) `div` 2
-                        (cr, cg, cb) = lookupTree colTree (iv * nU + uMid)
+                        (cr, cg, cb) = colorAt G.value baseCols (iv * nU + uMid)
                         isEdge = kf == 0 || kf == nFil - 1
                         lw     = if isEdge then 0.48 else 0.18
                         al     = if isEdge then 0.48 else 0.17
@@ -659,8 +519,8 @@ buildDiffusionRibbonScene spec = do
                                        (px, py, pz) = p
                                    in (px, py, pz + 0.002)
                                  | iu <- [u0 .. u1] ]
-                    in if u1 > u0 then labCurveNode (C.Curve3D pts []) st Nothing else mempty
-              in mconcat [ mkChunk cIdx | cIdx <- [0 .. nChunks] ]
+                    in labCurveNode (C.Curve3D pts []) st Nothing
+              in mconcat [ mkChunk u0 | u0 <- [0,chunkU .. nU-2] ]
             | kf <- [0 .. nFil - 1]
             ]
 
@@ -683,7 +543,7 @@ renderDiffusionRibbon vp spec = do
   C.renderScene vw vp sc
 
 --------------------------------------------------------------------------------
--- 6. Mode 3: Pure-Stroke PDE Vortex-Flow Silk Veil (Delta psi = -omega + RK4)
+-- Pure-Stroke PDE Vortex-Flow Silk Veil (Delta psi = -omega + RK4)
 --------------------------------------------------------------------------------
 
 -- | Gaussian vorticity source for the 2D streamfunction Poisson PDE @Delta psi = -omega@.
@@ -698,6 +558,7 @@ data VortexSpec = VortexSpec
 -- Coherent Structures where dense RK4-advected material-line slices fold and stack.
 data FlowVeilSpec = FlowVeilSpec
   { fvsBounds        :: !(Double, Double, Double, Double) -- ^ Visible art window @(xMin, xMax, yMin, yMax)@
+  , fvsBudgetBytes   :: !Integer
   , fvsGrid          :: !(Int, Int)                       -- ^ Poisson PDE grid @(nx, ny)@
   , fvsSorIters      :: !Int                              -- ^ Red-Black SOR sweep count
   , fvsVortices      :: ![VortexSpec]                     -- ^ Gaussian vorticity sources
@@ -716,6 +577,7 @@ data FlowVeilSpec = FlowVeilSpec
 defaultFlowVeilSpec :: FlowVeilSpec
 defaultFlowVeilSpec = FlowVeilSpec
   { fvsBounds   = (0.0, 1.0, 0.0, 1.0)
+  , fvsBudgetBytes = defaultGridBudget
   , fvsGrid     = (128, 96)
   , fvsSorIters = 300
   , fvsVortices =
@@ -755,147 +617,56 @@ defaultFlowVeilSpec = FlowVeilSpec
   , fvsColorField = Nothing
   }
 
-evalVorticity :: [VortexSpec] -> Double -> Double -> Double
-evalVorticity vs x y = go vs 0.0
-  where
-    go [] !acc = acc
-    go (VortexSpec (cx, cy) amp sig : rest) !acc =
-      let dx = x - cx
-          dy = y - cy
-          s2 = max 1.0e-6 (2.0 * sig * sig)
-      in go rest (acc + amp * exp (-(dx * dx + dy * dy) / s2))
+solveStreamfunction :: FlowVeilSpec -> Either String G.Scalar
+solveStreamfunction spec = do
+  let (x0,x1,y0,y1) = fvsBounds spec
+      px = (x1-x0)/4
+      py = (y1-y0)/4
+      dom = (x0-px,x1+px,y0-py,y1+py)
+      vortexOk (VortexSpec p a s) = validPoint p && finite a && finite s && s > 0
+      pathOk pts = length pts >= 2 && all validPoint pts
+      ptsCount = sum (map (toInteger . length) (fvsFilaments spec))
+      bytes = 2*8*ptsCount*toInteger (fvsSteps spec)
+  unless (validSpan x0 x1 && validSpan y0 y1 && validPoint (fvsDrift spec) &&
+          all vortexOk (fvsVortices spec) && all pathOk (fvsFilaments spec) &&
+          finite (fvsDt spec) && fvsSteps spec > 0 && fvsStrokeWidthPt spec > 0 &&
+          finite (fvsStrokeWidthPt spec) && inUnit (fvsBaseAlpha spec) && fvsBaseAlpha spec > 0)
+    (Left "Invalid flow domain, vortices, filaments or stroke")
+  g <- G.grid (fvsBudgetBytes spec - bytes) 64 dom (fvsGrid spec)
+  let edge i = let (x,y) = G.coordinates g i in x == 0 || x+1 == G.width g || y == 0 || y+1 == G.height g
+      h = min (G.dx g) (G.dy g)
+      source i = sum (map (vorticity (G.position g i)) (fvsVortices spec)) * h * h
+      vorticity (x,y) (VortexSpec (cx,cy) amp sigma) =
+        let u = (x-cx)/sigma
+            v = (y-cy)/sigma
+        in amp * exp (-0.5*(u*u+v*v))
+  G.solve g (fvsSorIters spec) edge (const 0) source
 
-solveStreamfunctionGrid
-  :: (Double, Double, Double, Double)
-  -> (Int, Int)
-  -> Int
-  -> [VortexSpec]
-  -> IdxTree Double
-solveStreamfunctionGrid (dX0, dX1, dY0, dY1) (nxIn, nyIn) nIters vortices = unsafePerformIO $ do
-  let nx = max 16 nxIn
-      ny = max 16 nyIn
-      n  = nx * ny
-      hx = (dX1 - dX0) / fromIntegral (nx - 1)
-      hy = (dY1 - dY0) / fromIntegral (ny - 1)
-      invHx2 = 1.0 / (hx * hx)
-      invHy2 = 1.0 / (hy * hy)
-      denom  = 2.0 * (invHx2 + invHy2)
-  allocaArray n $ \psiPtr ->
-    allocaArray n $ \rhsPtr -> do
-      let initGrid !iy
-            | iy >= ny  = pure ()
-            | otherwise = goX 0 >> initGrid (iy + 1)
-            where
-              y = dY0 + fromIntegral iy * hy
-              goX !ix
-                | ix >= nx  = pure ()
-                | otherwise = do
-                    let x   = dX0 + fromIntegral ix * hx
-                        idx = iy * nx + ix
-                    pokeElemOff psiPtr idx (0.0 :: Double)
-                    pokeElemOff rhsPtr idx (evalVorticity vortices x y)
-                    goX (ix + 1)
-      initGrid 0
-
-      let sor :: Ptr Double -> Ptr Double -> IO ()
-          sor p r = loop (0 :: Int)
-            where
-              wSor = 1.84 :: Double
-              maxIt = max 20 nIters
-              loop !it
-                | it >= maxIt = pure ()
-                | otherwise   = sweep 0 >> sweep 1 >> loop (it + 1)
-              sweep !par = goY 1
-                where
-                  goY !iy
-                    | iy >= ny - 1 = pure ()
-                    | otherwise    = goX (1 + ((iy + par) `mod` 2)) >> goY (iy + 1)
-                    where
-                      goX !ix
-                        | ix >= nx - 1 = pure ()
-                        | otherwise    = do
-                            let idx = iy * nx + ix
-                            pL <- peekElemOff p (idx - 1)
-                            pR <- peekElemOff p (idx + 1)
-                            pD <- peekElemOff p (idx - nx)
-                            pU <- peekElemOff p (idx + nx)
-                            om <- peekElemOff r idx
-                            p0 <- peekElemOff p idx
-                            let target = ((pL + pR) * invHx2 + (pD + pU) * invHy2 + om) / denom
-                            pokeElemOff p idx (p0 + wSor * (target - p0))
-                            goX (ix + 2)
-      sor psiPtr rhsPtr
-
-      let collect !i !acc
-            | i < 0     = pure acc
-            | otherwise = do
-                v <- peekElemOff psiPtr i
-                collect (i - 1) (v : acc)
-      vals <- collect (n - 1) []
-      pure (buildTree vals)
-
-sampleScalarGrid
-  :: (Double, Double, Double, Double)
-  -> (Int, Int)
-  -> IdxTree Double
-  -> Double -> Double -> Double
-sampleScalarGrid (dX0, dX1, dY0, dY1) (nx, ny) tree x y =
-  let fx  = (x - dX0) / max 1.0e-9 (dX1 - dX0) * fromIntegral (nx - 1)
-      fy  = (y - dY0) / max 1.0e-9 (dY1 - dY0) * fromIntegral (ny - 1)
-      ix0 = max 0 (min (nx - 2) (floor fx))
-      iy0 = max 0 (min (ny - 2) (floor fy))
-      tx  = clamp01 (fx - fromIntegral ix0)
-      ty  = clamp01 (fy - fromIntegral iy0)
-      at ix iy = lookupTree tree (iy * nx + ix)
-      v00 = at ix0 iy0
-      v10 = at (ix0 + 1) iy0
-      v01 = at ix0 (iy0 + 1)
-      v11 = at (ix0 + 1) (iy0 + 1)
-  in lerp (lerp v00 v10 tx) (lerp v01 v11 tx) ty
-{-# INLINE sampleScalarGrid #-}
-
-sampleRgbGrid
-  :: (Double, Double, Double, Double)
-  -> (Int, Int)
-  -> IdxTree RGB
-  -> Double -> Double -> RGB
-sampleRgbGrid (dX0, dX1, dY0, dY1) (nx, ny) tree x y =
-  let fx  = (x - dX0) / max 1.0e-9 (dX1 - dX0) * fromIntegral (nx - 1)
-      fy  = (y - dY0) / max 1.0e-9 (dY1 - dY0) * fromIntegral (ny - 1)
-      ix0 = max 0 (min (nx - 2) (floor fx))
-      iy0 = max 0 (min (ny - 2) (floor fy))
-      tx  = clamp01 (fx - fromIntegral ix0)
-      ty  = clamp01 (fy - fromIntegral iy0)
-      at ix iy = lookupTree tree (iy * nx + ix)
-      c00 = at ix0 iy0
-      c10 = at (ix0 + 1) iy0
-      c01 = at ix0 (iy0 + 1)
-      c11 = at (ix0 + 1) (iy0 + 1)
-  in lerpRgb (lerpRgb c00 c10 tx) (lerpRgb c01 c11 tx) ty
-{-# INLINE sampleRgbGrid #-}
+flowColor :: FlowVeilSpec -> Either String (C.Pt2 -> RGB)
+flowColor spec = case fvsColorField spec of
+  Just (canvas,curves) -> colorAt G.sample <$> solveDiffusionCanvasGrid canvas curves
+  Nothing -> do
+    let stops = fvsColorStops spec
+        (x0,x1,y0,y1) = fvsBounds spec
+    unless (validStops stops) (Left "Invalid flow color stops")
+    pure (\(x,y) -> evalColorStops stops (0.94*(x-x0)/(x1-x0) + 0.08*(y1-y)/(y1-y0) - 0.02))
 
 -- | Build pure-vector 2D stroke overlay nodes for a PDE Vortex-Flow Silk Veil
 -- mapped into the target rectangle @(artX0, artY0, artW, artH)@.
-buildFlowVeilNodes :: (Double, Double, Double, Double) -> FlowVeilSpec -> [C.OverlayNode]
-buildFlowVeilNodes (artX0, artY0, artW, artH) spec =
+buildFlowVeilNodes :: (Double, Double, Double, Double) -> FlowVeilSpec -> Either String [C.OverlayNode]
+buildFlowVeilNodes (artX0, artY0, artW, artH) spec = do
+  unless (validSpan artX0 (artX0+artW) && validSpan artY0 (artY0+artH)) (Left "Invalid veil viewport")
+  psi <- solveStreamfunction spec
+  sampleColor <- flowColor spec
   let (xMin, xMax, yMin, yMax) = fvsBounds spec
-      spanX = max 1.0e-6 (xMax - xMin)
-      spanY = max 1.0e-6 (yMax - yMin)
-      -- Pad Poisson PDE domain by 25% on all sides so boundary conditions stay off-stage
-      dom   = (xMin - 0.25 * spanX, xMax + 0.25 * spanX, yMin - 0.25 * spanY, yMax + 0.25 * spanY)
-      (nxIn, nyIn) = fvsGrid spec
-      gridSz = (max 16 nxIn, max 16 nyIn)
-      psiTree = solveStreamfunctionGrid dom gridSz (fvsSorIters spec) (fvsVortices spec)
+      spanX = xMax - xMin
+      spanY = yMax - yMin
       (driftX, driftY) = fvsDrift spec
       eps = 0.008 * min spanX spanY
-
-      vel (x, y) =
-        let dPsiDx = (sampleScalarGrid dom gridSz psiTree (x + eps) y
-                    - sampleScalarGrid dom gridSz psiTree (x - eps) y) / (2.0 * eps)
-            dPsiDy = (sampleScalarGrid dom gridSz psiTree x (y + eps)
-                    - sampleScalarGrid dom gridSz psiTree x (y - eps)) / (2.0 * eps)
-        in (dPsiDy + driftX, -dPsiDx + driftY)
-
+      vel (x,y) =
+        let gx = (G.sample psi (x+eps,y) - G.sample psi (x-eps,y)) / (2*eps)
+            gy = (G.sample psi (x,y+eps) - G.sample psi (x,y-eps)) / (2*eps)
+        in (gy + driftX, -gx + driftY)
       dt = fvsDt spec
       rk4 (x, y) =
         let (vx1, vy1) = vel (x, y)
@@ -905,27 +676,6 @@ buildFlowVeilNodes (artX0, artY0, artW, artH) spec =
         in ( x + (dt / 6.0) * (vx1 + 2.0 * vx2 + 2.0 * vx3 + vx4)
            , y + (dt / 6.0) * (vy1 + 2.0 * vy2 + 2.0 * vy3 + vy4)
            )
-
-      nSteps = max 1 (fvsSteps spec)
-      advect pts0 = go 0 pts0 []
-        where
-          go !k cur acc
-            | k >= nSteps = reverse acc
-            | otherwise   = go (k + 1) (map rk4 cur) (cur : acc)
-
-      -- Optional Laplace/Poisson PDE color field lookup; falls back to spatial ColorStops
-      sampleColor = case fvsColorField spec of
-        Just (cSpec, curves) ->
-          let cTree = buildTree (solveDiffusionCanvasGrid cSpec curves)
-              cBounds = dcsBounds cSpec
-              (cnx, cny) = dcsGrid cSpec
-          in \(x, y) -> sampleRgbGrid cBounds (max 16 cnx, max 16 cny) cTree x y
-        Nothing ->
-          let stops = fvsColorStops spec
-          in \(x, y) ->
-               let nx = (x - xMin) / spanX
-                   ny = (y - yMin) / spanY
-               in evalColorStops stops (nx * 0.94 + (1.0 - ny) * 0.08 - 0.02)
 
       toArt (x, y) =
         ( artX0 + ((x - xMin) / spanX) * artW
@@ -940,32 +690,32 @@ buildFlowVeilNodes (artX0, artY0, artW, artH) spec =
                 st   = strokeOf (rgba cr cg cb al) lw
             in C.OverlayPath (C.Path2DItem cmds Nothing C.FillNonZero (Just st)) : go (p2 : rest)
           go [p0, p1] =
-            let pMid = (0.5 * (fst p0 + fst p1), 0.5 * (snd p0 + snd p1))
+            let pMid = (fst p0/2 + fst p1/2, snd p0/2 + snd p1/2)
                 (cr, cg, cb) = sampleColor pMid
                 cmds = [C.MoveTo (toArt p0), C.LineTo (toArt p1)]
                 st   = strokeOf (rgba cr cg cb al) lw
             in [C.OverlayPath (C.Path2DItem cmds Nothing C.FillNonZero (Just st))]
           go _ = []
 
-      lwBase = max 0.05 (fvsStrokeWidthPt spec)
-      alBase = clamp01 (fvsBaseAlpha spec)
-      emitFil slices =
-        let n = length slices
-            mk (k, pts) =
-              let isRim = k == 0 || k == n - 1
-                  al = if isRim then min 0.42 (alBase * 2.1) else alBase
-                  w  = if isRim then lwBase * 1.15 else lwBase
-              in emitCurve w al pts
-        in concatMap mk (zip [0 :: Int ..] slices)
-  in concatMap (emitFil . advect) (fvsFilaments spec)
+      slices pts = take (fvsSteps spec) (iterate (map rk4) pts)
+      emit (k,pts) = do
+        let rim = k == 0 || k == fvsSteps spec - 1
+            alpha = fvsBaseAlpha spec
+            width = fvsStrokeWidthPt spec
+        unless (all (validPoint . toArt) pts) (Left "Nonfinite flow trajectory")
+        pure (if rim then emitCurve (width*1.15) (min 0.42 (alpha*2.1)) pts
+                     else emitCurve width alpha pts)
+      frames = concatMap (zip [0..] . slices) (fvsFilaments spec)
+  unless (eps > 0) (Left "Unrepresentable flow derivative step")
+  concat <$> mapM emit frames
 
 -- | Render a standalone pure-stroke PDE Vortex-Flow Silk Veil into a 2D Box.
 renderFlowVeil :: C.Viewport -> FlowVeilSpec -> C.Draw C.Box2D
 renderFlowVeil vp@(C.Viewport vwPt vhPt) spec = do
+  veils <- labResult (buildFlowVeilNodes (0.0, 0.0, vwPt, vhPt) spec)
   let rect x y w h =
         [ C.MoveTo (x, y), C.LineTo (x + w, y), C.LineTo (x + w, y + h), C.LineTo (x, y + h), C.ClosePath ]
       artBg = C.OverlayPath (C.Path2DItem (rect 0.0 0.0 vwPt vhPt) (Just (rgb 1.0 1.0 1.0)) C.FillNonZero Nothing)
-      veils = buildFlowVeilNodes (0.0, 0.0, vwPt, vhPt) spec
       ov    = labOverlayFromNodes (artBg : veils)
       cam   = C.CameraSpec (0.0, 0.0, 5.0) (0.0, 0.0, 0.0) 35.0 Nothing Nothing Nothing
       lit   = C.LightingSpec (0.0, 0.0, 1.0) 1.0 0.0

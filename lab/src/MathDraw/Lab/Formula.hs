@@ -6,8 +6,8 @@ module MathDraw.Lab.Formula
   , formulaToOverlay, formulaToBox, formulaToPaths
   ) where
 
-import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception (bracket)
+import Control.Concurrent.MVar (MVar, newMVar, takeMVar, putMVar)
+import Control.Exception (bracket, mask, onException)
 import qualified MathDraw.Core as C
 import MathDraw.Lab.Base (Figure, labError)
 import MathDraw.Lab.Geometry (defaultView)
@@ -42,10 +42,10 @@ data Part = Run [Double] (FilePath,Int,Double) [Placement]
 data Result = Layout (Double,Double,Double) [Part] | Page (Double,Double,Double) FilePath String
             | Failure String deriving Read
 newtype TeXConfig = TeXConfig FilePath
-newtype TeXSession = TeXSession (MVar (Handle,Handle,ProcessHandle))
+newtype TeXSession = TeXSession (MVar (Maybe (Handle,Handle,ProcessHandle)))
 
 withTeXSession :: TeXConfig -> (TeXSession -> IO a) -> IO a
-withTeXSession (TeXConfig bridge) use = bracket start stop (\handles -> newMVar handles >>= use . TeXSession)
+withTeXSession (TeXConfig bridge) use = bracket start stop (\handles -> newMVar (Just handles) >>= use . TeXSession)
   where
     start = do
       (Just input,Just output,_,child) <- createProcess
@@ -62,9 +62,17 @@ withTeXSession (TeXConfig bridge) use = bracket start stop (\handles -> newMVar 
 realtimeTeX :: TeXSession -> FormulaRenderer
 realtimeTeX (TeXSession lock) source
   | any (`elem` "\r\n") source = pure (Left (FormulaError "Expected a single inline formula"))
-  | otherwise = withMVar lock $ \(input,output,_) -> do
-      result <- tryIOError (hPutStrLn input source >> hFlush input >> hGetLine output)
-      pure (either (Left . FormulaError . show) fromRecording result)
+  | otherwise = mask $ \restore -> do
+      state <- takeMVar lock
+      case state of
+        Nothing -> putMVar lock Nothing >> pure (Left (FormulaError "TeX session closed"))
+        Just (input,output,child) -> do
+          let exchange = hPutStrLn input source >> hFlush input >> hGetLine output
+              invalidate = putMVar lock Nothing >> tryIOError (terminateProcess child)
+          result <- tryIOError (restore exchange) `onException` invalidate
+          case result of
+            Left err -> invalidate >> pure (Left (FormulaError (show err)))
+            Right packet -> putMVar lock state >> pure (fromRecording packet)
 
 fromRecording :: String -> Either FormulaError (C.Draw Formula)
 fromRecording packet = case readMaybe packet of

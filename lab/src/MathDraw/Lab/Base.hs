@@ -18,7 +18,7 @@ module MathDraw.Lab.Base
   , warmAmber
   , paperWhite
   , callerLocation
-  , labError
+  , labError, labResult
   ) where
 
 import Control.Arrow ((>>>))
@@ -94,3 +94,7 @@ callerLocation =
 labError :: HasCallStack => String -> String -> C.Draw a
 labError code msg =
   C.drawError (C.DrawError code (msg ++ " [at " ++ callerLocation ++ "]"))
+
+-- Lift checked pure computations into the same diagnostic path as drawing errors.
+labResult :: (HasCallStack, Show e) => Either e a -> C.Draw a
+labResult = either (labError "LAB_INVALID_INPUT" . show) pure

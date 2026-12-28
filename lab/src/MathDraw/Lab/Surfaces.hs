@@ -5,6 +5,7 @@ module MathDraw.Lab.Surfaces
   , tangentPlanePatch
   , implicitCutter
   , fitOrthoCamera
+  , Field3D, field3FromBytes, field3Bytes, field3Spec
   , sampleField3D
   , blendField3D
   , smin
@@ -20,6 +21,8 @@ import GHC.Float (castWord64ToDouble)
 import GHC.Stack (HasCallStack)
 import qualified MathDraw.Core as C
 import MathDraw.Core.Dual (Dual, evalSurfaceWithNormal)
+import MathDraw.Lab.Base (labError)
+import MathDraw.Lab.Internal.Numeric (checkedSize, finite, validSpan)
 import MathDraw.Lab.Geometry (Shape3D, shapeFromDraw)
 import MathDraw.Lab.Internal.Diagnostic
 import MathDraw.Lab.Internal.Mat4
@@ -97,43 +100,64 @@ implicitCutter :: String -> Double -> Maybe Double -> C.Cutter
 implicitCutter eqExpr level mCellSize =
   C.ImplicitCutter (C.ImplicitEq eqExpr) (C.ImplicitCutSpec mCellSize level (Just 1.0e-4))
 
--- Frame an orthographic camera to fit one or more scenes using Core.measureScene.
--- Capped at 4 iterations; returns the last valid camera on fallback.
-fitOrthoCamera
-  :: Double
-  -> C.Viewport
-  -> C.CameraSpec
-  -> [C.Scene3D]
-  -> C.Draw C.CameraSpec
-fitOrthoCamera marginPt vp@(C.Viewport vw vh) cam0 scenes = go (0 :: Int) cam0
+-- Use the same view basis as Core. Orthographic projection reports its
+-- signed depth range even for geometry behind the eye.
+cameraBasis :: C.CameraSpec -> (C.Vec3,C.Vec3,C.Vec3)
+cameraBasis cam =
+  let forward = normalize3 (sub3 (C.camTarget cam) (C.camEye cam))
+      safeUpCosMax = 0.995
+      up = if abs (dot3 forward (0,0,1)) > safeUpCosMax then (0,1,0) else (0,0,1)
+      right = normalize3 (cross3 forward up)
+  in (right,cross3 right forward,forward)
+
+combineMeasure :: C.SceneMeasure -> C.SceneMeasure -> C.SceneMeasure
+combineMeasure a b =
+  let combine f (x,y) (u,v) = (f x u,f y v)
+      (a0,a1) = C.smDepthRange a
+      (b0,b1) = C.smDepthRange b
+  in C.SceneMeasure (combine min (C.smInkMin a) (C.smInkMin b))
+                    (combine max (C.smInkMax a) (C.smInkMax b))
+                    (min a0 b0,max a1 b1) (C.smBehindCamera a || C.smBehindCamera b)
+
+fitOrthoCamera :: Double -> C.Viewport -> C.CameraSpec -> [C.Scene3D] -> C.Draw C.CameraSpec
+fitOrthoCamera margin vp@(C.Viewport w h) initial scenes
+  | not (all finite [w,h,margin,startHeight]) || startHeight <= 0 || margin < 0 || min width height <= 0 =
+      labError "LAB_CAMERA" "Invalid orthographic viewport, height or margin"
+  | otherwise = fit 0 (initial {C.camOrthoHalfHeight = Just startHeight}) startHeight
   where
-    availW = max 1.0 (vw - 2.0 * marginPt)
-    availH = max 1.0 (vh - 2.0 * marginPt)
-    mergeM a b = C.SceneMeasure
-      { C.smInkMin = (min (fst (C.smInkMin a)) (fst (C.smInkMin b)), min (snd (C.smInkMin a)) (snd (C.smInkMin b)))
-      , C.smInkMax = (max (fst (C.smInkMax a)) (fst (C.smInkMax b)), max (snd (C.smInkMax a)) (snd (C.smInkMax b)))
-      , C.smDepthRange = (min (fst (C.smDepthRange a)) (fst (C.smDepthRange b)), max (snd (C.smDepthRange a)) (snd (C.smDepthRange b)))
-      , C.smBehindCamera = C.smBehindCamera a || C.smBehindCamera b
-      }
-    go iter cam
-      | iter >= 4 = pure cam
-      | otherwise = do
-          ms <- mapM (C.measureScene cam vp) scenes
-          let valid = [m | Just m <- ms]
-          case valid of
-            [] -> pure cam
-            (m0 : rest) -> do
-              let m = foldl' mergeM m0 rest
-                  (minX, minY) = C.smInkMin m
-                  (maxX, maxY) = C.smInkMax m
-                  inkW = max 1.0 (maxX - minX)
-                  inkH = max 1.0 (maxY - minY)
-                  scale = max (inkW / availW) (inkH / availH)
-                  curH = maybe 4.0 id (C.camOrthoHalfHeight cam)
-                  nextCam = cam { C.camOrthoHalfHeight = Just (curH * scale) }
-              if abs (scale - 1.0) < 0.02
-                then pure nextCam
-                else go (iter + 1) nextCam
+    width = w-2*margin
+    height = h-2*margin
+    startHeight = maybe 1 id (C.camOrthoHalfHeight initial)
+    fit iteration cam hh = do
+      measures <- mapM (C.measureScene cam vp) scenes
+      case [m | Just m <- measures] of
+        [] -> pure cam
+        (m:rest) -> adjust iteration cam hh (foldl' combineMeasure m rest)
+    adjust iteration cam hh m
+      | behind || not centered || not inside || undersized =
+          if iteration >= (16 :: Int)
+            then labError "LAB_CAMERA" "No centered orthographic fit within the requested margins"
+            else fit (iteration+1) next nextHeight
+      | otherwise = pure cam
+      where
+        (x0,y0) = C.smInkMin m
+        (x1,y1) = C.smInkMax m
+        (z0,z1) = C.smDepthRange m
+        (right,up,forward) = cameraBasis cam
+        behind = C.smBehindCamera m || z0 <= 0
+        retreat = if behind then max 1 (z1-z0) - z0 else 0
+        dx = (x0+x1-w)/2
+        dy = (y0+y1-h)/2
+        centered = max (abs dx) (abs dy) < 0.01
+        inside = minimum [x0,y0,w-x1,h-y1] >= margin-1.0e-6
+        ratio = max ((x1-x0)/width) ((y1-y0)/height)
+        undersized = iteration == 0 && ratio > 0 && ratio < 0.999
+        nextHeight = if ratio > 0 then hh * ratio else hh
+        shift = scaleVec3 (2*hh/h) (add3 (scaleVec3 dx right) (scaleVec3 dy up))
+        next = cam { C.camTarget = add3 (C.camTarget cam) shift
+                   , C.camEye = sub3 (add3 (C.camEye cam) shift) (scaleVec3 retreat forward)
+                   , C.camOrthoHalfHeight = Just nextHeight
+                   , C.camNear = Nothing, C.camFar = Nothing }
 
 -- Polynomial smooth minimum (Inigo Quilez) for C1-smooth CSG blending of signed distance fields.
 smin :: Double -> Double -> Double -> Double
@@ -143,17 +167,38 @@ smin k a b
       let h = max 0.0 (k - abs (a - b)) / k
       in min a b - h * h * k * 0.25
 
--- Sample a pure 3D scalar field onto a little-endian f64 buffer matching Field3Spec layout.
-sampleField3D :: C.Field3Spec -> (C.Pt3 -> Double) -> BS.ByteString
-sampleField3D (C.Field3Spec nx ny nz (x0, y0, z0) (x1, y1, z1)) f =
-  BL.toStrict . BSB.toLazyByteString $ mconcat
-    [ BSB.doubleLE (f (x0 + (x1 - x0) * fromIntegral ix / fromIntegral (nx - 1)
-                      , y0 + (y1 - y0) * fromIntegral iy / fromIntegral (ny - 1)
-                      , z0 + (z1 - z0) * fromIntegral iz / fromIntegral (nz - 1)))
-    | iz <- [0 .. nz - 1]
-    , iy <- [0 .. ny - 1]
-    , ix <- [0 .. nx - 1]
-    ]
+-- A buffer carries the precise lattice on which it was sampled.
+data Field3D = Field3D C.Field3Spec BS.ByteString
+
+field3Spec :: Field3D -> C.Field3Spec
+field3Spec (Field3D spec _) = spec
+
+field3Bytes :: Field3D -> BS.ByteString
+field3Bytes (Field3D _ bytes) = bytes
+
+fieldCount :: C.Field3Spec -> Either String Int
+fieldCount (C.Field3Spec nx ny nz (x0,y0,z0) (x1,y1,z1))
+  | validSpan x0 x1 && validSpan y0 y1 && validSpan z0 z1 =
+      checkedSize (128*1024*1024) 8 [nx,ny,nz]
+  | otherwise = Left "Invalid scalar field extent"
+
+field3FromBytes :: C.Field3Spec -> BS.ByteString -> Either String Field3D
+field3FromBytes spec bytes = do
+  n <- fieldCount spec
+  if BS.length bytes /= n*8 then Left "Field byte count does not match the lattice"
+  else if all (finite . readDoubleLEAt bytes . (*8)) [0..n-1]
+    then Right (Field3D spec bytes)
+    else Left "Non-finite scalar field sample"
+
+sampleField3D :: C.Field3Spec -> (C.Pt3 -> Double) -> Either String Field3D
+sampleField3D spec@(C.Field3Spec nx ny nz (x0,y0,z0) (x1,y1,z1)) f = do
+  _ <- fieldCount spec
+  let axis l h n = [l + (h-l)*(fromIntegral i/fromIntegral (n-1)) | i <- [0..n-1]]
+      samples = [f (x,y,z) | z <- axis z0 z1 nz, y <- axis y0 y1 ny, x <- axis x0 x1 nx]
+  field3FromBytes spec (encodeSamples samples)
+
+encodeSamples :: [Double] -> BS.ByteString
+encodeSamples = BL.toStrict . BSB.toLazyByteString . foldMap BSB.doubleLE
 
 readDoubleLEAt :: BS.ByteString -> Int -> Double
 readDoubleLEAt bs i =
@@ -168,11 +213,10 @@ readDoubleLEAt bs i =
         .|. (b 7 `shiftL` 56)
   in castWord64ToDouble w
 
--- Elementwise blend of two little-endian f64 3D scalar field buffers.
-blendField3D :: (Double -> Double -> Double) -> BS.ByteString -> BS.ByteString -> BS.ByteString
-blendField3D combine a b =
-  let n = min (BS.length a) (BS.length b) `div` 8
-  in BL.toStrict . BSB.toLazyByteString $ mconcat
-       [ BSB.doubleLE (combine (readDoubleLEAt a (i * 8)) (readDoubleLEAt b (i * 8)))
-       | i <- [0 .. n - 1]
-       ]
+blendField3D :: (Double -> Double -> Double) -> Field3D -> Field3D -> Either String Field3D
+blendField3D combine (Field3D spec a) (Field3D other b)
+  | spec /= other = Left "Scalar fields require identical dimensions and bounds"
+  | otherwise = field3FromBytes spec (encodeSamples samples)
+  where
+    samples = [combine (readDoubleLEAt a offset) (readDoubleLEAt b offset)
+              | offset <- [0,8..BS.length a - 8]]

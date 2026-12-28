@@ -1,13 +1,13 @@
--- | Complete Quadrilateral: 32 Concyclic Points on Two Orthogonal 4-Circle Coaxial Pencils.
+-- | Complete quadrilateral with 32 points on two orthogonal pencils of circles.
 --
 -- Showcases 'MathDraw.Lab.Euclid' and zero-hint 'euAutoLabels' on a 50-label theorem plate:
 -- the 16 incenters and excenters of the four triangles of a complete quadrilateral ABCDEF,
 -- together with 16 secondary triple intersections of the 24 diameter circles, lie by eights
 -- on 8 circles forming two orthogonal 4-circle coaxial pencils (O1..O4 along axis l and
 -- O5..O8 along axis l') intersecting perpendicularly at the Miquel point M, with the
--- Step-(5) circle on diameter O4-O8 passing through midpoints P', Q', R' and M.
+-- circle on diameter O4-O8 passing through midpoints P', Q', R' and M.
 module CoaxialPencilsShowcase
-  ( figure
+  ( figure, Diagram, constructDiagram, horizontalPencil, verticalPencil, markedPoints
   ) where
 
 import qualified MathDraw.Core as C
@@ -16,53 +16,62 @@ import MathDraw.Lab
 rot2 :: Double -> C.Pt2 -> C.Pt2
 rot2 th (x, y) = (x * cos th - y * sin th, x * sin th + y * cos th)
 
-miquelPoint :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-miquelPoint a b d e f =
-  let o1 = circumcenter a b e
-      o2 = circumcenter a d f
-  in reflectOverLine a o1 o2
+miquelPoint :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2 -> Either ConstructionError C.Pt2
+miquelPoint a b d e f = do
+  o1 <- circumcenter a b e
+  o2 <- circumcenter a d f
+  reflectOverLine a o1 o2
 
-figure :: Figure
-figure =
-  let fig     = ptFigure themeTextbook
-      ss      = ftStrokeScale fig
-      ink     = fpInk (ftPalette fig)
-      cobalt  = figureAccent fig 0
-      carmine = figureAccent fig 1
-      pine    = figureAccent fig 2
-      amber   = rgba 0.80 0.50 0.08 0.90
-      indigo  = rgba 0.34 0.28 0.62 0.92
-      faint   = rgba 0.45 0.49 0.55 0.24
+type Quartet = (C.Pt2,C.Pt2,C.Pt2,C.Pt2)
+type Pencil = [(C.Pt2,Double)]
 
-      -- 50-point-optimized convex complete quadrilateral
-      a0 = (-2.00,  0.00)
+data Diagram = Diagram
+  { vertices :: [C.Pt2]
+  , sides :: [(C.Pt2,C.Pt2)]
+  , miquel :: C.Pt2
+  , bisectors :: [Quartet]
+  , secondary :: [C.Pt2]
+  , midpoints :: [C.Pt2]
+  , horizontalPencil, verticalPencil :: Pencil
+  , diameterCircle :: (C.Pt2,Double)
+  }
+
+-- Reflection across the line of centers gives the second intersection.
+otherIntersections :: C.Pt2 -> [(C.Pt2,C.Pt2)] -> Either ConstructionError [C.Pt2]
+otherIntersections center = mapM (\(p,q) -> reflectOverLine p center q)
+
+constructDiagram :: Either ConstructionError Diagram
+constructDiagram = do
+  let a0 = (-2.00,  0.00)
       b0 = (-0.07, -0.91)
       c0 = (-0.11, -0.32)
       d0 = (-1.07,  1.08)
-      e0 = interLL a0 d0 b0 c0
-      f0 = interLL a0 b0 d0 c0
-      m0 = miquelPoint a0 b0 d0 e0 f0
+  e0 <- interLL a0 d0 b0 c0
+  f0 <- interLL a0 b0 d0 c0
+  m0 <- miquelPoint a0 b0 d0 e0 f0
+  let mk4 x y z = do
+        i <- incenter x y z
+        (ea,eb,ec) <- excenters x y z
+        pure (i,ea,eb,ec)
+  (p0, pa0, pb0, pe0) <- mk4 a0 b0 e0
+  (q0, qa0, qd0, qf0) <- mk4 a0 d0 f0
+  (r0, rb0, rc0, rf0) <- mk4 b0 c0 f0
+  (s0, sc0, sd0, se0) <- mk4 c0 d0 e0
 
-      mk4 x y z = let i = incenter x y z; (ea, eb, ec) = excenters x y z in (i, ea, eb, ec)
-      (p0, pa0, pb0, pe0) = mk4 a0 b0 e0
-      (q0, qa0, qd0, qf0) = mk4 a0 d0 f0
-      (r0, rb0, rc0, rf0) = mk4 b0 c0 f0
-      (s0, sc0, sd0, se0) = mk4 c0 d0 e0
+  -- Circumcenters of the two pencils.
+  --   Horizontal axis l  (non-intersecting pencil): O1..O4
+  --   Vertical   axis l' (intersecting pencil):     O5..O8
+  o1_0 <- circumcenter pe0 qf0 r0
+  o2_0 <- circumcenter pb0 qd0 rc0
+  o3_0 <- circumcenter p0  q0  rf0
+  o4_0 <- circumcenter pa0 qa0 rb0
+  o5_0 <- circumcenter p0  qa0 rc0
+  o6_0 <- circumcenter pe0 qd0 rb0
+  o7_0 <- circumcenter pa0 q0  r0
+  o8_0 <- circumcenter pb0 qf0 rf0
 
-      -- Exact 8 coaxial circles:
-      --   Horizontal axis l  (non-intersecting pencil): O1..O4
-      --   Vertical   axis l' (intersecting pencil):     O5..O8
-      o1_0 = circumcenter pe0 qf0 r0
-      o2_0 = circumcenter pb0 qd0 rc0
-      o3_0 = circumcenter p0  q0  rf0
-      o4_0 = circumcenter pa0 qa0 rb0
-      o5_0 = circumcenter p0  qa0 rc0
-      o6_0 = circumcenter pe0 qd0 rb0
-      o7_0 = circumcenter pa0 q0  r0
-      o8_0 = circumcenter pb0 qf0 rf0
-
-      -- Align l (O2 -> O4) horizontally and l' (O6 -> O8) vertically
-      angL  = atan2 (snd o4_0 - snd o2_0) (fst o4_0 - fst o2_0)
+  -- Align l (O2 -> O4) horizontally and l' (O6 -> O8) vertically
+  let angL  = atan2 (snd o4_0 - snd o2_0) (fst o4_0 - fst o2_0)
       trRaw pt = rot2 (-angL) (fst pt - fst m0, snd pt - snd m0)
       flipY = if snd (trRaw o8_0) < snd (trRaw o6_0) then (-1.0) else 1.0
       tr pt = let (x, y) = trRaw pt in (x, flipY * y)
@@ -82,41 +91,58 @@ figure =
       pen1 = [(ptO1, dist2 ptO1 ptPe), (ptO2, dist2 ptO2 ptPb), (ptO3, dist2 ptO3 ptP),  (ptO4, dist2 ptO4 ptPa)]
       pen2 = [(ptO5, dist2 ptO5 ptP),  (ptO6, dist2 ptO6 ptPe), (ptO7, dist2 ptO7 ptPa), (ptO8, dist2 ptO8 ptPb)]
 
-      -- Exact 16 secondary intersections (second intersection of orthogonal circles O_i and O_j)
-      ptP1 = reflectOverLine ptPe ptO1 ptO6
-      ptQ1 = reflectOverLine ptQf ptO1 ptO8
-      ptR1 = reflectOverLine ptR  ptO1 ptO7
-      ptS1 = reflectOverLine ptS  ptO1 ptO5
+  row1 <- otherIntersections ptO1 [(ptPe,ptO6),(ptQf,ptO8),(ptR,ptO7),(ptS,ptO5)]
+  row2 <- otherIntersections ptO2 [(ptPb,ptO8),(ptQd,ptO6),(ptRc,ptO5),(ptSc,ptO7)]
+  row3 <- otherIntersections ptO3 [(ptP,ptO5),(ptQ,ptO7),(ptRf,ptO8),(ptSe,ptO6)]
+  row4 <- otherIntersections ptO4 [(ptPa,ptO7),(ptQa,ptO5),(ptRb,ptO6),(ptSd,ptO8)]
+  pure Diagram
+    { vertices = [ptA,ptB,ptC,ptD,ptE,ptF]
+    , sides = [(ptA,ptE),(ptA,ptF),(ptB,ptE),(ptD,ptF)]
+    , miquel = ptM
+    , bisectors = [(ptP,ptPa,ptPb,ptPe),(ptQ,ptQa,ptQd,ptQf)
+                  ,(ptR,ptRb,ptRc,ptRf),(ptS,ptSc,ptSd,ptSe)]
+    , secondary = row1 ++ row2 ++ row3 ++ row4
+    , midpoints = [midpoint2 ptPa ptPb,midpoint2 ptQa ptQf,midpoint2 ptRb ptRf]
+    , horizontalPencil = pen1
+    , verticalPencil = pen2
+    , diameterCircle = (midpoint2 ptO4 ptO8,0.5 * dist2 ptO4 ptO8)
+    }
 
-      ptP2 = reflectOverLine ptPb ptO2 ptO8
-      ptQ2 = reflectOverLine ptQd ptO2 ptO6
-      ptR2 = reflectOverLine ptRc ptO2 ptO5
-      ptS2 = reflectOverLine ptSc ptO2 ptO7
+quartetPoints :: Quartet -> [C.Pt2]
+quartetPoints (p,a,b,c) = [p,a,b,c]
 
-      ptP3 = reflectOverLine ptP  ptO3 ptO5
-      ptQ3 = reflectOverLine ptQ  ptO3 ptO7
-      ptR3 = reflectOverLine ptRf ptO3 ptO8
-      ptS3 = reflectOverLine ptSe ptO3 ptO6
+markedPoints :: Diagram -> [C.Pt2]
+markedPoints d = concatMap quartetPoints (bisectors d) ++ secondary d
 
-      ptP4 = reflectOverLine ptPa ptO4 ptO7
-      ptQ4 = reflectOverLine ptQa ptO4 ptO5
-      ptR4 = reflectOverLine ptRb ptO4 ptO6
-      ptS4 = reflectOverLine ptSd ptO4 ptO8
+diagramLabels :: Diagram -> [(C.Pt2,String)]
+diagramLabels d =
+  zip (vertices d ++ [miquel d]) (map (:[]) "ABCDEFM")
+  ++ zip (concatMap quartetPoints (bisectors d))
+         ["P","P_A","P_B","P_E","Q","Q_A","Q_D","Q_F","R","R_B","R_C","R_F","S","S_C","S_D","S_E"]
+  ++ zip (secondary d) [[name,'_',n] | n <- "1234", name <- "PQRS"]
+  ++ zip (midpoints d) ["P'","Q'","R'"]
+  ++ zip (map fst (horizontalPencil d ++ verticalPencil d)) [['O','_',n] | n <- "12345678"]
 
-      -- Midpoints P', Q', R' of P_A P_B, Q_A Q_F, R_B R_F and circle on diameter O4-O8
-      ptP' = midpoint2 ptPa ptPb
-      ptQ' = midpoint2 ptQa ptQf
-      ptR' = midpoint2 ptRb ptRf
-      cProof5 = midpoint2 ptO4 ptO8
-      rProof5 = 0.5 * dist2 ptO4 ptO8
+figure :: Figure
+figure = do
+  d <- labResult constructDiagram
+  let fig     = ptFigure themeTextbook
+      ss      = ftStrokeScale fig
+      ink     = fpInk (ftPalette fig)
+      cobalt  = figureAccent fig 0
+      carmine = figureAccent fig 1
+      pine    = figureAccent fig 2
+      amber   = rgba 0.80 0.50 0.08 0.90
+      indigo  = rgba 0.34 0.28 0.62 0.92
+      faint   = rgba 0.45 0.49 0.55 0.24
 
-      -- Spacious bounding box with room at bottom for title and legend
-      circBounds = concat [ [(fst c - r, snd c - r), (fst c + r, snd c + r)] | (c, r) <- pen1 ++ pen2 ]
-      allPts = [ptA, ptB, ptC, ptD, ptE, ptF, ptM, ptP', ptQ', ptR']
-               ++ [ptP, ptPa, ptPb, ptPe, ptQ, ptQa, ptQd, ptQf, ptR, ptRb, ptRc, ptRf, ptS, ptSc, ptSd, ptSe]
-               ++ [ptP1, ptQ1, ptR1, ptS1, ptP2, ptQ2, ptR2, ptS2, ptP3, ptQ3, ptR3, ptS3, ptP4, ptQ4, ptR4, ptS4]
-               ++ [ptO1, ptO2, ptO3, ptO4, ptO5, ptO6, ptO7, ptO8]
-               ++ circBounds
+      ptM = miquel d
+      pen1 = horizontalPencil d
+      pen2 = verticalPencil d
+      (cProof5,rProof5) = diameterCircle d
+      labels = diagramLabels d
+      circBounds = concat [[(x-r,y-r),(x+r,y+r)] | ((x,y),r) <- pen1 ++ pen2]
+      allPts = map fst labels ++ circBounds
       xSpan = maximum (map fst allPts) - minimum (map fst allPts)
       ySpan = maximum (map snd allPts) - minimum (map snd allPts)
       padX  = 0.09 * xSpan
@@ -131,17 +157,9 @@ figure =
       vpW = if wWorld >= hWorld then 580.0 else 580.0 * (wWorld / hWorld)
       vpH = if hWorld >= wWorld then 580.0 else 580.0 * (hWorld / wWorld)
 
-      -- Layer 1: faint excentral/bisector webs
-      exTri [p, pa, pb, pe] =
-        [ euSegment faint (ssVeryThin ss * 0.90) pa pb
-        , euSegment faint (ssVeryThin ss * 0.90) pb pe
-        , euSegment faint (ssVeryThin ss * 0.90) pe pa
-        , euDashed  faint (ssVeryThin ss * 0.70) [2.0, 2.2] p pa
-        , euDashed  faint (ssVeryThin ss * 0.70) [2.0, 2.2] p pb
-        , euDashed  faint (ssVeryThin ss * 0.70) [2.0, 2.2] p pe
-        ]
-      exTri _ = []
-
+      exTri (p,pa,pb,pe) =
+        map (uncurry (euSegment faint (ssVeryThin ss * 0.90))) [(pa,pb),(pb,pe),(pe,pa)]
+        ++ map (euDashed faint (ssVeryThin ss * 0.70) [2.0,2.2] p) [pa,pb,pe]
       -- Layer 2: orthogonal coaxial axes l, l' and right-angle symbol at M
       axisItems =
         [ euDashed pine (ssThin ss * 0.95) [4.5, 2.8] (xMin + padX * 0.45, snd ptM) (xMax - padX * 0.45, snd ptM)
@@ -158,42 +176,16 @@ figure =
       pencil1Items = [euCircle cobalt  (ssThin ss * 1.25) c r | (c, r) <- pen1]
       pencil2Items = [euCircle carmine (ssThin ss * 1.25) c r | (c, r) <- pen2]
 
-      -- Layer 5: bold complete quadrilateral ABCDEF
-      quadLines =
-        [ euSegment ink (ssSemiThick ss * 1.20) ptA ptE
-        , euSegment ink (ssSemiThick ss * 1.20) ptA ptF
-        , euSegment ink (ssSemiThick ss * 1.20) ptB ptE
-        , euSegment ink (ssSemiThick ss * 1.20) ptD ptF
-        ]
-
-      -- Layer 6: distinct point styles by mathematical role
-      quadPts = map (euPoint 1.55 ink) [ptA, ptB, ptC, ptD, ptE, ptF]
-      cenPts  = map (euHollowPoint 1.45 ink)
-                  [ptP, ptPa, ptPb, ptPe, ptQ, ptQa, ptQd, ptQf, ptR, ptRb, ptRc, ptRf, ptS, ptSc, ptSd, ptSe]
-      secPts  = map (euHollowPoint 1.15 indigo)
-                  [ptP1, ptQ1, ptR1, ptS1, ptP2, ptQ2, ptR2, ptS2, ptP3, ptQ3, ptR3, ptS3, ptP4, ptQ4, ptR4, ptS4]
-      midPts  = map (euPoint 1.45 amber) [ptP', ptQ', ptR']
-      o1Pts   = map (euPoint 1.35 cobalt)  [ptO1, ptO2, ptO3, ptO4]
-      o2Pts   = map (euPoint 1.35 carmine) [ptO5, ptO6, ptO7, ptO8]
+      quadLines = map (uncurry (euSegment ink (ssSemiThick ss * 1.20))) (sides d)
+      quadPts = map (euPoint 1.55 ink) (vertices d)
+      cenPts = map (euHollowPoint 1.45 ink) (concatMap quartetPoints (bisectors d))
+      secPts = map (euHollowPoint 1.15 indigo) (secondary d)
+      midPts = map (euPoint 1.45 amber) (midpoints d)
+      o1Pts = map (euPoint 1.35 cobalt . fst) pen1
+      o2Pts = map (euPoint 1.35 carmine . fst) pen2
       mPtItem = [euPoint 2.15 pine ptM]
+      autoLbls = euAutoLabels 0.50 ink labels
 
-      -- Layer 7: all 50 point labels placed automatically via euAutoLabels
-      autoLbls = euAutoLabels 0.50 ink
-        [ (ptA, "A"), (ptB, "B"), (ptC, "C"), (ptD, "D"), (ptE, "E"), (ptF, "F"), (ptM, "M")
-        , (ptP, "P"), (ptPa, "P_A"), (ptPb, "P_B"), (ptPe, "P_E")
-        , (ptQ, "Q"), (ptQa, "Q_A"), (ptQd, "Q_D"), (ptQf, "Q_F")
-        , (ptR, "R"), (ptRb, "R_B"), (ptRc, "R_C"), (ptRf, "R_F")
-        , (ptS, "S"), (ptSc, "S_C"), (ptSd, "S_D"), (ptSe, "S_E")
-        , (ptP1, "P_1"), (ptQ1, "Q_1"), (ptR1, "R_1"), (ptS1, "S_1")
-        , (ptP2, "P_2"), (ptQ2, "Q_2"), (ptR2, "R_2"), (ptS2, "S_2")
-        , (ptP3, "P_3"), (ptQ3, "Q_3"), (ptR3, "R_3"), (ptS3, "S_3")
-        , (ptP4, "P_4"), (ptQ4, "Q_4"), (ptR4, "R_4"), (ptS4, "S_4")
-        , (ptP', "P'"), (ptQ', "Q'"), (ptR', "R'")
-        , (ptO1, "O_1"), (ptO2, "O_2"), (ptO3, "O_3"), (ptO4, "O_4")
-        , (ptO5, "O_5"), (ptO6, "O_6"), (ptO7, "O_7"), (ptO8, "O_8")
-        ]
-
-      -- Layer 8: axis labels, title, and compact color legend
       yLeg  = yMin + padY * 0.88
       yTit  = yMin + padY * 0.30
       xMid  = 0.5 * (xMin + xMax)
@@ -213,19 +205,11 @@ figure =
         [ euLabel PosAbove 0.62 pine (xMax - padX * 0.55, snd ptM) "l"
         , euLabel PosRight 0.62 pine (fst ptM, yMax - padY * 0.55) "l'"
         , euCenterLabel 0.64 ink (xMid, yTit)
-            "\\text{Theorem 8 (Clear Edition): Complete Quadrilateral, 32 Concyclic Points \\& Orthogonal Pencils}"
+            "\\text{Complete Quadrilateral with 32 Points on Two Orthogonal Pencils of Circles}"
         ] ++ legendItems
 
-      items =
-        concatMap exTri
-          [ [ptP, ptPa, ptPb, ptPe], [ptQ, ptQa, ptQd, ptQf]
-          , [ptR, ptRb, ptRc, ptRf], [ptS, ptSc, ptSd, ptSe] ]
-        ++ axisItems
-        ++ proof5Items
-        ++ pencil1Items
-        ++ pencil2Items
-        ++ quadLines
-        ++ o1Pts ++ o2Pts ++ secPts ++ midPts ++ cenPts ++ quadPts ++ mPtItem
-        ++ autoLbls
-        ++ axisLabels
-  in renderEuclid (euclidScene fig (xMin, xMax, yMin, yMax) (C.Viewport vpW vpH) items)
+      items = concatMap exTri (bisectors d) ++ axisItems ++ proof5Items
+           ++ pencil1Items ++ pencil2Items ++ quadLines
+           ++ o1Pts ++ o2Pts ++ secPts ++ midPts ++ cenPts ++ quadPts ++ mPtItem
+           ++ autoLbls ++ axisLabels
+  renderEuclid (euclidScene fig (xMin,xMax,yMin,yMax) (C.Viewport vpW vpH) items)

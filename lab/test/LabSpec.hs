@@ -1,9 +1,11 @@
--- Unit and live-daemon integration tests for MathDraw.Lab (Groups 1, 2, and 3).
+-- Unit and live-daemon integration tests for MathDraw.Lab.
 module Main (main) where
 
-import Control.Monad (void)
-import Control.Monad (unless)
-import Data.List (isInfixOf)
+import Regressions (runRegressions)
+import Control.Exception (bracket)
+import Control.Monad (unless, void)
+import qualified Data.ByteString as BS
+import Data.List (isInfixOf, isPrefixOf)
 import qualified MathDraw.Core as C
 import qualified MathDraw.Core.Dual as D
 import MathDraw.Lab
@@ -12,9 +14,9 @@ import MathDraw.Lab.Internal.Diagnostic
 import MathDraw.Lab.Internal.Mat4
 import MathDraw.Lab.Internal.Plot2D
 import MathDraw.Lab.Runner (daemonSocketFromEnv, defaultMdvaSpec, exportAnimMdva, exportAnimMdvaPar, exportFigure)
-import System.Directory (doesFileExist, removeFile)
+import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.Exit (exitFailure)
-import System.IO (IOMode (ReadMode), hGetContents, hPutStrLn, stderr, withBinaryFile)
+import System.IO (hClose, hPutStrLn, openTempFile, stderr)
 
 assertEq :: (Eq a, Show a) => String -> a -> a -> IO ()
 assertEq name expected actual =
@@ -115,16 +117,31 @@ runGroup3PureTests = do
 
 runLiveDaemonTests :: FilePath -> IO ()
 runLiveDaemonTests sock = do
+  tmp <- getTemporaryDirectory
+  let reserve = do
+        (name,h) <- openTempFile tmp "mathdraw-lab"
+        hClose h
+        removeFile name
+        createDirectory name
+        pure (name ++ "/")
+  bracket reserve removeDirectoryRecursive $ \dir -> do
+    runScopeTests sock dir
+    runRigTests sock dir
+    runMeshAndFrameTests sock dir
+    runFieldTests sock
+
+runScopeTests :: FilePath -> FilePath -> IO ()
+runScopeTests sock dir = do
   putStrLn "Running live-daemon scope, error, and 3D contract tests..."
   resReleased <- C.runMathDraw sock $ do
     staleBox <- C.withScope C.ReleaseAll $
       plot sin (-1.0, 1.0) |> withViewport 120.0 90.0 |> render2d
-    void (C.shipoutPdf "/tmp/lab_stale_should_fail.pdf" (C.PdfSpec C.PdfPreferEmbedded Nothing) staleBox)
+    void (C.shipoutPdf (dir ++ "lab_stale_should_fail.pdf") (C.PdfSpec C.PdfPreferEmbedded Nothing) staleBox)
   case resReleased of
     Left _ -> putStrLn "  [PASS] untransferred ReleaseAll handle rejected outside scope"
     Right () -> hPutStrLn stderr "  [FAIL] untransferred ReleaseAll handle unexpectedly succeeded" >> exitFailure
 
-  let nestedPdf = "/tmp/lab_test_nested.pdf"
+  let nestedPdf = dir ++ "lab_test_nested.pdf"
       f1 = plot sin (-2.0, 2.0) |> withAxes |> withViewport 140.0 100.0 |> render2d
       f2 = plot cos (-2.0, 2.0) |> withAxes |> withViewport 140.0 100.0 |> render2d
   resNested <- exportFigure sock nestedPdf (gridSepM 2 8.0 8.0 [f1, f2])
@@ -135,7 +152,7 @@ runLiveDaemonTests sock = do
       unless (not exists) (removeFile nestedPdf)
     Left err -> hPutStrLn stderr ("  [FAIL] nested gridSepM failed: " ++ show err) >> exitFailure
 
-  resErr <- exportFigure sock "/tmp/lab_invalid_plot.pdf" (plot sin (3.0, 1.0) |> render2d)
+  resErr <- exportFigure sock (dir ++ "lab_invalid_plot.pdf") (plot sin (3.0, 1.0) |> render2d)
   case resErr of
     Left (C.DrawError code msg) -> do
       assertEq "invalid plot error code" "LAB_INVALID_PLOT2D" code
@@ -174,8 +191,10 @@ runLiveDaemonTests sock = do
     Right _ -> putStrLn "  [PASS] miss-plane split honors Core empty-half contract"
     Left err -> hPutStrLn stderr ("  [FAIL] miss-plane split failed: " ++ show err) >> exitFailure
 
+runRigTests :: FilePath -> FilePath -> IO ()
+runRigTests sock dir = do
   -- MDVA v1.1 streaming export via shipoutRigMdva (PreparedRig + Timeline)
-  let mdvaOut = "/tmp/lab_rig_anim_test.mdva"
+  let mdvaOut = dir ++ "lab_rig_anim_test.mdva"
   resMdva <- C.runMathDraw sock $
     C.withScope C.ReleaseAll $ do
       rig <- prepareRig
@@ -194,7 +213,7 @@ runLiveDaemonTests sock = do
     Left err -> hPutStrLn stderr ("  [FAIL] shipoutRigMdva failed: " ++ show err) >> exitFailure
 
   -- MDVA abort on mid-stream frame error preserves pre-existing target file
-  let sentinelPath = "/tmp/lab_mdva_sentinel_test.mdva"
+  let sentinelPath = dir ++ "lab_mdva_sentinel_test.mdva"
   writeFile sentinelPath "SENTINEL-KEEP"
   resAbort <- exportAnimMdva sock sentinelPath (defaultMdvaSpec 30) 3 $ \k ->
     if k == 1
@@ -208,10 +227,12 @@ runLiveDaemonTests sock = do
     Right _ -> hPutStrLn stderr "  [FAIL] mid-stream abort unexpectedly succeeded" >> exitFailure
 
 
-  -- Scheme B: transformBox (IsoBands + ContourLines) + stackBoxes + 3-backend PDF/SVG/MDVA parity
-  let tbPdf = "/tmp/lab_transform_box_test.pdf"
-      tbSvg = "/tmp/lab_transform_box_test.svg"
-      tbMdva = "/tmp/lab_transform_box_test.mdva"
+runMeshAndFrameTests :: FilePath -> FilePath -> IO ()
+runMeshAndFrameTests sock dir = do
+  -- transformBox (IsoBands + ContourLines) + stackBoxes + 3-backend PDF/SVG/MDVA parity
+  let tbPdf = dir ++ "lab_transform_box_test.pdf"
+      tbSvg = dir ++ "lab_transform_box_test.svg"
+      tbMdva = dir ++ "lab_transform_box_test.mdva"
       rdoP = C.RdoProfile 0.5 0.5 0.025
       isoSpec = C.BoxTransformSpec
         (C.TriIsoBands (C.IsoBandSpec 12 0.9 (C.ChannelAutoPca 0.95) 1.5 rdoP))
@@ -262,8 +283,8 @@ runLiveDaemonTests sock = do
     Right _ -> hPutStrLn stderr "  [FAIL] meshUpdateVertices unexpectedly accepted wrong vertex count" >> exitFailure
 
   -- Layer 2: exportAnimMdvaPar produces byte-for-byte identical MDVA to sequential exportAnimMdva
-  let seqPath = "/tmp/lab_par_seq_test.mdva"
-      parPath = "/tmp/lab_par_par_test.mdva"
+  let seqPath = dir ++ "lab_par_seq_test.mdva"
+      parPath = dir ++ "lab_par_par_test.mdva"
       parSpec = defaultMdvaSpec 30
       parFrame k =
         let a = fromIntegral k * 0.25
@@ -275,15 +296,13 @@ runLiveDaemonTests sock = do
     (Right rSeq, Right rPar) -> do
       assertEq "parallel MDVA frame count" (C.animFrameCount rSeq) (C.animFrameCount rPar)
       assertEq "parallel MDVA byte size" (C.animTotalFileBytes rSeq) (C.animTotalFileBytes rPar)
-      sameBytes <- withBinaryFile seqPath ReadMode $ \h1 ->
-        withBinaryFile parPath ReadMode $ \h2 -> do
-          b1 <- hGetContents h1
-          b2 <- hGetContents h2
-          pure $! (b1 == b2)
+      sameBytes <- (==) <$> BS.readFile seqPath <*> BS.readFile parPath
       assertTrue "parallel MDVA is byte-for-byte identical to sequential" sameBytes
     (Left e, _) -> hPutStrLn stderr ("  [FAIL] sequential MDVA baseline failed: " ++ show e) >> exitFailure
     (_, Left e) -> hPutStrLn stderr ("  [FAIL] parallel MDVA failed: " ++ show e) >> exitFailure
 
+runFieldTests :: FilePath -> IO ()
+runFieldTests sock = do
   -- Field3D & SDF3D: implicit extraction, signed field roundtrip, CapBox -> boolean, surface 0.0, budget guard
   let fSpec = C.Field3Spec 14 14 14 (-1.0, -1.0, -1.0) (1.0, 1.0, 1.0)
       capSpec = C.Field3Spec 14 14 14 (-0.6, -0.6, -0.6) (0.6, 0.6, 0.6)
@@ -410,19 +429,20 @@ runEuclidTests = do
   let a = (0.0, 0.0)
       b = (6.0, 0.0)
       c = (0.8, 4.0)
-      o = circumcenter a b c
       g = centroid a b c
-      n = eulerCenter a b c
-      h = orthocenter a b c
-      rCircum = dist2 o a
-      (eCen, rNine) = ninePointCircle a b c
-      (ja, jb, jc) = excenters a b c
-      (_, rEa) = excircle a b c
-      (_, rEb) = excircle b c a
-      (_, rEc) = excircle c a b
-      sp = spiekerCenter a b c
-      k  = lemoinePoint a b c
-      q  = interLL k o n sp
+      construct x = either (fail . show) pure x
+  o <- construct (circumcenter a b c)
+  let rCircum = dist2 o a
+  n <- construct (eulerCenter a b c)
+  h <- construct (orthocenter a b c)
+  (eCen,rNine) <- construct (ninePointCircle a b c)
+  (ja,jb,jc) <- construct (excenters a b c)
+  (_,rEa) <- construct (excircle a b c)
+  (_,rEb) <- construct (excircle b c a)
+  (_,rEc) <- construct (excircle c a b)
+  sp <- construct (spiekerCenter a b c)
+  k <- construct (lemoinePoint a b c)
+  q <- construct (interLL k o n sp)
   assertTrue "nine-point radius equals R/2" (abs (rNine - 0.5 * rCircum) < 1.0e-11)
   assertTrue "nine-point center equals midpoint(O, H)" (dist2 eCen (midpoint2 o h) < 1.0e-11)
   assertTrue "Euler line O-G-H satisfies OG = OH/3" (dist2 g (lerp2 (1.0 / 3.0) o h) < 1.0e-11)
@@ -431,13 +451,14 @@ runEuclidTests = do
          db = dist2 q jb + rEb
          dc = dist2 q jc + rEc
      in abs (da - db) < 1.0e-9 && abs (db - dc) < 1.0e-9)
-  let pInv = invertPoint (0.0, 0.0) 2.0 (4.0, 0.0)
-      pBack = invertPoint (0.0, 0.0) 2.0 pInv
+  pInv <- construct (invertPoint (0,0) 2 (4,0))
+  pBack <- construct (invertPoint (0,0) 2 pInv)
   assertTrue "circle inversion maps (4,0) to (1,0) across r=2" (dist2 pInv (1.0, 0.0) < 1.0e-12)
   assertTrue "circle inversion is an involution" (dist2 pBack (4.0, 0.0) < 1.0e-12)
-  case poincareGeodesic (0.4, 0.1) (-0.2, 0.5) of
-    Left _ -> assertTrue "non-collinear Poincare geodesic should be a circle" False
-    Right (gc, gr) ->
+  geodesic <- construct (poincareGeodesic (0.4, 0.1) (-0.2, 0.5))
+  case geodesic of
+    Diameter -> fail "Expected a circular Poincare geodesic"
+    OrthogonalCircle gc gr ->
       let d2 = dist2 gc (0.0, 0.0) ^ (2 :: Int)
       in assertTrue "Poincare geodesic circle is orthogonal to unit disk" (abs (d2 - gr * gr - 1.0) < 1.0e-11)
 
@@ -457,12 +478,12 @@ runGeometricSceneTests = do
         , CPositiveRadius c1 0.1, CPositiveRadius c2 0.1, CPositiveRadius c3 0.1
         ] s6
   case solveScene defaultSolveConfig malfattiSpec of
-    Left err -> assertTrue ("Malfatti solve failed: " ++ err) False
+    Left err -> fail ("Malfatti solve failed: " ++ err)
     Right sol -> do
       assertTrue "Malfatti residual < 1e-10" (srMaxResidual sol < 1.0e-10)
-      let (o1, r1) = solvedCircle sol c1
-          (o2, r2) = solvedCircle sol c2
-          (o3, r3) = solvedCircle sol c3
+      (o1,r1) <- either fail pure (solvedCircle sol c1)
+      (o2,r2) <- either fail pure (solvedCircle sol c2)
+      (o3,r3) <- either fail pure (solvedCircle sol c3)
       assertTrue "Malfatti c1-c2 externally tangent" (abs (dist2 o1 o2 - (r1 + r2)) < 1.0e-9)
       assertTrue "Malfatti c2-c3 externally tangent" (abs (dist2 o2 o3 - (r2 + r3)) < 1.0e-9)
       assertTrue "Malfatti c3-c1 externally tangent" (abs (dist2 o3 o1 - (r3 + r1)) < 1.0e-9)
@@ -487,13 +508,16 @@ runGeometricSceneTests = do
           ++ [CPositiveRadius k 0.05 | k <- ring]
         ) t8
   case solveScene defaultSolveConfig steinerSpec of
-    Left err -> assertTrue ("Steiner 6-chain solve failed: " ++ err) False
+    Left err -> fail ("Steiner 6-chain solve failed: " ++ err)
     Right sol -> do
       assertTrue "Steiner 6-chain residual < 1e-10" (srMaxResidual sol < 1.0e-10)
-      let (_, rIn) = solvedCircle sol cIn
+      (_,rIn) <- either fail pure (solvedCircle sol cIn)
       assertTrue "Steiner inner radius is positive and < 0.72" (rIn > 0.1 && rIn < 0.72)
 
-  -- Wolfram-style RandomInstance, GeometricSolveValues, GeometricTest, FindGeometricConjectures
+  runConjectureTests
+
+runConjectureTests :: IO ()
+runConjectureTests = do
   let (scVar, (vA', vB', vC', vD'), (m1, m2, m3, m4)) = sceneVarignon
       varSols = randomInstances 11 4 defaultSolveConfig scVar
       varConjs = findGeometricConjectures 11 4 scVar
@@ -501,7 +525,7 @@ runGeometricSceneTests = do
       ratioExpr = ExprDiv (areaQuad m1 m2 m3 m4) (areaQuad vA' vB' vC' vD')
   assertTrue "Varignon RandomInstance produces 4 valid instances" (length varSols == 4)
   assertTrue "Varignon GeometricSolveValues area ratio == 0.5 across all instances"
-    (all (\sol -> abs (geometricSolveValue sol ratioExpr - 0.5) < 1.0e-9) varSols)
+    (all (\sol -> either (const False) (\r -> abs (r - 0.5) < 1.0e-9) (geometricSolveValue sol ratioExpr)) varSols)
   assertTrue "Varignon GeometricTest confirms convex quad"
     (toPassed (geometricTest 1.0e-6 varSols (PredConvex [vA', vB', vC', vD'])))
   assertTrue "FindGeometricConjectures discovers M1M2 || M3M4"
@@ -533,7 +557,7 @@ runGeometricSceneTests = do
         , CInTriangle qM qA qB qC 0.1
         ] u5
   case solveScene defaultSolveConfig scConc of
-    Left err -> assertTrue ("Concyclic/Angle/InTriangle solve failed: " ++ err) False
+    Left err -> fail ("Concyclic/Angle/InTriangle solve failed: " ++ err)
     Right sol -> do
       assertTrue "Concyclic + AngleVal + InTriangle residual < 1e-9" (srMaxResidual sol < 1.0e-9)
       assertTrue "GeometricTest confirms Concyclic(A,B,C,D)"
@@ -546,14 +570,19 @@ runGeometricSceneTests = do
       eulerProved = findAndProveConjectures 5 4 scEuler
       simsonProved = findAndProveConjectures 7 4 scSimson
       (_, (eA, eB, eC), _) = sceneEulerLine
+      conditional result = case result of
+        ProofConditional _ conditions summary ->
+          not (null conditions) && not (isProved result) && not ("QED" `isInfixOf` summary)
+          && "MathDraw Lab Prover can not prove it now." `isPrefixOf` summary
+        _ -> False
   assertTrue "Wu's method proves Varignon M1M2 || M3M4 (QED)"
     (any (\pc -> conjKind (pcConjecture pc) == ConjParallel "M1" "M2" "M3" "M4" && isProved (pcProof pc)) varProved)
   assertTrue "Wu's method proves Varignon |M1M2| = |M3M4| (QED)"
     (any (\pc -> conjKind (pcConjecture pc) == ConjEqualDist "M1" "M2" "M3" "M4" && isProved (pcProof pc)) varProved)
-  assertTrue "Wu's method proves Euler line Collinear(O, G, H) (QED)"
-    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "O" "G" "H" && isProved (pcProof pc)) eulerProved)
-  assertTrue "Wu's method proves Simson line Collinear(D, E, F) (QED)"
-    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F" && isProved (pcProof pc)) simsonProved)
+  assertTrue "Wu's method reports conditions for Euler line Collinear(O, G, H)"
+    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "O" "G" "H" && conditional (pcProof pc)) eulerProved)
+  assertTrue "Wu's method reports conditions for Simson line Collinear(D, E, F)"
+    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F" && conditional (pcProof pc)) simsonProved)
   assertTrue "Wu's method rejects false statement Collinear(A, B, C)"
     (not (isProved (provePredicate scEuler (PredCollinear eA eB eC))))
 
@@ -593,5 +622,6 @@ main = do
   runGeometricSceneTests
   runAutoLabelTests
   sock <- daemonSocketFromEnv
+  runRegressions sock
   runLiveDaemonTests sock
   putStrLn "ALL LABSPEC TESTS PASSED."

@@ -98,11 +98,12 @@ apollonianGasket =
 -- ============================================================================
 
 -- Reflect a point across the Poincare geodesic connecting edge (a, b).
-reflectAcrossGeodesic :: C.Pt2 -> C.Pt2 -> C.Pt2 -> C.Pt2
-reflectAcrossGeodesic a b p =
-  case poincareGeodesic a b of
-    Left _       -> reflectOverLine p a b
-    Right (c, r) -> invertPoint c r p
+reflectAcrossGeodesic :: C.Pt2 -> C.Pt2 -> [C.Pt2] -> Either ConstructionError [C.Pt2]
+reflectAcrossGeodesic a b points = do
+  edge <- poincareGeodesic a b
+  case edge of
+    Diameter -> mapM (\p -> reflectOverLine p a b) points
+    OrthogonalCircle c r -> mapM (invertPoint c r) points
 
 polyCenter :: [C.Pt2] -> C.Pt2
 polyCenter pts =
@@ -120,7 +121,7 @@ polyDiam [] = 0.0
 polyDiam (p : ps) = maximum (0.0 : map (dist2 p) ps)
 
 -- BFS expansion of {p, q} tiles by reflecting across each geodesic edge.
-generatePoincareTiles :: Int -> Int -> Int -> Double -> [([C.Pt2], Bool)]
+generatePoincareTiles :: Int -> Int -> Int -> Double -> Either ConstructionError [([C.Pt2], Bool)]
 generatePoincareTiles p q maxDepth minDiam =
   let piP = pi / fromIntegral p
       piQ = pi / fromIntegral q
@@ -129,29 +130,31 @@ generatePoincareTiles p q maxDepth minDiam =
         [ let ang = 2.0 * pi * fromIntegral i / fromIntegral p + 0.1 * pi
           in (r0 * cos ang, r0 * sin ang)
         | i <- [0 .. p - 1] ]
-      step :: Int -> [(Int, Int)] -> [([C.Pt2], Bool)] -> [([C.Pt2], Bool)] -> [([C.Pt2], Bool)]
-      step _ _ [] acc = acc
-      step 0 _ _  acc = acc
-      step d visited frontier acc =
-        let expandTile (verts, par) =
-              let edges = zip verts (drop 1 verts ++ [head verts])
-              in [ (map (reflectAcrossGeodesic a b) verts, not par) | (a, b) <- edges ]
-            candidates = concatMap expandTile frontier
-            (vis', nextFront) = foldl' addIfNew (visited, []) candidates
+      step _ _ [] acc = pure acc
+      step 0 _ _ acc = pure acc
+      step d visited frontier acc = do
+        let expandTile (verts,par) =
+              let edges = zip verts (drop 1 verts ++ take 1 verts)
+                  reflect (a,b) = do
+                    vs <- reflectAcrossGeodesic a b verts
+                    pure (vs,not par)
+              in mapM reflect edges
+        candidates <- concat <$> mapM expandTile frontier
+        let (vis', nextFront) = foldl' addIfNew (visited, []) candidates
             addIfNew (vis, nf) tile@(vs, _) =
               let k = polyKey vs
               in if polyDiam vs < minDiam || elem k vis
                    then (vis, nf)
                    else (k : vis, tile : nf)
-        in step (d - 1) vis' nextFront (acc ++ nextFront)
+        step (d - 1) vis' nextFront (acc ++ nextFront)
   in step maxDepth [polyKey rootVerts] [(rootVerts, True)] [(rootVerts, True)]
 
 poincareTiling :: Figure
-poincareTiling =
+poincareTiling = do
+  tiles <- labResult (generatePoincareTiles 5 4 4 0.045)
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
-      tiles = generatePoincareTiles 5 4 4 0.045
       darkFill  = rgba 0.11 0.34 0.44 0.72
       lightFill = rgba 0.96 0.98 0.99 1.0
       edgeSt    = strokeOf (rgba 0.08 0.22 0.30 0.75) (ssUltraThin ss * 1.5)
@@ -160,7 +163,7 @@ poincareTiling =
         | (vs, par) <- tiles ]
       boundary = euCircle ink (ssSemiThick ss) (0.0, 0.0) 1.0
       caption  = euCenterLabel 0.78 ink (0.0, -1.16) "\\text{Poincar\\'e Disk } \\{5,4\\}"
-  in renderEuclid (euclidScene fig (-1.08, 1.08, -1.24, 1.08) (C.Viewport 240.0 258.0)
+  renderEuclid (euclidScene fig (-1.08, 1.08, -1.24, 1.08) (C.Viewport 240.0 258.0)
                     (tileItems ++ [boundary, caption]))
 
 -- ============================================================================
@@ -169,8 +172,8 @@ poincareTiling =
 
 -- Cast the counter-clockwise tangent from p on outer circle (0, R) to inner circle (ic, r),
 -- returning (tangency point on inner circle, next vertex on outer circle).
-ponceletStep :: Double -> C.Pt2 -> Double -> C.Pt2 -> (C.Pt2, C.Pt2)
-ponceletStep rOut ic@(ix, iy) rIn p@(px, py) =
+ponceletStep :: Double -> C.Pt2 -> Double -> C.Pt2 -> Either ConstructionError (C.Pt2, C.Pt2)
+ponceletStep rOut (ix, iy) rIn p@(px, py) =
   let dx = px - ix
       dy = py - iy
       d  = max (rIn + 1.0e-9) (sqrt (dx * dx + dy * dy))
@@ -179,19 +182,18 @@ ponceletStep rOut ic@(ix, iy) rIn p@(px, py) =
       -- Choose the forward tangent (+alpha) around the inner circle
       tangAng = baseAng + alpha
       tPt     = (ix + rIn * cos tangAng, iy + rIn * sin tangAng)
-      nextPt  = interLCOther p p tPt (0.0, 0.0) rOut
-  in (tPt, nextPt)
+  in (,) tPt <$> interLCOther p p tPt (0.0, 0.0) rOut
 
-ponceletTriangle :: Double -> C.Pt2 -> Double -> Double -> ([C.Pt2], [C.Pt2])
-ponceletTriangle rOut ic rIn theta =
+ponceletTriangle :: Double -> C.Pt2 -> Double -> Double -> Either ConstructionError ([C.Pt2], [C.Pt2])
+ponceletTriangle rOut ic rIn theta = do
   let p0 = (rOut * cos theta, rOut * sin theta)
-      (t0, p1) = ponceletStep rOut ic rIn p0
-      (t1, p2) = ponceletStep rOut ic rIn p1
-      (t2, _)  = ponceletStep rOut ic rIn p2
-  in ([p0, p1, p2], [t0, t1, t2])
+  (t0, p1) <- ponceletStep rOut ic rIn p0
+  (t1, p2) <- ponceletStep rOut ic rIn p1
+  (t2, _)  <- ponceletStep rOut ic rIn p2
+  pure ([p0, p1, p2], [t0, t1, t2])
 
 ponceletPorism :: Figure
-ponceletPorism =
+ponceletPorism = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ink = fpInk (ftPalette fig)
@@ -205,16 +207,12 @@ ponceletPorism =
 
       -- 20-member Poncelet family forming the caustic envelope around Gamma_I
       nFam = 20 :: Int
-      famTris =
-        [ fst (ponceletTriangle rOut ic rIn (2.0 * pi * fromIntegral i / fromIntegral nFam))
-        | i <- [0 .. nFam - 1] ]
-      envCol = rgba 0.11 0.29 0.58 0.26
-      famItems = [euPolygon envCol (ssVeryThin ss * 1.1) tri | tri <- famTris]
-
-      -- Two highlighted closed triangles with tangency points on Gamma_I
-      (triA, tangA) = ponceletTriangle rOut ic rIn 0.42
-      (triB, tangB) = ponceletTriangle rOut ic rIn 2.25
-
+      triangle = ponceletTriangle rOut ic rIn
+  family <- labResult (mapM (triangle . (\i -> 2*pi*fromIntegral i/fromIntegral nFam)) [0..nFam-1])
+  (triA,tangA) <- labResult (triangle 0.42)
+  (triB,tangB) <- labResult (triangle 2.25)
+  let envCol = rgba 0.11 0.29 0.58 0.26
+      famItems = [euPolygon envCol (ssVeryThin ss * 1.1) tri | (tri,_) <- family]
       circles =
         [ euCircle ink (ssSemiThick ss) (0.0, 0.0) rOut
         , euFillCircle (rgba 0.72 0.14 0.18 0.07) carmine (ssSemiThick ss) ic rIn
@@ -233,7 +231,7 @@ ponceletPorism =
            , euLabel PosAbove      0.72 carmine (d, rIn + 0.03) "\\Gamma_I"
            ]
       caption = euCenterLabel 0.76 ink (0.0, -1.16) "\\text{Poncelet Porism } (d^2 = R(R-2r))"
-  in renderEuclid (euclidScene fig (-1.08, 1.08, -1.24, 1.08) (C.Viewport 240.0 258.0)
+  renderEuclid (euclidScene fig (-1.08, 1.08, -1.24, 1.08) (C.Viewport 240.0 258.0)
                     (famItems ++ circles ++ highlights ++ [caption]))
 
 figure :: Figure

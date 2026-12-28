@@ -2,8 +2,6 @@
 """Unified verification harness for MathDraw Lab (--smoke, --all, --bench)."""
 import argparse
 import hashlib
-import importlib.machinery
-import importlib.util
 import math
 import os
 import platform
@@ -14,19 +12,70 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
+
+import mathdraw_lab as cli
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LAB_ROOT = Path(__file__).resolve().parents[1]
 CLI_PATH = LAB_ROOT / "scripts" / "mathdraw-lab"
 
 
-def load_cli_module():
-    loader = importlib.machinery.SourceFileLoader("mathdraw_lab_cli", str(CLI_PATH))
-    spec = importlib.util.spec_from_loader("mathdraw_lab_cli", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+def module_sets():
+    library = (LAB_ROOT / "mathdraw-lab.cabal").read_text().split("\nlibrary\n", 1)[1].split("\ntest-suite", 1)[0]
+    visible, hidden = library.split("exposed-modules:", 1)[1].split("other-modules:", 1)
+    return set(visible.split()), set(hidden.split("build-depends:", 1)[0].split())
+
+
+def check_public_api():
+    public, internal = module_sets()
+    root = LAB_ROOT / "src"
+    files = {".".join(p.relative_to(root).with_suffix("").parts): p for p in root.rglob("*.hs")}
+    hidden = {m for m in files if ".Internal." in m}
+    if internal != hidden or public != files.keys() - hidden:
+        raise AssertionError("Cabal library and Lab source module sets differ")
+    entry = files["MathDraw.Lab"].read_text()
+    exported = set(re.findall(r"\bmodule (MathDraw\.Lab\.\w+)", entry))
+    if exported != public - {"MathDraw.Lab", "MathDraw.Lab.Formula", "MathDraw.Lab.Runner"}:
+        raise AssertionError("Unexpected Lab umbrella module list")
+    api = (LAB_ROOT / "API_REFERENCE.md").read_text()
+    headings = set(re.findall(r"^## \d+\. `(MathDraw\.Lab\.\w+)`", api, re.M))
+    if headings != public - {"MathDraw.Lab"}:
+        raise AssertionError(f"Module reference headings differ: {headings ^ (public - {'MathDraw.Lab'})}")
+    for module in sorted(headings):
+        header = files[module].read_text().split(") where", 1)[0].split("module " + module, 1)[1]
+        names = set(re.findall(r"\b[A-Za-z][A-Za-z0-9_]+\b", re.sub(r"--[^\n]*", "", header)))
+        section = api.split("`" + module + "` —", 1)[1].split("\n## ", 1)[0]
+        documented = set(re.findall(r"[A-Za-z][A-Za-z0-9_]+", section))
+        if names - documented:
+            raise AssertionError(f"Undocumented exports in {module}: {sorted(names - documented)}")
+    print(f"  PASS: {len(public)} public modules, {len(exported)} re-exports and {len(internal)} internal modules")
+
+
+def check_package_visibility(ghc, tmp_dir):
+    public, _ = module_sets()
+    probe = tmp_dir / "Visibility.hs"
+    probe.write_text("module Visibility where\n" + "".join(f"import {m} ()\n" for m in sorted(public)))
+    command = [*ghc, "-i", "-fno-code", str(probe)]
+    subprocess.run(command, cwd=LAB_ROOT, check=True)
+    probe.write_text("module Visibility where\nimport MathDraw.Lab.Internal.Grid ()\n")
+    result = subprocess.run(command, cwd=LAB_ROOT, capture_output=True, text=True)
+    if not result.returncode or "hidden module" not in result.stderr:
+        raise AssertionError(f"Expected the internal module to be hidden: {result.stderr}")
+    print("  PASS: every public module imports, internal grid module is hidden")
+
+
+def check_manual_examples(ghc, tmp_dir):
+    manual = (LAB_ROOT / "API_REFERENCE.md").read_text()
+    code = re.findall(r"^```haskell\n(.*?)^```$", manual, re.M | re.S)
+    if not code:
+        raise AssertionError("Expected Haskell code in the API reference")
+    source = tmp_dir / "Manual.hs"
+    source.write_text("module Manual where\n" + "\n".join(code))
+    subprocess.run([*ghc, "-i", "-fno-code", str(source)], cwd=LAB_ROOT, check=True)
+    print(f"  PASS: typechecked {len(code)} code blocks from the API reference")
 
 
 def check_static_hygiene():
@@ -44,13 +93,7 @@ def check_static_hygiene():
         if any(cjk_re.search(m["comment"] or "") for m in tokens.finditer(text)):
             raise AssertionError(f"Non-English CJK text found in a comment in {p}")
 
-    # Check cabal file hides MathDraw.Lab.Internal.*
-    cabal_txt = (LAB_ROOT / "mathdraw-lab.cabal").read_text(encoding="utf-8")
-    exposed_m = re.search(r"exposed-modules:(.*?)(?:other-modules:|build-depends:)", cabal_txt, re.S)
-    if not exposed_m or "MathDraw.Lab.Internal" in exposed_m.group(1):
-        raise AssertionError("MathDraw.Lab.Internal must NOT appear in exposed-modules!")
-    if "MathDraw.Lab.Internal" not in cabal_txt:
-        raise AssertionError("Expected MathDraw.Lab.Internal in other-modules of mathdraw-lab.cabal")
+    check_public_api()
 
     # Check root cabal.project has no lab reference
     root_proj = REPO_ROOT / "cabal.project"
@@ -59,80 +102,65 @@ def check_static_hygiene():
         if re.search(r"\blab\b", proj_txt):
             raise AssertionError("Root cabal.project must not reference lab/")
 
-    # Check top-level function length <= 100 lines in lab/src/**/*.hs
     for p in sorted((LAB_ROOT / "src").rglob("*.hs")):
-        lines = p.read_text(encoding="utf-8").splitlines()
-        cur_fn = None
-        cur_start = 0
-        for idx, line in enumerate(lines, 1):
-            # A signature can start on the line following the function name.
-            next_line = lines[idx] if idx < len(lines) else ""
-            if re.match(r"^[a-z][A-Za-z0-9_']*\s*::", line + "\n" + next_line):
-                if cur_fn and (idx - cur_start) > 100:
-                    raise AssertionError(f"Function {cur_fn} in {p.name} exceeds 100 lines ({idx - cur_start}L)")
-                cur_fn = line.split("::")[0].strip()
-                cur_start = idx
-        if cur_fn and (len(lines) - cur_start + 1) > 100:
-            raise AssertionError(f"Function {cur_fn} in {p.name} exceeds 100 lines ({len(lines) - cur_start + 1}L)")
-
+        check_function_lengths(p)
     print("  PASS: 0 MathDraw.Plain, Internal hidden, English comments, all src functions <= 100L, root cabal.project clean.")
 
 
-def start_test_daemon(sock_path: Path):
-    cli = load_cli_module()
-    cmd_prefix = cli.resolve_daemon_cmd(REPO_ROOT)
-    if not cmd_prefix:
-        raise RuntimeError("No mathdraw-daemon binary available.")
-    if sock_path.exists():
-        sock_path.unlink()
-    proc = subprocess.Popen([*cmd_prefix, str(sock_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + 10.0
-    while time.time() < deadline:
-        if cli.can_connect_socket(str(sock_path)):
-            return proc
-        time.sleep(0.05)
-    proc.terminate()
-    raise RuntimeError("Timed out starting test daemon.")
+def check_function_lengths(p):
+    lines = p.read_text(encoding="utf-8").splitlines()
+    cur_fn = None
+    cur_start = 0
+    for idx, line in enumerate(lines, 1):
+        # A signature can start on the line following the function name.
+        next_line = lines[idx] if idx < len(lines) else ""
+        if re.match(r"^[a-z][A-Za-z0-9_']*\s*::", line + "\n" + next_line):
+            if cur_fn and (idx - cur_start) > 100:
+                raise AssertionError(f"Function {cur_fn} in {p.name} exceeds 100 lines ({idx - cur_start}L)")
+            cur_fn = line.split("::")[0].strip()
+            cur_start = idx
+    if cur_fn and (len(lines) - cur_start + 1) > 100:
+        raise AssertionError(f"Function {cur_fn} in {p.name} exceeds 100 lines ({len(lines) - cur_start + 1}L)")
+
+
+def expected_checks():
+    tests = LAB_ROOT / "test"
+    main = (tests / "LabSpec.hs").read_text()
+    regression = (tests / "Regressions.hs").read_text()
+    names = re.findall(r'\b(?:assertTrue|assertEq)\s+"([^"]+)"', main)
+    names += re.findall(r'"  \[PASS\] ([^"]+)"', main)
+    names += re.findall(r'\b(?:check|ioCheck)\s+"([^"]+)"', regression)
+    if not names or len(set(names)) != len(names):
+        raise AssertionError("LabSpec check names must be nonempty and unique")
+    return set(names)
 
 
 def run_labspec(sock_path: Path) -> int:
     print("[Tests] Running LabSpec unit & live-daemon suite...")
-    env = os.environ.copy()
-    env["MATHDRAW_SOCKET"] = str(sock_path)
+    env = dict(os.environ, MATHDRAW_SOCKET=str(sock_path))
+    expected = expected_checks()
     if shutil.which("cabal"):
-        res = subprocess.run(
-            ["cabal", "test", "lab-test", "--test-show-details=direct"],
-            cwd=str(LAB_ROOT), env=env, capture_output=True, text=True, check=True,
-        )
-        out = res.stdout + res.stderr
+        cmd = ["cabal", "test", "lab-test", "--test-show-details=direct"]
     else:
-        cli = load_cli_module()
         db_dir = cli.ensure_ghc_pkg_db(REPO_ROOT, LAB_ROOT)
         test_dir = LAB_ROOT / ".cache" / "labspec_build"
         test_dir.mkdir(parents=True, exist_ok=True)
         exe = test_dir / "labspec"
-        subprocess.run(
-            [
-                "ghc", "--make", "-O0", "-Wall", "-Werror",
-                "-package-db", str(db_dir / "package.db"),
-                "-package", "mathdraw-0.1.0.0",
-                "-i" + str(LAB_ROOT / "src"),
-                "-i" + str(LAB_ROOT / "test"),
-                "-odir", str(test_dir),
-                "-hidir", str(test_dir),
-                "-o", str(exe),
-                str(LAB_ROOT / "test" / "LabSpec.hs"),
-            ],
-            cwd=str(REPO_ROOT),
-            check=True,
-        )
-        res = subprocess.run([str(exe)], env=env, capture_output=True, text=True, check=True)
-        out = res.stdout + res.stderr
-    passed = out.count("[PASS]")
-    if "ALL LABSPEC TESTS PASSED." not in out or passed < 38:
-        raise AssertionError(f"LabSpec expected >=38 [PASS] checks, got {passed}:\n{out}")
-    print(f"  PASS: LabSpec {passed}/{passed} checks passed.")
-    return passed
+        subprocess.run([
+            "ghc", "--make", "-threaded", "-O0", "-Wall", "-Werror", "-package-db", str(db_dir / "package.db"),
+            "-package", "mathdraw", "-isrc", "-itest", "-idemos", "-outputdir", str(test_dir), "-o", str(exe), "test/LabSpec.hs",
+        ], cwd=LAB_ROOT, check=True)
+        cmd = [str(exe)]
+    res = subprocess.run(cmd, cwd=LAB_ROOT, env=env, capture_output=True, text=True)
+    out = res.stdout + res.stderr
+    actual = Counter(re.findall(r"^\s*\[PASS\] (.*)$", out, re.M))
+    missing = expected - actual.keys()
+    extra = actual.keys() - expected
+    repeated = [name for name, count in actual.items() if count != 1]
+    if res.returncode or missing or extra or repeated or "ALL LABSPEC TESTS PASSED." not in out:
+        raise AssertionError(f"LabSpec {missing=} {extra=} {repeated=}\n{out}")
+    print(f"  PASS: LabSpec ran all {len(expected)} distinct checks exactly once.")
+    return len(actual)
 
 
 def verify_pdf_svg(pdf_path: Path, svg_path: Path, label: str):
@@ -225,94 +253,158 @@ def run_negative_cli_tests(sock_path: Path, tmp_dir: Path):
     if res_sock.returncode == 0:
         raise AssertionError("Expected explicit nonexistent MATHDRAW_SOCKET to fail!")
 
-    print("  PASS: All 4 negative CLI/socket/format/preservation checks passed.")
+    print("  PASS: CLI/socket/format/preservation checks passed.")
+    check_publication(tmp_dir)
+    check_publication_recovery(tmp_dir)
+    check_cli_formats(sock_path, tmp_dir)
+
+
+def expect_rename_failure(staged, targets):
+    try:
+        cli.publish_outputs(staged, targets)
+    except OSError as error:
+        if "injected" not in str(error):
+            raise
+    else:
+        raise AssertionError("Second rename failure went unnoticed")
+
+
+def check_publication(tmp_dir: Path):
+    target_dir = tmp_dir / "publication"
+    target_dir.mkdir()
+    targets = [target_dir / "draft.pdf", target_dir / "draft.svg"]
+    targets[1].write_bytes(b"previous SVG")
+    rename = os.replace
+
+    def fail_svg(source, destination):
+        if destination == targets[1]:
+            raise OSError("injected second rename failure")
+        rename(source, destination)
+
+    for existing in (False, True):
+        with tempfile.TemporaryDirectory(dir=target_dir) as directory:
+            staged = [Path(directory) / "new.pdf", Path(directory) / "new.svg"]
+            staged[0].write_bytes(b"%PDF-1.7\n")
+            staged[1].write_bytes(b"<svg></svg>")
+            if existing:
+                targets[0].write_bytes(b"previous PDF")
+            with patch.object(os, "replace", side_effect=fail_svg):
+                expect_rename_failure(staged, targets)
+            if targets[0].exists() != existing or (existing and targets[0].read_bytes() != b"previous PDF"):
+                raise AssertionError("The first file was not restored")
+            if targets[1].read_bytes() != b"previous SVG":
+                raise AssertionError("The second file changed")
+    print("  PASS: a failed second rename preserves both existing and absent outputs")
+
+
+def check_publication_recovery(tmp_dir: Path):
+    directory = tmp_dir / "recovery"
+    directory.mkdir()
+    targets = [directory / "file.pdf", directory / "file.svg"]
+    targets[0].write_bytes(b"saved PDF")
+    targets[1].write_bytes(b"saved SVG")
+    rename = os.replace
+
+    def render(cmd, **kwargs):
+        Path(cmd[1]).write_bytes(b"%PDF-1.7\n")
+        Path(cmd[2]).write_bytes(b"<svg></svg>")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    def fail_after_pdf(source, destination):
+        if source.name != "result.pdf":
+            raise OSError("injected publication and recovery failure")
+        rename(source, destination)
+
+    with patch.object(subprocess, "run", side_effect=render), patch.object(os, "replace", side_effect=fail_after_pdf):
+        try:
+            cli.render_outputs("driver", targets, {}, None)
+        except cli.RecoveryError as exc:
+            retained, = directory.glob(".mdlab_*")
+            if str(retained) not in str(exc) or (retained / "previous.pdf").read_bytes() != b"saved PDF":
+                raise AssertionError("The diagnostic must identify a usable backup") from exc
+        else:
+            raise AssertionError("Restoration failure went unnoticed")
+    if targets[1].read_bytes() != b"saved SVG":
+        raise AssertionError("The failed destination changed")
+    print("  PASS: the original file survives a failed restoration")
+
+
+def check_cli_formats(sock_path, tmp_dir):
+    src = LAB_ROOT / "demos" / "MultiPanelGaussian.hs"
+    env = dict(os.environ, MATHDRAW_SOCKET=str(sock_path))
+    pdf = tmp_dir / "pair.pdf"
+    pdf.write_bytes(b"initial PDF")
+    svg = pdf.with_suffix(".svg")
+    svg.mkdir()
+    cmd = [sys.executable, str(CLI_PATH), str(src), "-o"]
+    failed = subprocess.run([*cmd, str(pdf), "--both"], env=env, capture_output=True, text=True)
+    if not failed.returncode or "regular file" not in failed.stderr or pdf.read_bytes() != b"initial PDF":
+        raise AssertionError(f"Publishing to a directory must preserve the first output: {failed.stderr}")
+    upper = tmp_dir / "single.SVG"
+    subprocess.run([*cmd, str(upper)], env=env, check=True)
+    if not ET.parse(upper).getroot().tag.endswith("svg"):
+        raise AssertionError("Uppercase SVG output did not contain SVG")
+    print("  PASS: invalid second destination and uppercase SVG")
+
+
+def wait_for_change(path, digest):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if path.exists() and hashlib.sha256(path.read_bytes()).digest() != digest:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Watch did not publish a changed {path}")
 
 
 def run_space_path_and_watch_test(sock_path: Path, tmp_dir: Path):
-    print("[SpacePath & Watch] Testing directory with spaces + live --watch edit & error recovery...")
+    print("[Watch] Local imports, nested edits, syntax errors and recovery under a path with spaces")
     space_dir = tmp_dir / "dir with spaces"
-    space_dir.mkdir(parents=True, exist_ok=True)
     src = space_dir / "SpaceFigure.hs"
+    helper = space_dir / "Bar" / "Helpers.hs"
+    helper.parent.mkdir(parents=True)
     out_pdf = space_dir / "out fig.pdf"
-    good_v1 = """import MathDraw.Lab
+    good = """import MathDraw.Lab
+import qualified Bar.Helpers as H
 figure :: Figure
 figure =
-  plotWith (strokeOf steelBlue 1.4) Nothing (\\x -> sin x) (-3.14, 3.14)
-    |> withAxes |> withTitle "V1" |> withViewport 180 120 |> render2d
+  plotWith (strokeOf steelBlue 1.4) Nothing sin (-3.14, 3.14)
+    |> withAxes |> withTitle H.title |> withViewport 180 120 |> render2d
 """
-    bad_v2 = """import MathDraw.Lab
-figure :: Figure
-figure = brokenSyntaxHere (
-"""
-    good_v3 = good_v1.replace('"V1"', '"V3"')
-    src.write_text(good_v1, encoding="utf-8")
-
-    # Single-shot in directory with spaces
-    run_cli_figure(sock_path, src, out_pdf, "figure")
-    verify_pdf_svg(out_pdf, out_pdf.with_suffix(".svg"), "space_path_single")
-    sha_v1 = hashlib.sha256(out_pdf.read_bytes()).hexdigest()
-
-    # Live --watch: error preserves V1, fix produces V3
-    env = os.environ.copy()
-    env["MATHDRAW_SOCKET"] = str(sock_path)
-    watch_proc = subprocess.Popen(
-        [sys.executable, str(CLI_PATH), str(src), "--watch", "--poll-ms", "80", "--debounce-ms", "80", "-o", str(out_pdf)],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    try:
-        time.sleep(1.5)
-        src.write_text(bad_v2, encoding="utf-8")
-        time.sleep(1.2)
-        if hashlib.sha256(out_pdf.read_bytes()).hexdigest() != sha_v1:
-            raise AssertionError("Watch mode corrupted last good PDF on syntax error!")
-        src.write_text(good_v3, encoding="utf-8")
-        deadline = time.time() + 12.0
-        recovered = False
-        while time.time() < deadline:
-            if out_pdf.exists() and hashlib.sha256(out_pdf.read_bytes()).hexdigest() != sha_v1:
-                recovered = True
-                break
-            time.sleep(0.15)
-        if not recovered:
-            raise AssertionError("Watch mode did not recover and publish V3 after syntax fix!")
-    finally:
-        watch_proc.terminate()
+    version = 'module Bar.Helpers where\ntitle :: String\ntitle = "Version one"\n'
+    helper.write_text(version)
+    src.write_text(good)
+    run_cli_figure(sock_path, src, out_pdf)
+    svg = out_pdf.with_suffix(".svg")
+    verify_pdf_svg(out_pdf, svg, "space_path_single")
+    tracked = cli.watch_dependencies(src, REPO_ROOT, LAB_ROOT, {src})
+    if tracked != {src, helper}:
+        raise AssertionError(f"Unexpected set of local module dependencies: {tracked}")
+    digest = hashlib.sha256(svg.read_bytes()).digest()
+    env = dict(os.environ, MATHDRAW_SOCKET=str(sock_path))
+    cmd = [sys.executable, str(CLI_PATH), str(src), "--watch", "--both", "-o", str(out_pdf)]
+    log = tmp_dir / "watch.log"
+    with log.open("w") as report:
+        proc = subprocess.Popen(cmd, env=env, stdout=report, stderr=report, text=True)
         try:
-            watch_proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            watch_proc.kill()
-    print("  PASS: Space-in-path render + live --watch error preservation & recovery passed.")
+            wait_for_log(proc, log, "[watch] published")
+            helper.write_text("module Bar.Helpers where\ntitle = (")
+            wait_for_log(proc, log, "[watch] build/render failed")
+            if hashlib.sha256(svg.read_bytes()).digest() != digest:
+                raise AssertionError("Invalid helper changed the existing output")
+            helper.write_text(version.replace("one", "three"))
+            wait_for_change(svg, digest)
+            verify_pdf_svg(out_pdf, svg, "nested_edit_recovery")
+        finally:
+            cli.stop_process(proc)
 
 
-def run_smoke():
-    check_static_hygiene()
-    sock = Path(f"/tmp/mathdraw-lab-smoke-{os.getpid()}.sock")
-    daemon = start_test_daemon(sock)
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mathdraw_lab_smoke_"))
-    try:
-        run_labspec(sock)
-        print("[Smoke] Rendering smoke figures 01, 02, 02b, 03, 04 (PDF + SVG)...")
-        jobs = [
-            ("01_multi_panel_gaussian", LAB_ROOT / "demos" / "MultiPanelGaussian.hs", "figure"),
-            ("02_quick_plot_2d", LAB_ROOT / "demos" / "QuickPlot2D.hs", "figure"),
-            ("03_discontinuous_plot", LAB_ROOT / "demos" / "DiscontinuousPlot.hs", "figure"),
-            ("04_helix_section_3d", LAB_ROOT / "demos" / "HelixSection3D.hs", "figure"),
-        ]
-        for name, hs, tgt in jobs:
-            pdf = tmp_dir / f"{name}.pdf"
-            run_cli_figure(sock, hs, pdf, tgt)
-            verify_pdf_svg(pdf, pdf.with_suffix(".svg"), name)
-        run_negative_cli_tests(sock, tmp_dir)
-        print("SMOKE CHECK PASSED.")
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        daemon.terminate()
-        try:
-            daemon.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            daemon.kill()
-        if sock.exists():
-            sock.unlink()
+def wait_for_log(proc, log, message):
+    deadline = time.monotonic() + 20
+    while proc.poll() is None and time.monotonic() < deadline:
+        if message in log.read_text():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Missing {message}\n{log.read_text()}")
 
 
 def review_jobs():
@@ -349,69 +441,39 @@ def review_jobs():
     ]
 
 
-def run_all():
+def check_builds(tmp_dir):
+    ghc = cli.compiler(REPO_ROOT, LAB_ROOT)
+    check_package_visibility(ghc, tmp_dir)
+    check_manual_examples(ghc, tmp_dir)
+    for sb_name, sb_file in [("ExperimentA", "ExperimentA.hs"), ("ExperimentB", "ExperimentB.hs")]:
+        build_dir = tmp_dir / f"sb_{sb_name}"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            *ghc, "--make", "-no-link", "-O0", "-Wall", "-Werror", "-package", "directory",
+            "-i" + str(LAB_ROOT / "sandbox"), "-outputdir", str(build_dir), str(LAB_ROOT / "sandbox" / sb_file),
+        ]
+        subprocess.run(cmd, cwd=LAB_ROOT, check=True)
+        print(f"  PASS: {sb_name} compiled cleanly with -Wall -Werror.")
+
+
+def run_checks(full):
     check_static_hygiene()
-    sock = Path(f"/tmp/mathdraw-lab-all-{os.getpid()}.sock")
-    daemon = start_test_daemon(sock)
-    tmp_dir = Path(tempfile.mkdtemp(prefix="mathdraw_lab_all_"))
-    try:
+    jobs = review_jobs()
+    if not full:
+        jobs = jobs[:4]
+    with tempfile.TemporaryDirectory(prefix="mathdraw_lab_") as tmp, cli.private_daemon(REPO_ROOT) as (sock, _):
+        tmp_dir = Path(tmp)
         run_labspec(sock)
-        print("[All 16 Works] Rendering all 16 works + variants + style replications + experiments...")
-        jobs = review_jobs()
+        print(f"Rendering {len(jobs)} PDF and SVG pairs")
         for name, hs, tgt in jobs:
             pdf = tmp_dir / f"{name}.pdf"
             run_cli_figure(sock, hs, pdf, tgt)
             verify_pdf_svg(pdf, pdf.with_suffix(".svg"), name)
-
-        print("[Experiments] Verifying competing Experiment A (RecipeAst) & Experiment B (StyleFunc)...")
-        cli = load_cli_module()
-        use_cabal = shutil.which("cabal") is not None
-        if use_cabal:
-            cli.ensure_cabal_lib_built(REPO_ROOT, LAB_ROOT)
-        else:
-            db_dir = cli.ensure_ghc_pkg_db(REPO_ROOT, LAB_ROOT)
-        for sb_name, sb_file in [("ExperimentA", "ExperimentA.hs"), ("ExperimentB", "ExperimentB.hs")]:
-            build_dir = tmp_dir / f"sb_{sb_name}"
-            build_dir.mkdir(parents=True, exist_ok=True)
-            if use_cabal:
-                cmd = [
-                    "cabal", "exec", "--", "ghc", "--make", "-no-link", "-O0", "-Wall", "-Werror",
-                    "-package", "mathdraw",
-                    "-package", "mathdraw-lab",
-                    "-package", "directory",
-                    "-i" + str(LAB_ROOT / "sandbox"),
-                    "-odir", str(build_dir),
-                    "-hidir", str(build_dir),
-                    str(LAB_ROOT / "sandbox" / sb_file),
-                ]
-                run_cwd = str(LAB_ROOT)
-            else:
-                cmd = [
-                    "ghc", "--make", "-no-link", "-O0", "-Wall", "-Werror",
-                    "-package-db", str(db_dir / "package.db"),
-                    "-package", "mathdraw-0.1.0.0",
-                    "-package", "mathdraw-lab-0.1.0.0",
-                    "-i" + str(LAB_ROOT / "sandbox"),
-                    "-odir", str(build_dir),
-                    "-hidir", str(build_dir),
-                    str(LAB_ROOT / "sandbox" / sb_file),
-                ]
-                run_cwd = str(REPO_ROOT)
-            subprocess.run(cmd, cwd=run_cwd, check=True)
-            print(f"  PASS: {sb_name} compiled cleanly with -Wall -Werror.")
-
         run_negative_cli_tests(sock, tmp_dir)
-        run_space_path_and_watch_test(sock, tmp_dir)
-        print("ALL CHECKS PASSED (16 works + variants + experiments + negatives + space-path + watch).")
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        daemon.terminate()
-        try:
-            daemon.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            daemon.kill()
-        if sock.exists():
-            sock.unlink()
+        if full:
+            check_builds(tmp_dir)
+            run_space_path_and_watch_test(sock, tmp_dir)
+    print(f"All requested Lab checks passed ({len(jobs)} figure pairs).")
 
 
 def run_bench():
@@ -431,13 +493,11 @@ def run_bench():
 def main():
     parser = argparse.ArgumentParser(description="MathDraw Lab verification harness")
     parser.add_argument("--smoke", action="store_true", help="Fast smoke verification")
-    parser.add_argument("--all", action="store_true", help="Full 16-work + negative + watch verification")
+    parser.add_argument("--all", action="store_true", help="All registered figures, API, negative tests and watch verification")
     parser.add_argument("--bench", action="store_true", help="Run benchmark suite (Exp A, Watch, 300-frame Anim)")
     args = parser.parse_args()
-    if args.smoke:
-        run_smoke()
-    elif args.all:
-        run_all()
+    if args.smoke or args.all:
+        run_checks(args.all)
     elif args.bench:
         run_bench()
     else:

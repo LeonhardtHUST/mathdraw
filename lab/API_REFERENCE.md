@@ -1,22 +1,15 @@
 # MathDraw Lab 接口使用手册
 
-`mathdraw-lab` 是构建在 `MathDraw.Core` 之上的高阶数学绘图库。本手册按模块整理所有公开接口、核心类型与典型用法，所有签名均以 `lab/src/MathDraw/Lab/` 当前源码为准。
+`mathdraw-lab` 基于 `MathDraw.Core` 构建。模块声明位于 [mathdraw-lab.cabal](mathdraw-lab.cabal)，源码位于 [src/MathDraw/Lab](src/MathDraw/Lab)。在仓库根目录运行 `python3 -B lab/scripts/check_lab.py --all` 可以核对公开模块、手册覆盖、数值反例、证明状态和出图结果。
 
 ## 导入约定
 
-绝大多数日常脚本只需导入总入口模块即可：
-
 ```haskell
 import MathDraw.Lab
+import qualified MathDraw.Core as C
 ```
 
-`MathDraw.Lab` 自动 re-export 以下 **13 个模块**：`Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`。
-
-另外 **2 个专项模块** 按需显式导入：
-- `MathDraw.Lab.Formula`（多后端公式渲染与实时 TeX 会话）
-- `MathDraw.Lab.Runner`（批处理导出、并行动画渲染与 CLI 驱动）
-
-内部算法模块（`MathDraw.Lab.Internal.*`：`Diagnostic`、`Plot2D`、`Mat4`、`Eval3D`、`GeoSolver`、`WuProver`、`LabelPlacer`）仅供库内部使用，不对外暴露。
+包共公开 17 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 14 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation` 和 `DiffusionCurves`。公式会话和批量导出分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
 
 ---
 
@@ -30,7 +23,7 @@ import MathDraw.Lab
 | 资源作用域 | `panelScope :: Figure -> Figure` | 为单个子图隔离临时资源生命周期。 |
 | 颜色与描边 | `rgb`、`rgba`、`strokeOf`、`dashedStroke` | 构造颜色（`[0, 1]` 分量）以及实线/虚线 `C.StrokeStyle`。 |
 | 内置调色板 | `inkBlack`、`slateGray`、`gridGray`、`axisGray`、`steelBlue`、`crimsonRed`、`forestGreen`、`warmAmber`、`paperWhite` | 开箱即用的出版级基础色。 |
-| 诊断辅助 | `callerLocation`、`labError` | 附带 `HasCallStack` 源码位置的错误报告。 |
+| 诊断辅助 | `callerLocation`、`labError`、`labResult` | `labResult :: (HasCallStack, Show e) => Either e a -> C.Draw a` 将纯计算错误连同调用位置交给绘图会话。 |
 
 ---
 
@@ -63,20 +56,22 @@ import MathDraw.Lab
 
 ## 4. `MathDraw.Lab.Theme` — 两层出版级视觉主题
 
+`AxisLayout`、`ArrowPlacement`、`TickPlacement`、`GridStyle`、`TickBackground` 和 `LegendMode` 分别描述轴位置、箭头、刻度、网格、刻度底色和图例。
+
 将**全局图形语法**（`FigureTheme`）与**二维坐标壳层**（`PlotChrome`）解耦，均支持 `<>` 组合覆盖。
 
-### Layer 1：全局图形语法（`FigureTheme`）
+### 全局图形语法（`FigureTheme`）
 - **线宽阶梯**：`StrokeScale` 及三套预设 `tikzStrokeScale`、`monographStrokeScale`、`scientificStrokeScale`。
 - **调色与排版**：`FigurePalette`、`TypographyMode`（`TypoTeXMath` / `TypoSans`）、`ArrowTip`、`figureAccent :: FigureTheme -> Int -> C.Color`、`figureMonographDash :: Int -> [Double]`。
 
-### Layer 2：可组合坐标壳层（`PlotChrome`）
+### 可组合坐标壳层（`PlotChrome`）
 使用 `emptyChrome` 为起点，用 `<>` 任意拼装：
 - **坐标轴布局**：`axesOrigin`（原点十字轴）、`axesBoxed`（四边框）、`axesHalfOpen`（左/下开放轴）。
 - **箭头与刻度**：`arrowsNone` / `arrowsPositive` / `arrowsBoth`、`ticksStraddle` / `ticksOutside`、`axisOvershoot`、`tickHalfLength`。
 - **网格、刻度底纹与图例**：`gridOff` / `gridMajor`、`tickBgTransparent` / `tickBgHalo`、`legendOff` / `legendBox`。
 - **解析**：`resolvePlotChrome :: PlotChrome -> PlotChrome -> ResolvedPlotChrome`。
 
-### Layer 3：开箱即用出版预设（`PlotTheme`）
+### 开箱即用出版预设（`PlotTheme`）
 - `themeTextbook`：教材风格（原点轴、stealth 箭头、透明刻度底纹、TeX 数学字体）。
 - `themeMonograph`：黑白印刷专著风格（单色墨黑 + 自动虚线层级区分多曲线）。
 - `themeScientific`：科研论文风格（四边框、无衬线、主网格、图例盒）。
@@ -84,6 +79,8 @@ import MathDraw.Lab
 ---
 
 ## 5. `MathDraw.Lab.Calculus` — 二维微积分与函数绘图
+
+`CurveSpec` 描述单条曲线。自动纵轴从有限样本估计，采样会在已声明的断点旁留出空间。仅靠离散取样无法判定函数连续性，已知奇点应通过 `withDiscontinuities` 标明。没有可用曲线或取值范围无效时，`render2d` 报错。
 
 典型流水线：`plot f (a, b) |> addCurveAuto ... |> withPlotTheme themeTextbook |> render2d`。
 
@@ -103,18 +100,31 @@ import MathDraw.Lab
 
 ### 纯几何构造
 - **向量与变换**：`dist2`、`midpoint2`、`lerp2`、`unit2`、`perp2`、`projectOntoLine`、`reflectOverLine`、`parallelThrough`、`squareFromEdge`。
-- **交点计算**：`interLL`（两直线）、`interLC`（直线与圆双交点）、`interLCNextTo`（距参考点更近的交点）、`interLCOther`（排除已知交点取另一交点）。
-- **圆反演与双曲几何**：`invertPoint`、`invertCircle`、`poincareGeodesic`（庞加莱单位圆盘正交测地弧）。
+- `interLL a b p q` 返回 `Either ConstructionError C.Pt2`，区分退化、平行和重合。`unit2`、`projectOntoLine`、`reflectOverLine` 也会拒绝零长度方向。
+- `interLC a b center radius` 返回 `Either ConstructionError CircleHit`。无交点返回 `Left NoIntersection`，相切为 `Right (Tangent p)`，双交为按直线方向排列的 `Right (Secant p q)`。`chordEnds` 和 `euLineInCircle` 要求两个不同交点。`interLCNextTo`、`interLCOther` 分别取离参考点较近、较远的交点，后者拒绝切线。
+- `invertPoint` 在反演中心报 `InversionPole`。`invertCircle` 对过反演中心的圆报 `LineImage`。`poincareGeodesic` 接受单位开圆盘内的两个不同点，返回 `Either ConstructionError Geodesic`，结果为 `Diameter` 或 `OrthogonalCircle center radius`。
+- `Triangle` 是三个二维点的元组。依赖非退化三角形的中心和圆构造返回 `Either ConstructionError a`。`centroid` 与 `medialTriangle` 只做仿射计算。判别式和行列式按传入浮点值的精确有理数计算。根式与输出点仍是浮点近似，双交点舍入后重合时返回 `UnrepresentableResult`。
+
+```haskell
+chord = interLC (-2,0) (2,0) (0,0) 1 >>= chordEnds
+drawing = do
+  (a,b) <- labResult chord
+  let scene = euclidScene (ptFigure themeTextbook) (-2,2,-2,2)
+                (C.Viewport 160 160) [euSegment inkBlack 1 a b]
+  renderEuclid scene
+```
+
 - **三角形心与特殊三角形**：`centroid`、`circumcenter`、`orthocenter`、`eulerCenter`、`incenter`、`lemoinePoint`、`excenters`、`spiekerCenter`、`medialTriangle`、`incentralTriangle`、`symmedianTriangle`、`ninePointCircle`、`excircle`。
 
 ### 主题化作图原语与自动标签避让
-- **场景构建与渲染**：`euclidScene th bounds viewport items` + `renderEuclid`。
+- **场景构建与渲染**：`euclidScene th bounds viewport items` 将一组 `EuclidItem` 组成 `EuclidScene`，由 `renderEuclid` 输出。
 - **图形原语**：`euSegment`、`euDashed`、`euPolygon`、`euFillPolygon`、`euFillEvenOdd`、`euCircle`、`euFillCircle`、`euSemicircle`、`euLineInCircle`、`euPoincarePoly`。
 - **圆内外裁切**：`euClipCircleIn`、`euClipCircleOut`（基于 `OverlayGroup` 精确裁切子图元）。
 - **记号与点**：`euPoint`、`euHollowPoint`、`euRightAngle`、`euSegmentMark`。
 - **标签排版**：
   - 手动方位：`euLabel`（配合 `LabelPos` 8 方位）、`euCenterLabel`。
-  - **全自动避让**：`euAutoLabel :: Double -> C.Color -> C.Pt2 -> String -> EuclidItem` 与 `euAutoLabels :: Double -> C.Color -> [(C.Pt2, String)] -> [EuclidItem]`——直接读取真实 LaTeX 包围盒，自动感知全图所有点、线段、圆周与边界，经 3 环 16 方位模拟退火实现密集标签零遮挡（必要时自动补细灰引线）。
+  - `euAutoLabel`、`euAutoLabels` 按实际文字包围盒排布，每个圆形裁剪组在自身作用域内排版，组内文字也受该组裁剪。避让属于有限次搜索，拥挤时仍可能重叠。
+- `euFillEvenOdd` 接受至少三点的多边形、圆和半圆边界。传入线段、标签等不支持的子项会报 `LAB_EVEN_ODD`。
 
 ---
 
@@ -130,8 +140,34 @@ import MathDraw.Lab
 | 声明式约束（`Constraint`） | `CFixPoint`、`CFixCircle`、`CFixCircleCenter`、`CFixScalar`、`CDistEq`、`CEqualDist`、`CRatioEq`、`CMidpoint`、`CCollinear`、`CParallel`、`CPerpendicular`、`CConcyclic`、`CAngleEq`、`CAngleVal`、`CConvex`、`CCongruentTri`、`CSimilarTri`、`COnCircle`、`CTangentLineSigned`、`CTangentExt`、`CTangentInt`、`CInDisk`、`CInTriangle`、`COnSegment`、`CEqualExpr`、`CPositiveRadius`、`CPositiveArea`、`CDistMin` | 覆盖相切、共线、共圆、角度、全等、相似、凸性、区域内点与符号表达式相等。 |
 | 数值求解与随机采样 | `defaultSolveConfig`、`solveScene`、`randomInstance`、`randomInstances`、`solvedPoint`、`solvedCircle`、`solvedScalar` | 多起点 LM 阻尼最小二乘求解与随机实例批量生成。 |
 | 符号量求值与断言校验 | `GeoExpr`（`ExprDist`、`ExprAngle`、`ExprArea`、`ExprRadius` 及四则运算）、`geometricSolveValue`、`geometricSolveValues`、`GeoPredicate`、`geometricTest`、`TestOutcome` | 对应 `GeometricSolveValues` 与 `GeometricTest`。 |
-| 自动发现 + 吴方法证明 | `findGeometricConjectures`、`formatConjecture`、`provePredicate`、`proveConjecture`、`findAndProveConjectures`、`ProofResult`、`ProvedConjecture`、`isProved` | 先跨多组随机实例自动筛出恒成立猜想，再用吴方法（Ritt–Wu 三角化 + 精确伪余）给出严格代数证明及非退化前提。 |
+| 自动发现 + 吴方法证明 | `findGeometricConjectures`、`formatConjecture`、`provePredicate`、`proveConjecture`、`findAndProveConjectures`、`ProofResult`、`ProvedConjecture`、`isProved` | 数值样本只筛选 `Conjecture`，`ConjectureKind` 指明待证关系。证明器独立检查代数蕴含。 |
 | 内置著名定理场景 | `sceneMalfatti`、`sceneVarignon`、`sceneEulerLine`、`sceneSimsonLine` | 开箱即用的经典定理声明式场景。 |
+
+### 数值解、候选命题和证明
+
+`addConstraint` 和 `addConstraints` 在场景上累积条件。变量句柄记录创建时的声明前缀，包括类型、名称、初值和采样范围。派生场景可以使用该前缀的句柄。声明前缀完全相同的纯值等价。重名、越界、声明不匹配及非有限值均在计算前检查。
+
+`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` 使用对偶数计算雅可比矩阵。默认最多迭代 160 次、重启 8 次、扰动幅度 0.35、最大绝对残差容限 `1e-10`。求解结果公开 `srValues`、`srMaxResidual`、`srIterations`、`srRestartUsed`。`solvedPoint`、`solvedCircle`、`solvedScalar`、`geometricSolveValue`、`geometricSolveValues` 都返回 `Either String a`。半径不得为负。`CPositiveRadius` 要求正半径。`CInTriangle` 和 `CConvex` 接受任一绕向。`CPositiveArea` 要求有向面积为正，指定下界作用于两倍有向面积。相切要求正半径，圆与圆的圆心必须不同。`CTangentInt outer inner` 的外圆半径大于内圆。`CTangentLineSigned` 的方向参数为 +1 或 −1。`geometricTest` 只报告给定样本是否满足指定容差。
+
+`provePredicate` 和 `proveConjecture` 返回 `ProofResult`。有限 `Double` 先用 `toRational` 按二进制实际值精确提升，之后才平方、通分和消元。多项式系数与指数使用任意精度 `Integer`。例如输入 `0.1 :: Double` 代表 `3602879701896397/36028797018963968`。传入前已舍入的十进制或大整数无法还原。随机样本、近似解和容差不参与证明。
+
+| 返回值 | 可以据此得出的结论 |
+| --- | --- |
+| `ProofProved` | 假设蕴含目标等式，所需非零条件均已消解。仅此时 `isProved` 返回 `True`。 |
+| `ProofConditional` | 精确伪余为零，仍需 `prNonDegeneracy` 中的非零条件。`prSummary` 给出坐标约定与条件。 |
+| `ProofUnproved` | 目标或假设不受支持、输入无效、发现矛盾或退化、超出计算预算、余式非零等。不能据此断言命题为假。 |
+
+后两种结果的 `prSummary` 以 `MathDraw Lab Prover can not prove it now.` 开头。证明只说明在满足假设的构型上成立，不保证构型存在。平行、垂直分别指向量行列式、点积为零。共圆要求四点不同且前三点不共线。距离等式可以平方为必要条件，忽略不等式会扩大待检构型集合。角度等不支持的等式会明确报告。证明器按 2,500 项限制三角化与伪除过程，并检查中间乘积规模。
+
+```haskell
+demoProof :: IO ()
+demoProof = do
+  let (scene,_,(a,b,c,d)) = sceneVarignon
+      proof = provePredicate scene (PredEqualDist a b c d)
+  putStrLn (prSummary proof)
+```
+
+[几何场景示例](demos/GeometricSceneShowcase.hs) 分开显示 Varignon 中点向量关系的证明结果、面积比近似值及 Simson 线的条件结论。
 
 ---
 
@@ -146,6 +182,8 @@ import MathDraw.Lab
 
 ## 9. `MathDraw.Lab.VectorFields` — 向量场、流线与等高线
 
+`IntegrateSpec` 配置积分。`Streamline` 与 `StopReason` 描述轨迹和停止原因。`ArrowSample`、`ContourSegment` 分别保存箭头及等值线段。鞍点格使用四角相对等值的双线性判别式，恰好穿过鞍点时保留两条交线。
+
 | 分类 | 接口 | 说明 |
 | :--- | :--- | :--- |
 | 数值计算 | `defaultIntegrateSpec`、`integrateRK4Dir`、`integrateStreamline`、`sampleVectorGrid`、`marchingSquares`、`finiteDiffGrad`、`colorRamp` | RK4 双向流线积分、规则网格向量采样、Marching Squares 等高线提取与有限差分梯度。 |
@@ -155,6 +193,8 @@ import MathDraw.Lab
 ---
 
 ## 10. `MathDraw.Lab.Geometry` — 三维建模、布尔运算与剖分渲染
+
+`Shape3D` 表示形体计算，`Item3D` 用于组合场景，`SplitSection` 描述剖分及截面。
 
 | 分类 | 接口 | 说明 |
 | :--- | :--- | :--- |
@@ -170,8 +210,15 @@ import MathDraw.Lab
 ## 11. `MathDraw.Lab.Surfaces` — 参数曲面与隐式标量场
 
 - **参数曲面与微分几何**：`paramSurfaceDual`（基于对偶数自动微分计算精确法向量）、`surfacePointNormal`、`tangentPlanePatch`。
-- **隐式场与布尔平滑**：`implicitCutter`、`sampleField3D`、`blendField3D`、`smin`（多项式平滑最小值）。
-- **相机拟合**：`fitOrthoCamera`（按包围盒自动计算正交相机参数）。
+- `implicitCutter` 创建隐式切割体，`smin` 计算平滑最小值。
+- `Field3D` 绑定 `C.Field3Spec` 与按 x 最快、其次 y、最后 z 排列的双精度小端采样。`field3FromBytes` 或 `sampleField3D` 返回 `Either String Field3D`。每轴至少两点，坐标跨度必须有限且为正，总数据最多 128 MiB，样本必须有限。`blendField3D` 要求维度和空间边界相同。用 `field3Spec` 和 `field3Bytes` 传给 Core。
+- `fitOrthoCamera margin viewport camera scenes` 在相机平面内平移眼点和目标，用所有场景的墨迹范围校正正交半高。边距以 pt 计。若有物体在相机背后则退后重测，无法满足边距时报告 `LAB_CAMERA`。
+
+```haskell
+sphereField spec = do
+  field <- labResult (sampleField3D spec (\(x,y,z) -> x*x + y*y + z*z - 1))
+  C.meshFromField3D (field3Spec field) 0 C.FieldOpen (field3Bytes field)
+```
 
 ---
 
@@ -190,16 +237,39 @@ import MathDraw.Lab
 
 ---
 
-## 14. `MathDraw.Lab.Formula` — 多后端公式排版（需显式导入）
+## 14. `MathDraw.Lab.DiffusionCurves` — 扩散画布、丝带与流场
 
-- **快速渲染**：`latex`、`typst`、`liftSimple`。
-- **实时 TeX 会话与回放**：`TeXConfig`、`TeXSession`、`withTeXSession`、`realtimeTeX`、`fromRecording`。
-- **格式转换**：`Formula`、`FormulaMetrics`、`FormulaItem`、`FormulaError`、`formulaToOverlay`、`formulaToBox`、`formulaToPaths`。
+| 用途 | 接口及单位 |
+| --- | --- |
+| 路径与颜色 | `sampleCubicBezier`、`sampleBezierSpline` 产生折线。`DiffusionCurve` 按累计弧长插值两侧的 `ColorStop` 和 `BlurStop`。参数在 [0,1] 且严格递增，`RGB` 各通道在 [0,1]，模糊标准差为非负域长度。`evalColorStops`、`evalBlurStops` 分别计算颜色和标准差。 |
+| 画布 | `defaultDiffusionCanvasSpec :: DiffusionCanvasSpec` 默认 136×96，240 次迭代。`buildDiffusionCanvasScene` 生成场景，`renderDiffusionCanvas` 输出图形。 |
+| 丝带 | `DiffusionRibbonSpec` 给定上下边界、颜色和高度函数。`buildDiffusionRibbonScene` 在参数方形内做 80 次调和插值迭代。`renderDiffusionRibbon` 绘制丝带，丝线延伸到末列。 |
+| 涡流 | `VortexSpec` 定义高斯涡量。`defaultFlowVeilSpec :: FlowVeilSpec` 默认 128×96，300 次流函数迭代。`buildFlowVeilNodes (x,y,w,h) spec` 返回 `Either String [C.OverlayNode]`，目标矩形单位为 pt。`renderFlowVeil` 输出完整图形。 |
+
+三种计算共用按两个方向实际步长加权的红黑超松弛迭代。迭代结果属于数值近似。网格每轴至少两点，范围、步长和输入必须有效。`dcsBudgetBytes`、`drsBudgetBytes`、`fvsBudgetBytes` 分别指定各自的网格工作预算。`defaultGridBudget` 为 256 MiB。分配前以 `Integer` 计算画布每格 512 字节、丝带 256 字节、流场 64 字节，并计入相应的丝线或轨迹坐标。嵌入流场的颜色画布使用自身预算和分辨率。预算不覆盖运行时堆开销、导出器或完整进程的驻留内存。
+
+```haskell
+figure :: Figure
+figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
+  [DiffusionCurve [(-1,0),(1,0)] [ColorStop 0 (1,0,0)] [ColorStop 0 (0,0,1)] []]
+```
 
 ---
 
-## 15. `MathDraw.Lab.Runner` — 导出与 CLI 驱动（需显式导入）
+## 15. `MathDraw.Lab.Formula` — 公式排版与会话
+
+`SimpleRenderer` 封装 `latex`、`typst` 的同步绘图。`liftSimple` 将它们提升为 `FormulaRenderer`。`Formula`、`FormulaMetrics`、`FormulaItem` 保存布局和内容。`formulaToOverlay`、`formulaToBox`、`formulaToPaths` 转换输出。
+
+`withTeXSession` 根据 `TeXConfig` 管理 `TeXSession`。`realtimeTeX` 每次交换一行输入和一个应答。已开始的交换被取消或遇到 I/O 错误时，会话关闭，后续请求返回 `FormulaError`。`fromRecording` 读取已记录的完整结果。
+
+---
+
+## 16. `MathDraw.Lab.Runner` — 导出与 CLI 驱动（需显式导入）
 
 - **环境探测**：`daemonSocketFromEnv`、`mathdrawBinFromEnv`、`defaultMdvaSpec`。
 - **单图导出**：`exportFigure`、`exportFigureBoth`、`runFigure`。
 - **动画导出（串行 / 并行）**：`wrapMdvaHtml`、`exportAnimMdva`、`exportAnimMdvaPar`、`exportAnimMdvaParWith`、`exportAnimHtml`、`exportAnimHtmlPar`、`exportAnimHtmlParWith`、`runAnimHtml`、`runAnimHtmlPar`、`runAnimHtmlParWith`。
+
+`exportFigure` 按扩展名选择格式，大小写均可。`exportFigureBoth` 共享一次绘图会话。CLI 的 `--both` 先校验两个临时文件和目标路径，再逐个改名，第二次改名失败时恢复首次改名之前的文件状态。两个独立路径无法保证同时可见或断电时跨文件原子性。
+
+串行与并行动画共用帧分配、作用域释放和结束流程。取消或异常时先停止并等待工作线程退出，再中止动画。`--watch` 按 GHC 列出的本地模块依赖监视变动，语法错误时保留成功出版的文件。

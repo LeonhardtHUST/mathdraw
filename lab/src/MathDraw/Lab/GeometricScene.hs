@@ -31,7 +31,7 @@ module MathDraw.Lab.GeometricScene
     -- * Solving & RandomInstance Sampling
   , SolveConfig (..)
   , defaultSolveConfig
-  , SolvedScene (..)
+  , SolvedScene, srValues, srMaxResidual, srIterations, srRestartUsed
   , solveScene
   , randomInstance
   , randomInstances
@@ -64,192 +64,39 @@ module MathDraw.Lab.GeometricScene
   , sceneSimsonLine
   ) where
 
-import Data.List (minimumBy, nub, sortOn)
-import Data.Ord (comparing)
-import Data.Ratio (approxRational, denominator, numerator)
+import Data.Array (Array, (!), elems, listArray)
+import Data.List (nub, sortOn)
 import qualified MathDraw.Core as C
+import MathDraw.Lab.Internal.GeoModel
 import MathDraw.Lab.Internal.GeoSolver
-import MathDraw.Lab.Internal.WuProver
-
--- ============================================================================
--- Scene Variables, Symbolic Expressions & Declarative Constraints
--- ============================================================================
-
-newtype PtVar     = PtVar Int     deriving (Show, Eq, Ord)
-newtype CircVar   = CircVar Int   deriving (Show, Eq, Ord)
-newtype ScalarVar = ScalarVar Int deriving (Show, Eq, Ord)
-
-data GeoExpr
-  = ExprConst Double
-  | ExprScalar ScalarVar
-  | ExprDist PtVar PtVar
-  | ExprAngle PtVar PtVar PtVar
-  | ExprArea PtVar PtVar PtVar
-  | ExprRadius CircVar
-  | ExprAdd GeoExpr GeoExpr
-  | ExprSub GeoExpr GeoExpr
-  | ExprMul GeoExpr GeoExpr
-  | ExprDiv GeoExpr GeoExpr
-  deriving (Show, Eq)
-
-data Constraint
-  = CFixPoint PtVar C.Pt2
-  | CFixCircle CircVar C.Pt2 Double
-  | CFixCircleCenter CircVar C.Pt2
-  | CFixScalar ScalarVar Double
-  | CDistEq PtVar PtVar Double
-  | CEqualDist PtVar PtVar PtVar PtVar
-  | CRatioEq PtVar PtVar PtVar PtVar Double
-  | CMidpoint PtVar PtVar PtVar
-  | CCollinear PtVar PtVar PtVar
-  | CParallel PtVar PtVar PtVar PtVar
-  | CPerpendicular PtVar PtVar PtVar PtVar
-  | CConcyclic PtVar PtVar PtVar PtVar
-  | CAngleEq PtVar PtVar PtVar PtVar PtVar PtVar
-  | CAngleVal PtVar PtVar PtVar Double
-  | CConvex [PtVar] Double
-  | CCongruentTri (PtVar, PtVar, PtVar) (PtVar, PtVar, PtVar)
-  | CSimilarTri (PtVar, PtVar, PtVar) (PtVar, PtVar, PtVar)
-  | COnCircle PtVar CircVar
-  | CTangentLineSigned CircVar PtVar PtVar Double
-  | CTangentExt CircVar CircVar
-  | CTangentInt CircVar CircVar
-  | CInDisk PtVar CircVar Double
-  | CInTriangle PtVar PtVar PtVar PtVar Double
-  | COnSegment PtVar PtVar PtVar Double
-  | CEqualExpr GeoExpr GeoExpr
-  | CPositiveRadius CircVar Double
-  | CPositiveArea PtVar PtVar PtVar Double
-  | CDistMin PtVar PtVar Double
-  deriving (Show, Eq)
-
-data GeometricStep = GeometricStep
-  { gsName        :: String
-  , gsConstraints :: [Constraint]
-  } deriving (Show, Eq)
-
-data UnconstrainedParam
-  = UncPoint PtVar (Double, Double, Double, Double)
-  | UncScalar ScalarVar (Double, Double)
-  deriving (Show, Eq)
-
-data SceneSpec = SceneSpec
-  { ssNumScalars    :: Int
-  , ssInitHints     :: [(Int, Double)]
-  , ssConstraints   :: [Constraint]
-  , ssSteps         :: [GeometricStep]
-  , ssPointNames    :: [(String, PtVar)]
-  , ssCircleNames   :: [(String, CircVar)]
-  , ssUnconstrained :: [UnconstrainedParam]
-  } deriving (Show, Eq)
-
-type GeometricScene = SceneSpec
-
-emptyScene :: SceneSpec
-emptyScene = SceneSpec 0 [] [] [] [] [] []
-
-addFreePoint :: C.Pt2 -> SceneSpec -> (PtVar, SceneSpec)
-addFreePoint (x0, y0) sc =
-  let idx = ssNumScalars sc
-      sc' = sc { ssNumScalars = idx + 2
-               , ssInitHints  = ssInitHints sc ++ [(idx, x0), (idx + 1, y0)]
-               }
-  in (PtVar idx, sc')
-
-addFreePointNamed :: String -> C.Pt2 -> SceneSpec -> (PtVar, SceneSpec)
-addFreePointNamed nm pt sc =
-  let (pv, sc1) = addFreePoint pt sc
-  in (pv, sc1 { ssPointNames = ssPointNames sc1 ++ [(nm, pv)] })
-
-addFixedPoint :: C.Pt2 -> SceneSpec -> (PtVar, SceneSpec)
-addFixedPoint pt sc =
-  let (pv, sc1) = addFreePoint pt sc
-  in (pv, addConstraint (CFixPoint pv pt) sc1)
-
-addFixedPointNamed :: String -> C.Pt2 -> SceneSpec -> (PtVar, SceneSpec)
-addFixedPointNamed nm pt sc =
-  let (pv, sc1) = addFreePointNamed nm pt sc
-  in (pv, addConstraint (CFixPoint pv pt) sc1)
-
--- Declare an unconstrained point sampled inside (xmin, xmax, ymin, ymax) per RandomInstance.
-addUnconstrainedPoint :: String -> (Double, Double, Double, Double) -> SceneSpec -> (PtVar, SceneSpec)
-addUnconstrainedPoint nm box@(x0, x1, y0, y1) sc =
-  let midPt = (0.5 * (x0 + x1), 0.5 * (y0 + y1))
-      (pv, sc1) = addFreePointNamed nm midPt sc
-  in (pv, sc1 { ssUnconstrained = ssUnconstrained sc1 ++ [UncPoint pv box] })
-
-addFreeCircle :: C.Pt2 -> Double -> SceneSpec -> (CircVar, SceneSpec)
-addFreeCircle (cx0, cy0) r0 sc =
-  let idx = ssNumScalars sc
-      sc' = sc { ssNumScalars = idx + 3
-               , ssInitHints  = ssInitHints sc ++ [(idx, cx0), (idx + 1, cy0), (idx + 2, r0)]
-               }
-  in (CircVar idx, sc')
-
-addFreeCircleNamed :: String -> C.Pt2 -> Double -> SceneSpec -> (CircVar, SceneSpec)
-addFreeCircleNamed nm center r0 sc =
-  let (cv, sc1) = addFreeCircle center r0 sc
-  in (cv, sc1 { ssCircleNames = ssCircleNames sc1 ++ [(nm, cv)] })
-
-addFixedCircle :: C.Pt2 -> Double -> SceneSpec -> (CircVar, SceneSpec)
-addFixedCircle center rad sc =
-  let (cv, sc1) = addFreeCircle center rad sc
-  in (cv, addConstraint (CFixCircle cv center rad) sc1)
-
-addFreeScalar :: Double -> SceneSpec -> (ScalarVar, SceneSpec)
-addFreeScalar v0 sc =
-  let idx = ssNumScalars sc
-      sc' = sc { ssNumScalars = idx + 1
-               , ssInitHints  = ssInitHints sc ++ [(idx, v0)]
-               }
-  in (ScalarVar idx, sc')
-
-addUnconstrainedScalar :: String -> (Double, Double) -> SceneSpec -> (ScalarVar, SceneSpec)
-addUnconstrainedScalar _ rng@(lo, hi) sc =
-  let (sv, sc1) = addFreeScalar (0.5 * (lo + hi)) sc
-  in (sv, sc1 { ssUnconstrained = ssUnconstrained sc1 ++ [UncScalar sv rng] })
-
-addConstraint :: Constraint -> SceneSpec -> SceneSpec
-addConstraint c sc = sc { ssConstraints = ssConstraints sc ++ [c] }
-
-addConstraints :: [Constraint] -> SceneSpec -> SceneSpec
-addConstraints cs sc = sc { ssConstraints = ssConstraints sc ++ cs }
-
-addStep :: String -> [Constraint] -> SceneSpec -> SceneSpec
-addStep nm cs sc =
-  sc { ssConstraints = ssConstraints sc ++ cs
-     , ssSteps       = ssSteps sc ++ [GeometricStep nm cs]
-     }
-
-sceneSteps :: SceneSpec -> [GeometricStep]
-sceneSteps = ssSteps
-
-scenePointNames :: SceneSpec -> [(String, PtVar)]
-scenePointNames = ssPointNames
-
-sceneCircleNames :: SceneSpec -> [(String, CircVar)]
-sceneCircleNames = ssCircleNames
+import MathDraw.Lab.Internal.Numeric (finite)
+import MathDraw.Lab.Internal.GeoProof
 
 -- ============================================================================
 -- Dual-Number Expression & Constraint Evaluation
 -- ============================================================================
 
-getPt :: [Dual] -> PtVar -> (Dual, Dual)
-getPt xs (PtVar i) = (xs !! i, xs !! (i + 1))
+type Values = Array Int Dual
 
-getCirc :: [Dual] -> CircVar -> (Dual, Dual, Dual)
-getCirc xs (CircVar i) = (xs !! i, xs !! (i + 1), xs !! (i + 2))
+vector :: [a] -> Array Int a
+vector xs = listArray (0,length xs-1) xs
 
-getScalar :: [Dual] -> ScalarVar -> Dual
-getScalar xs (ScalarVar i) = xs !! i
+getPt :: Array Int a -> PtVar -> (a,a)
+getPt xs (PtVar k) = let i = slotIndex k in (xs ! i, xs ! (i+1))
 
-distDual :: [Dual] -> PtVar -> PtVar -> Dual
+getCirc :: Array Int a -> CircVar -> (a,a,a)
+getCirc xs (CircVar k) = let i = slotIndex k in (xs ! i, xs ! (i+1), xs ! (i+2))
+
+getScalar :: Array Int a -> ScalarVar -> a
+getScalar xs (ScalarVar k) = xs ! slotIndex k
+
+distDual :: Values -> PtVar -> PtVar -> Dual
 distDual xs p1 p2 =
   let (x1, y1) = getPt xs p1
       (x2, y2) = getPt xs p2
   in dHypot (x2 - x1) (y2 - y1)
 
-cosAngleDual :: [Dual] -> PtVar -> PtVar -> PtVar -> Dual
+cosAngleDual :: Values -> PtVar -> PtVar -> PtVar -> Dual
 cosAngleDual xs pA pV pB =
   let (xa, ya) = getPt xs pA
       (xv, yv) = getPt xs pV
@@ -259,11 +106,12 @@ cosAngleDual xs pA pV pB =
   in (ux * vx + uy * vy) / (dHypot ux uy * dHypot vx vy)
 
 dAcos :: Dual -> Dual
-dAcos (Dual a da) =
-  let c = max (-0.999999999) (min 0.999999999 a)
-  in Dual (acos c) (-da / sqrt (1.0 - c * c))
+dAcos v@(Dual a da)
+  | not (finite a && finite da) = v
+  | abs a >= 1 = dConst (acos (signum a))
+  | otherwise = Dual (acos a) (-da / sqrt (1 - a*a))
 
-evalExprDual :: [Dual] -> GeoExpr -> Dual
+evalExprDual :: Values -> GeoExpr -> Dual
 evalExprDual xs expr = case expr of
   ExprConst v       -> dConst v
   ExprScalar sv     -> getScalar xs sv
@@ -278,20 +126,24 @@ evalExprDual xs expr = case expr of
   ExprMul e1 e2     -> evalExprDual xs e1 * evalExprDual xs e2
   ExprDiv e1 e2     -> evalExprDual xs e1 / evalExprDual xs e2
 
-concyclicResidual :: [Dual] -> PtVar -> PtVar -> PtVar -> PtVar -> Dual
+-- The determinant and the squared mean of the squared distances are
+-- homogeneous of degree four. Rescale before forming either product.
+concyclicResidual :: Values -> PtVar -> PtVar -> PtVar -> PtVar -> Dual
 concyclicResidual xs p1 p2 p3 p4 =
   let (x1, y1) = getPt xs p1; (x2, y2) = getPt xs p2
       (x3, y3) = getPt xs p3; (x4, y4) = getPt xs p4
-      ax = x2 - x1; ay = y2 - y1; asq = ax * ax + ay * ay
-      bx = x3 - x1; by = y3 - y1; bsq = bx * bx + by * by
-      cx = x4 - x1; cy = y4 - y1; csq = cx * cx + cy * cy
+      extent = dConst (normInf [v | Dual v _ <- [x2-x1,y2-y1,x3-x1,y3-y1,x4-x1,y4-y1]])
+      row x y = let u = (x-x1)/extent; v = (y-y1)/extent in (u,v,u*u+v*v)
+      (ax,ay,asq) = row x2 y2
+      (bx,by,bsq) = row x3 y3
+      (cx,cy,csq) = row x4 y4
       det = ax * (by * csq - bsq * cy)
           - ay * (bx * csq - bsq * cx)
           + asq * (bx * cy - by * cx)
-      scale = (asq + bsq + csq) / dConst 3.0 + dConst 1.0e-6
+      scale = (asq + bsq + csq) / 3
   in det / (scale * scale)
 
-evalConstraint :: [Dual] -> Constraint -> [Dual]
+evalConstraint :: Values -> Constraint -> [Dual]
 evalConstraint xs con = case con of
   CFixPoint pv (tx, ty)         -> let (x, y) = getPt xs pv in [x - dConst tx, y - dConst ty]
   CFixCircle cv (tx, ty) tr     -> let (cx, cy, r) = getCirc xs cv in [cx - dConst tx, cy - dConst ty, r - dConst tr]
@@ -317,17 +169,7 @@ evalConstraint xs con = case con of
   CConcyclic p1 p2 p3 p4        -> [concyclicResidual xs p1 p2 p3 p4]
   CAngleEq a1 v1 b1 a2 v2 b2    -> [cosAngleDual xs a1 v1 b1 - cosAngleDual xs a2 v2 b2]
   CAngleVal a v b theta         -> [cosAngleDual xs a v b - dConst (cos theta)]
-  _                             -> evalGeomAndRegion xs con
-
-evalGeomAndRegion :: [Dual] -> Constraint -> [Dual]
-evalGeomAndRegion xs con = case con of
-  CConvex pts margin ->
-    let n = length pts
-        triples = [(pts !! i, pts !! ((i + 1) `mod` n), pts !! ((i + 2) `mod` n)) | i <- [0 .. n - 1]]
-        turn (a, b, c) =
-          let (x1, y1) = getPt xs a; (x2, y2) = getPt xs b; (x3, y3) = getPt xs c
-          in dHinge (dConst margin - ((x2 - x1) * (y3 - y2) - (y2 - y1) * (x3 - x2)))
-    in if n < 3 then [] else map turn triples
+  CConvex pts margin -> polygonResidual xs pts margin
   CCongruentTri (a1, b1, c1) (a2, b2, c2) ->
     [ distDual xs a1 b1 - distDual xs a2 b2
     , distDual xs b1 c1 - distDual xs b2 c2
@@ -353,15 +195,16 @@ evalGeomAndRegion xs con = case con of
     let (px, py) = getPt xs pv; (cx, cy, r) = getCirc xs cv
     in [dHinge (dHypot (px - cx) (py - cy) - (r - dConst margin))]
   CInTriangle pv a b c margin ->
-    let sideDist p1 p2 =
-          let (px, py) = getPt xs pv; (x1, y1) = getPt xs p1; (x2, y2) = getPt xs p2
-              dx = x2 - x1; dy = y2 - y1
-          in dHinge (dConst margin - (dx * (py - y1) - dy * (px - x1)) / dHypot dx dy)
+    let direction = signum (area2 xs a b c)
+        sideDist p1 p2 =
+          let (x1,y1) = getPt xs p1; (x2,y2) = getPt xs p2
+              dist = direction * area2 xs p1 p2 pv / dHypot (x2-x1) (y2-y1)
+          in dHinge (dConst margin - dist)
     in [sideDist a b, sideDist b c, sideDist c a]
   COnSegment pv a b margin ->
     let (px, py) = getPt xs pv; (x1, y1) = getPt xs a; (x2, y2) = getPt xs b
         dx = x2 - x1; dy = y2 - y1
-        len2 = dx * dx + dy * dy + dConst 1.0e-12
+        len2 = dx * dx + dy * dy
         t = ((px - x1) * dx + (py - y1) * dy) / len2
         col = (dx * (py - y1) - dy * (px - x1)) / dSqrt len2
     in [col, dHinge (dConst margin - t), dHinge (t - (dConst 1.0 - dConst margin))]
@@ -371,25 +214,71 @@ evalGeomAndRegion xs con = case con of
     let (x1, y1) = getPt xs p1; (x2, y2) = getPt xs p2; (x3, y3) = getPt xs p3
     in [dHinge (dConst minA - ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1)))]
   CDistMin p1 p2 minD           -> [dHinge (dConst minD - distDual xs p1 p2)]
-  _                             -> []
+
+area2 :: Values -> PtVar -> PtVar -> PtVar -> Dual
+area2 xs a b c =
+  let (x,y) = getPt xs a; (u,v) = getPt xs b; (p,q) = getPt xs c
+  in (u-x)*(q-y) - (v-y)*(p-x)
+
+-- A convex polygon lies in one consistently oriented half-plane of every
+-- boundary edge. Testing just consecutive turns also admits star polygons.
+polygonArea2 :: Values -> [PtVar] -> Dual
+polygonArea2 _ [] = 0
+polygonArea2 xs (a:rest) = sum (zipWith (area2 xs a) rest (drop 1 rest))
+
+polygonResidual :: Values -> [PtVar] -> Double -> [Dual]
+polygonResidual xs vs margin =
+  let edges = zip vs (drop 1 vs ++ take 1 vs)
+      direction = signum (polygonArea2 xs vs)
+  in [dHinge (dConst margin - direction * area2 xs a b p)
+     | (a,b) <- edges, p <- vs, p /= a, p /= b]
+
+-- Domain checks are independent of a user's residual tolerance.
+defined :: Values -> Constraint -> Bool
+defined xs con =
+  let pointAt p = let (Dual x _,Dual y _) = getPt xs p in (toRational x,toRational y)
+      orientation a b c =
+        let (x,y) = pointAt a; (u,v) = pointAt b; (p,q) = pointAt c
+        in (u-x)*(q-y) - (v-y)*(p-x)
+      proper a b c = orientation a b c /= 0
+      distinct ps = length (nub (map pointAt ps)) == length ps
+      circleAt c = let (Dual x _,Dual y _,Dual r _) = getCirc xs c in ((x,y),r)
+      radius = snd . circleAt
+      separate c d = fst (circleAt c) /= fst (circleAt d)
+  in case con of
+    CTangentInt c d -> separate c d && radius c > radius d && radius d > 0
+    CTangentExt c d -> separate c d && radius c > 0 && radius d > 0
+    CTangentLineSigned c a b _ -> radius c > 0 && pointAt a /= pointAt b
+    CPositiveRadius c _ -> radius c > 0
+    CPositiveArea a b c _ -> orientation a b c > 0
+    CInTriangle _ a b c _ -> proper a b c
+    CConvex ps _ -> let Dual area _ = polygonArea2 xs ps in distinct ps && finite area && area /= 0
+    CConcyclic a b c d -> distinct [a,b,c,d] && proper a b c
+    CCongruentTri (a,b,c) (d,e,f) -> proper a b c && proper d e f
+    CSimilarTri (a,b,c) (d,e,f) -> proper a b c && proper d e f
+    _ -> True
 
 evalResiduals :: [Constraint] -> [Double] -> [Double]
 evalResiduals cs xs =
-  let ds = map dConst xs
+  let ds = vector (map dConst xs)
   in [val | Dual val _ <- concatMap (evalConstraint ds) cs]
 
-evalResAndJacCols :: [Constraint] -> [Double] -> ([Double], [[Double]])
-evalResAndJacCols cs xs =
-  let n = length xs
-      evalCol j =
-        let ds = [Dual v (if i == j then 1.0 else 0.0) | (i, v) <- zip [0 :: Int ..] xs]
-        in concatMap (evalConstraint ds) cs
-      cols = [evalCol j | j <- [0 .. n - 1]]
-      res  = case cols of
-               []       -> []
-               (c0 : _) -> [v | Dual v _ <- c0]
-      jCols = [[dv | Dual _ dv <- col] | col <- cols]
-  in (res, jCols)
+jacobian :: [Constraint] -> [Double] -> [[Double]]
+jacobian cs xs =
+  let column j =
+        let ds = vector [Dual v (if i == j then 1 else 0) | (i,v) <- zip [0..] xs]
+        in [dv | Dual _ dv <- concatMap (evalConstraint ds) cs]
+  in map column [0..length xs-1]
+
+checkedResidual :: Scope -> [Constraint] -> [Double] -> Either String Double
+checkedResidual scope cs xs = do
+  let ds = vector (map dConst xs)
+      err = normInf (evalResiduals cs xs)
+      radii = [r | Declaration i Circle _ _ _ <- scope, let Dual r _ = ds ! (i+2)]
+  finiteValues (err:xs)
+  if all (>=0) radii then pure () else Left "Negative circle radius"
+  if all (defined ds) cs then pure () else Left "Degenerate geometry"
+  pure err
 
 -- ============================================================================
 -- Multi-Start LM Solver & RandomInstance Sampling
@@ -411,32 +300,34 @@ defaultSolveConfig = SolveConfig
   }
 
 data SolvedScene = SolvedScene
-  { srValues      :: [Double]
+  { srScope       :: Scope
+  , srData        :: Array Int Double
   , srMaxResidual :: Double
   , srIterations  :: Int
   , srRestartUsed :: Int
-  } deriving (Show, Eq)
+  } deriving (Show,Eq)
 
-initialVector :: SceneSpec -> [Double]
-initialVector sc =
-  let lookupHint i = maybe 0.0 id (lookup i (ssInitHints sc))
-  in [lookupHint i | i <- [0 .. ssNumScalars sc - 1]]
+srValues :: SolvedScene -> [Double]
+srValues = elems . srData
 
 solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene
-solveScene cfg sc =
-  let x0 = initialVector sc
-      cs = ssConstraints sc
-      evR  = evalResiduals cs
-      evRJ = evalResAndJacCols cs
-      tryRestart k =
-        let xStart = jitterVec k (scJitter cfg) x0
-            (xSol, err, iters) = runLM evR evRJ (scMaxIter cfg) (scTol cfg) xStart
-        in SolvedScene xSol err iters k
-      attempts = [tryRestart k | k <- [0 .. max 0 (scRestarts cfg)]]
-      best = minimumBy (comparing srMaxResidual) attempts
-  in if srMaxResidual best <= max 1.0e-6 (scTol cfg * 100.0) && not (isNaN (srMaxResidual best))
-       then Right best
-       else Left ("GeometricScene solver did not converge (best residual = " ++ show (srMaxResidual best) ++ ")")
+solveScene cfg sc = do
+  validateScene sc
+  finiteValues [scTol cfg, scJitter cfg]
+  if scTol cfg < 0 || scJitter cfg < 0 || scMaxIter cfg < 0 || scRestarts cfg < 0
+    then Left "Invalid solver configuration"
+    else attempt 0
+  where
+    cs = ssConstraints sc
+    attempt k
+      | k > scRestarts cfg = Left "No finite, non-degenerate solution within the requested tolerance"
+      | otherwise =
+          let start = jitterVec k (scJitter cfg) (ssInitial sc)
+              result = runLM (evalResiduals cs) (jacobian cs) (scMaxIter cfg) (scTol cfg) start
+          in case result of
+            Just (xs,it) | Right err <- checkedResidual (ssScope sc) cs xs, err <= scTol cfg ->
+              Right (SolvedScene (ssScope sc) (vector xs) err it k)
+            _ -> attempt (k+1)
 
 -- Sample all UnconstrainedParameters deterministically from a seed and pin them.
 instantiateUnconstrained :: Int -> SceneSpec -> SceneSpec
@@ -456,9 +347,9 @@ instantiateUnconstrained seed sc =
 randomInstance :: Int -> SolveConfig -> SceneSpec -> Either String SolvedScene
 randomInstance seed cfg sc =
   let scInst = instantiateUnconstrained seed sc
-      xBase  = initialVector scInst
+      xBase  = ssInitial scInst
       x0     = jitterVec (seed + 1) (scJitter cfg * 0.5) xBase
-      scSeed = scInst { ssInitHints = zip [0 :: Int ..] x0 }
+      scSeed = scInst { ssInitial = x0 }
   in solveScene cfg scSeed
 
 randomInstances :: Int -> Int -> SolveConfig -> SceneSpec -> [SolvedScene]
@@ -470,48 +361,33 @@ randomInstances seed count cfg sc = take count (go seed (count * 8))
         Right sol -> sol : go (s + 17) (budget - 1)
         Left _    -> go (s + 17) (budget - 1)
 
-solvedPoint :: SolvedScene -> PtVar -> C.Pt2
-solvedPoint sol (PtVar i) = (srValues sol !! i, srValues sol !! (i + 1))
+solvedPoint :: SolvedScene -> PtVar -> Either String C.Pt2
+solvedPoint sol p@(PtVar key) =
+  validateSlot (srScope sol) key >> pure (getPt (srData sol) p)
 
-solvedCircle :: SolvedScene -> CircVar -> (C.Pt2, Double)
-solvedCircle sol (CircVar i) =
-  let vs = srValues sol
-  in ((vs !! i, vs !! (i + 1)), vs !! (i + 2))
+solvedCircle :: SolvedScene -> CircVar -> Either String (C.Pt2,Double)
+solvedCircle sol c@(CircVar key) = do
+  validateSlot (srScope sol) key
+  let (x,y,r) = getCirc (srData sol) c
+  pure ((x,y),r)
 
-solvedScalar :: SolvedScene -> ScalarVar -> Double
-solvedScalar sol (ScalarVar i) = srValues sol !! i
+solvedScalar :: SolvedScene -> ScalarVar -> Either String Double
+solvedScalar sol v@(ScalarVar key) =
+  validateSlot (srScope sol) key >> pure (getScalar (srData sol) v)
 
--- ============================================================================
--- GeometricSolveValues
--- ============================================================================
+geometricSolveValue :: SolvedScene -> GeoExpr -> Either String Double
+geometricSolveValue sol expr = do
+  validateExpr (srScope sol) expr
+  let Dual val _ = evalExprDual (fmap dConst (srData sol)) expr
+  finiteValues [val]
+  pure val
 
-geometricSolveValue :: SolvedScene -> GeoExpr -> Double
-geometricSolveValue sol expr =
-  let Dual val _ = evalExprDual (map dConst (srValues sol)) expr
-  in val
-
-geometricSolveValues :: SolvedScene -> [GeoExpr] -> [Double]
-geometricSolveValues sol = map (geometricSolveValue sol)
+geometricSolveValues :: SolvedScene -> [GeoExpr] -> Either String [Double]
+geometricSolveValues sol = mapM (geometricSolveValue sol)
 
 -- ============================================================================
 -- GeometricTest
 -- ============================================================================
-
-data GeoPredicate
-  = PredCollinear PtVar PtVar PtVar
-  | PredConcyclic PtVar PtVar PtVar PtVar
-  | PredParallel PtVar PtVar PtVar PtVar
-  | PredPerpendicular PtVar PtVar PtVar PtVar
-  | PredEqualDist PtVar PtVar PtVar PtVar
-  | PredEqualAngle PtVar PtVar PtVar PtVar PtVar PtVar
-  | PredMidpoint PtVar PtVar PtVar
-  | PredOnCircle PtVar CircVar
-  | PredTangentExt CircVar CircVar
-  | PredTangentInt CircVar CircVar
-  | PredConvex [PtVar]
-  | PredInTriangle PtVar PtVar PtVar PtVar
-  | PredInDisk PtVar CircVar
-  deriving (Show, Eq)
 
 data TestOutcome = TestOutcome
   { toPassed   :: Bool
@@ -519,30 +395,19 @@ data TestOutcome = TestOutcome
   , toSummary  :: String
   } deriving (Show, Eq)
 
-predicateToConstraint :: GeoPredicate -> Constraint
-predicateToConstraint pr = case pr of
-  PredCollinear a b c           -> CCollinear a b c
-  PredConcyclic a b c d         -> CConcyclic a b c d
-  PredParallel a b c d          -> CParallel a b c d
-  PredPerpendicular a b c d     -> CPerpendicular a b c d
-  PredEqualDist a b c d         -> CEqualDist a b c d
-  PredEqualAngle a1 v1 b1 a2 v2 b2 -> CAngleEq a1 v1 b1 a2 v2 b2
-  PredMidpoint m a b            -> CMidpoint m a b
-  PredOnCircle p c              -> COnCircle p c
-  PredTangentExt c1 c2          -> CTangentExt c1 c2
-  PredTangentInt c1 c2          -> CTangentInt c1 c2
-  PredConvex pts                -> CConvex pts 0.0
-  PredInTriangle p a b c        -> CInTriangle p a b c 0.0
-  PredInDisk p c                -> CInDisk p c 0.0
-
 geometricTest :: Double -> [SolvedScene] -> GeoPredicate -> TestOutcome
 geometricTest tol sols pr =
   let con = predicateToConstraint pr
-      errs = [normInf (evalResiduals [con] (srValues s)) | s <- sols]
-      maxE = if null errs then 1.0 / 0.0 else maximum errs
-      ok   = not (null sols) && maxE <= tol
-      msg  = (if ok then "PASS" else "FAIL") ++ " (maxErr=" ++ show maxE ++ ", n=" ++ show (length sols) ++ ")"
-  in TestOutcome ok maxE msg
+      test sol = validateConstraint (srScope sol) con >> checkedResidual (srScope sol) [con] (srValues sol)
+      invalid reason = TestOutcome False (1/0) ("Invalid geometric test. " ++ reason)
+  in case mapM test sols of
+    Left reason -> invalid reason
+    Right [] -> invalid "No solutions"
+    Right errs ->
+      let err = maximum errs
+          ok = finite tol && tol >= 0 && err <= tol
+          msg = (if ok then "PASS" else "FAIL") ++ " (maxErr=" ++ show err ++ ", n=" ++ show (length sols) ++ ")"
+      in TestOutcome ok err msg
 
 -- ============================================================================
 -- FindGeometricConjectures (Multi-Instance Automated Theorem Discovery)
@@ -569,9 +434,9 @@ formatConjecture = conjLabel
 -- Normalized collinearity residual (distance from b to line ac, scale-free).
 collinearErr :: SolvedScene -> PtVar -> PtVar -> PtVar -> Double
 collinearErr sol a b c =
-  let (x1, y1) = solvedPoint sol a
-      (x2, y2) = solvedPoint sol b
-      (x3, y3) = solvedPoint sol c
+  let (x1, y1) = getPt (srData sol) a
+      (x2, y2) = getPt (srData sol) b
+      (x3, y3) = getPt (srData sol) c
       cross = abs ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1))
       d12 = hypot2 (x2 - x1) (y2 - y1)
       d23 = hypot2 (x3 - x2) (y3 - y2)
@@ -585,7 +450,7 @@ hypot2 dx dy = sqrt (dx * dx + dy * dy)
 distinctPts :: [SolvedScene] -> [PtVar] -> Bool
 distinctPts sols pts =
   all (\s -> all (\(p, q) ->
-    let (x1, y1) = solvedPoint s p; (x2, y2) = solvedPoint s q
+    let (x1, y1) = getPt (srData s) p; (x2, y2) = getPt (srData s) q
     in hypot2 (x2 - x1) (y2 - y1) > 1.0e-3) (pairs pts)) sols
   where
     pairs [] = []
@@ -732,175 +597,10 @@ sceneSimsonLine =
              , CCollinear pF pA pB, CPerpendicular pP pF pA pB ] s9
   in (sc, (pA, pB, pC), pP, cO, (pD, pE, pF))
 
--- ============================================================================
--- Wu's Method Algebraic Theorem Prover (Ritt-Wu Characteristic Set)
--- ============================================================================
-
-data ProofResult
-  = ProofProved
-      { prTriangularSize :: Int
-      , prNonDegeneracy  :: [String]
-      , prSummary        :: String
-      }
-  | ProofUnproved
-      { prRemainderTerms :: Int
-      , prSummary        :: String
-      }
-  | ProofUnsupported String
-  deriving (Show, Eq)
-
 data ProvedConjecture = ProvedConjecture
   { pcConjecture :: Conjecture
   , pcProof      :: ProofResult
   } deriving (Show, Eq)
-
-isProved :: ProofResult -> Bool
-isProved (ProofProved {}) = True
-isProved _                = False
-
--- Convert a Double constant to exact Rational-cleared polynomial (d * v - n = 0).
-polyLinearConst :: Poly -> Double -> Poly
-polyLinearConst p val =
-  let r = approxRational val 1.0e-12
-      n = numerator r
-      d = denominator r
-  in polySub (polyScale d p) (polyConst n)
-
-polySqDist :: (Poly, Poly) -> (Poly, Poly) -> Poly
-polySqDist (x1, y1) (x2, y2) =
-  let dx = polySub x2 x1
-      dy = polySub y2 y1
-  in polyAdd (polyMul dx dx) (polyMul dy dy)
-
-polyConcyclic :: (Poly, Poly) -> (Poly, Poly) -> (Poly, Poly) -> (Poly, Poly) -> Poly
-polyConcyclic (x1, y1) (x2, y2) (x3, y3) (x4, y4) =
-  let ax = polySub x2 x1; ay = polySub y2 y1; asq = polyAdd (polyMul ax ax) (polyMul ay ay)
-      bx = polySub x3 x1; by = polySub y3 y1; bsq = polyAdd (polyMul bx bx) (polyMul by by)
-      cx = polySub x4 x1; cy = polySub y4 y1; csq = polyAdd (polyMul cx cx) (polyMul cy cy)
-      t1 = polyMul ax  (polySub (polyMul by csq) (polyMul bsq cy))
-      t2 = polyMul ay  (polySub (polyMul bx csq) (polyMul bsq cx))
-      t3 = polyMul asq (polySub (polyMul bx cy)  (polyMul by cx))
-  in polyAdd (polySub t1 t2) t3
-
--- Build a variable-to-polynomial map applying WLOG Euclidean gauge (A=(0,0), yB=0)
--- whenever the scene has >= 2 unconstrained points and no fixed-coordinate pins.
-sceneVarSetup :: SceneSpec -> (VarId -> Poly, VarId -> Int, VarId -> String)
-sceneVarSetup sc =
-  let hasFixed = any isFixedCoord (ssConstraints sc)
-      uncPts   = [i | UncPoint (PtVar i) _ <- ssUnconstrained sc]
-      uncScs   = [i | UncScalar (ScalarVar i) _ <- ssUnconstrained sc]
-      zeroVars = case uncPts of
-                   (p1 : p2 : _) | not hasFixed -> [p1, p1 + 1, p2 + 1]
-                   _                            -> []
-      paramVars = concat [[i, i + 1] | i <- uncPts] ++ uncScs
-      vPoly i = if i `elem` zeroVars then polyZero else polyVar i
-      vRank i = if i `elem` paramVars then 0 else i + 1
-      ptNames = concat [[(i, "x_" ++ nm), (i + 1, "y_" ++ nm)] | (nm, PtVar i) <- ssPointNames sc]
-      cNames  = concat [[(i, "x_" ++ nm), (i + 1, "y_" ++ nm), (i + 2, "r_" ++ nm)] | (nm, CircVar i) <- ssCircleNames sc]
-      allNames = ptNames ++ cNames
-      vName i = maybe ("v" ++ show i) id (lookup i allNames)
-  in (vPoly, vRank, vName)
-  where
-    isFixedCoord (CFixPoint {})        = True
-    isFixedCoord (CFixCircle {})       = True
-    isFixedCoord (CFixCircleCenter {}) = True
-    isFixedCoord _                     = False
-
-constraintToPolys :: (VarId -> Poly) -> [Int] -> Constraint -> [Poly]
-constraintToPolys vp uncScs con =
-  let pt (PtVar i)   = (vp i, vp (i + 1))
-      ci (CircVar i) = (vp i, vp (i + 1), vp (i + 2))
-  in case con of
-    CFixPoint pv (tx, ty)        -> let (x, y) = pt pv in [polyLinearConst x tx, polyLinearConst y ty]
-    CFixCircle cv (tx, ty) tr    -> let (cx, cy, r) = ci cv in [polyLinearConst cx tx, polyLinearConst cy ty, polyLinearConst r tr]
-    CFixCircleCenter cv (tx, ty) -> let (cx, cy, _) = ci cv in [polyLinearConst cx tx, polyLinearConst cy ty]
-    CFixScalar (ScalarVar i) tv  -> [polyLinearConst (vp i) tv]
-    CDistEq a b d                -> [polyLinearConst (polySqDist (pt a) (pt b)) (d * d)]
-    CEqualDist a b c d           -> [polySub (polySqDist (pt a) (pt b)) (polySqDist (pt c) (pt d))]
-    CRatioEq a b c d k           ->
-      let r = approxRational (k * k) 1.0e-12
-      in [polySub (polyScale (denominator r) (polySqDist (pt a) (pt b)))
-                  (polyScale (numerator r)   (polySqDist (pt c) (pt d)))]
-    CMidpoint m a b ->
-      let (xm, ym) = pt m; (xa, ya) = pt a; (xb, yb) = pt b
-      in [polySub (polyScale 2 xm) (polyAdd xa xb), polySub (polyScale 2 ym) (polyAdd ya yb)]
-    CCollinear a b c ->
-      let (x1, y1) = pt a; (x2, y2) = pt b; (x3, y3) = pt c
-      in [polySub (polyMul (polySub x2 x1) (polySub y3 y1)) (polyMul (polySub y2 y1) (polySub x3 x1))]
-    CParallel a b c d ->
-      let (x1, y1) = pt a; (x2, y2) = pt b; (x3, y3) = pt c; (x4, y4) = pt d
-      in [polySub (polyMul (polySub x2 x1) (polySub y4 y3)) (polyMul (polySub y2 y1) (polySub x4 x3))]
-    CPerpendicular a b c d ->
-      let (x1, y1) = pt a; (x2, y2) = pt b; (x3, y3) = pt c; (x4, y4) = pt d
-      in [polyAdd (polyMul (polySub x2 x1) (polySub x4 x3)) (polyMul (polySub y2 y1) (polySub y4 y3))]
-    CConcyclic a b c d -> [polyConcyclic (pt a) (pt b) (pt c) (pt d)]
-    COnCircle p c ->
-      let (cx, cy, r) = ci c
-      in [polySub (polySqDist (pt p) (cx, cy)) (polyMul r r)]
-    CCongruentTri (a1, b1, c1) (a2, b2, c2) ->
-      [ polySub (polySqDist (pt a1) (pt b1)) (polySqDist (pt a2) (pt b2))
-      , polySub (polySqDist (pt b1) (pt c1)) (polySqDist (pt b2) (pt c2))
-      , polySub (polySqDist (pt c1) (pt a1)) (polySqDist (pt c2) (pt a2)) ]
-    CSimilarTri (a1, b1, c1) (a2, b2, c2) ->
-      [ polySub (polyMul (polySqDist (pt a1) (pt b1)) (polySqDist (pt b2) (pt c2)))
-                (polyMul (polySqDist (pt b1) (pt c1)) (polySqDist (pt a2) (pt b2)))
-      , polySub (polyMul (polySqDist (pt b1) (pt c1)) (polySqDist (pt c2) (pt a2)))
-                (polyMul (polySqDist (pt c1) (pt a1)) (polySqDist (pt b2) (pt c2))) ]
-    CEqualExpr e1 e2 ->
-      -- Skip auxiliary equations that merely bind an unconstrained scalar.
-      if exprUsesAny uncScs e1 || exprUsesAny uncScs e2 then [] else []
-    _ -> []
-
-exprUsesAny :: [Int] -> GeoExpr -> Bool
-exprUsesAny ids expr = case expr of
-  ExprScalar (ScalarVar i) -> i `elem` ids
-  ExprAdd a b              -> exprUsesAny ids a || exprUsesAny ids b
-  ExprSub a b              -> exprUsesAny ids a || exprUsesAny ids b
-  ExprMul a b              -> exprUsesAny ids a || exprUsesAny ids b
-  ExprDiv a b              -> exprUsesAny ids a || exprUsesAny ids b
-  _                        -> False
-
-predicateToPolys :: (VarId -> Poly) -> GeoPredicate -> Maybe [Poly]
-predicateToPolys vp pr = case pr of
-  PredCollinear a b c       -> Just (constraintToPolys vp [] (CCollinear a b c))
-  PredConcyclic a b c d     -> Just (constraintToPolys vp [] (CConcyclic a b c d))
-  PredParallel a b c d      -> Just (constraintToPolys vp [] (CParallel a b c d))
-  PredPerpendicular a b c d -> Just (constraintToPolys vp [] (CPerpendicular a b c d))
-  PredEqualDist a b c d     -> Just (constraintToPolys vp [] (CEqualDist a b c d))
-  PredMidpoint m a b        -> Just (constraintToPolys vp [] (CMidpoint m a b))
-  PredOnCircle p c          -> Just (constraintToPolys vp [] (COnCircle p c))
-  _                         -> Nothing
-
-wuTermBudget :: Int
-wuTermBudget = 2500
-
-proveWithTri :: (VarId -> Poly) -> (VarId -> String) -> Maybe ([(VarId, Poly)], [Poly]) -> GeoPredicate -> ProofResult
-proveWithTri vp vName mTri pr = case mTri of
-  Nothing -> ProofUnsupported "Triangulation exceeded polynomial term budget"
-  Just (triSet, triInits) -> case predicateToPolys vp pr of
-    Nothing -> ProofUnsupported "Predicate is not algebraic (inequality or transcendental)"
-    Just goals -> case mapM (wuReduceBounded wuTermBudget triSet) goals of
-      Nothing -> ProofUnsupported "Pseudo-reduction exceeded polynomial term budget"
-      Just results ->
-        let rems    = map fst results
-            allZero = all polyIsZero rems
-            rawInits = triInits ++ concatMap snd results
-            nonDeg  = nub [s ++ " /= 0" | p <- map polyPrimitive rawInits, polyNumTerms p > 0, let s = formatPoly vName p, any (`elem` ['_', 'v']) s]
-        in if allZero
-             then ProofProved (length triSet) nonDeg
-                    ("QED (Wu's method, triangular set size " ++ show (length triSet) ++ ")")
-             else
-               let remTerms = sum (map polyNumTerms rems)
-               in ProofUnproved remTerms ("Nonzero pseudo-remainder (" ++ show remTerms ++ " terms)")
-
--- Prove a geometric predicate algebraically via Wu's Method (Ritt-Wu triangulation).
-provePredicate :: SceneSpec -> GeoPredicate -> ProofResult
-provePredicate sc pr =
-  let (vp, vRank, vName) = sceneVarSetup sc
-      uncScs = [i | UncScalar (ScalarVar i) _ <- ssUnconstrained sc]
-      hyps   = concatMap (constraintToPolys vp uncScs) (ssConstraints sc)
-      mTri   = wuTriangulate wuTermBudget vRank hyps
-  in proveWithTri vp vName mTri pr
 
 conjectureToPredicate :: SceneSpec -> Conjecture -> Maybe GeoPredicate
 conjectureToPredicate sc conj =
@@ -914,22 +614,11 @@ conjectureToPredicate sc conj =
     ConjEqualDist a b c d   -> PredEqualDist <$> lk a <*> lk b <*> lk c <*> lk d
 
 proveConjecture :: SceneSpec -> Conjecture -> ProofResult
-proveConjecture sc conj =
-  case conjectureToPredicate sc conj of
-    Nothing -> ProofUnsupported "Named points in conjecture not found in SceneSpec"
-    Just pr -> provePredicate sc pr
+proveConjecture sc =
+  let prove = provePredicate sc
+  in maybe (unproved "unknown point in conjecture") prove . conjectureToPredicate sc
 
--- Closed-loop automated discovery + algebraic proof:
--- 1. Numerically discover invariant conjectures across random instances.
--- 2. Triangulate the hypothesis ideal ONCE, then prove each conjecture with Wu's Method.
 findAndProveConjectures :: Int -> Int -> SceneSpec -> [ProvedConjecture]
 findAndProveConjectures seed numInst sc =
-  let conjs = findGeometricConjectures seed numInst sc
-      (vp, vRank, vName) = sceneVarSetup sc
-      uncScs = [i | UncScalar (ScalarVar i) _ <- ssUnconstrained sc]
-      hyps   = concatMap (constraintToPolys vp uncScs) (ssConstraints sc)
-      mTri   = wuTriangulate wuTermBudget vRank hyps
-      proveOne c = case conjectureToPredicate sc c of
-                     Nothing -> ProofUnsupported "Named points in conjecture not found"
-                     Just pr -> proveWithTri vp vName mTri pr
-  in [ProvedConjecture c (proveOne c) | c <- conjs]
+  let prove = proveConjecture sc
+  in [ProvedConjecture c (prove c) | c <- findGeometricConjectures seed numInst sc]

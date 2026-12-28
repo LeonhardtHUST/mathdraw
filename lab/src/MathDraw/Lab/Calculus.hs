@@ -37,6 +37,7 @@ import qualified MathDraw.Core as C
 import MathDraw.Lab.Annotation
 import MathDraw.Lab.Base
 import MathDraw.Lab.Internal.Diagnostic
+import MathDraw.Lab.Internal.Numeric (finite)
 import MathDraw.Lab.Internal.Plot2D
 import MathDraw.Lab.Style
 import MathDraw.Lab.Theme
@@ -319,8 +320,8 @@ renderOriginCross2D p fig chrome bounds = do
 
       thHalf = rpcTickHalfPt chrome
       tickSt = strokeOf (fpInk pal) (ssThin ss * 0.85)
-      xTickVals = [x | x <- xTicks, abs (x - yAxisX) > 1.0e-9]
-      yTickVals = [y | y <- yTicks, abs (y - xAxisY) > 1.0e-9]
+      xTickVals = [x | x <- xTicks, x /= yAxisX]
+      yTickVals = [y | y <- yTicks, y /= xAxisY]
       xTickLines =
         [ let (sx, _) = dataToScreen bounds rect (x, xAxisY)
           in lineItem (sx, oy - thHalf) (sx, oy + thHalf) tickSt
@@ -423,14 +424,16 @@ validateAndBuildBounds p
         Just r  -> validateRange "y-range" r
         Nothing ->
           let segs = concatMap (\c -> sampleFunctionSegments defaultSampleConfig (csFunc c) (csDomain c) (csBreaks c) Nothing) (p2Curves p)
-          in pure (inferYRange segs)
+          in if null segs
+               then labError "LAB_INVALID_PLOT2D" "No continuous finite samples to determine the y-range"
+               else validateRange "automatic y-range" (inferYRange segs)
       pure (PlotBounds x0 x1 y0 y1)
   where
     C.Viewport vw vh = p2Viewport p
 
 validateRange :: HasCallStack => String -> (Double, Double) -> C.Draw (Double, Double)
 validateRange name (a, b)
-  | not (isFiniteDouble a && isFiniteDouble b) =
+  | not (all finite [a,b,b-a]) =
       failDiag (LabDiagnostic "LAB_INVALID_PLOT2D" name (name ++ " must be finite")
         "use finite Double endpoints" (captureOrigin "validateRange"))
   | a >= b =
@@ -501,9 +504,9 @@ buildGridItems :: FigureTheme -> PlotBounds -> PlotRect -> [Double] -> [Double] 
 buildGridItems fig b r xTicks yTicks skipZero =
   let st = strokeOf (fpGrid (ftPalette fig)) (ssVeryThin (ftStrokeScale fig))
       vLines = [lineItem (dataToScreen b r (x, pbYMin b)) (dataToScreen b r (x, pbYMax b)) st
-               | x <- xTicks, not skipZero || abs x > 1.0e-9]
+               | x <- xTicks, not skipZero || x /= 0]
       hLines = [lineItem (dataToScreen b r (pbXMin b, y)) (dataToScreen b r (pbXMax b, y)) st
-               | y <- yTicks, not skipZero || abs y > 1.0e-9]
+               | y <- yTicks, not skipZero || y /= 0]
   in vLines ++ hLines
 
 buildOriginLines :: PlotBounds -> PlotRect -> C.StrokeStyle -> [C.Path2DItem]
@@ -618,10 +621,11 @@ buildDirectLabelStamps fig b r = mapM $ \d -> do
   pure (C.StampedAsset2D (sx + dx) (sy + dy) w h a (Just col))
 
 formatTexTick :: Double -> String
-formatTexTick v
-  | abs v < 1.0e-9 = "$0$"
-  | v < 0.0        = "$-" ++ formatTick (abs v) ++ "$"
-  | otherwise      = "$" ++ formatTick v ++ "$"
+formatTexTick v =
+  let (mantissa,power) = break (== 'e') (formatTick v)
+  in case power of
+    'e':e -> "$" ++ mantissa ++ "\\times 10^{" ++ e ++ "}$"
+    _ -> "$" ++ mantissa ++ "$"
 
 mkTickPill :: TickBackground -> Double -> Double -> Double -> Double -> [C.Path2DItem]
 mkTickPill TickBgTransparent _ _ _ _ = []
@@ -673,7 +677,7 @@ buildOpenTickStamps fig chrome b r (ox, oy) xAxisY yAxisX xTickVals yTickVals = 
     ) yTickVals
   -- Tucked origin '0' when (0, 0) lies inside the plot domain.
   originPair <-
-    if abs xAxisY < 1.0e-9 && abs yAxisX < 1.0e-9
+    if xAxisY == 0 && yAxisX == 0
       then do
         (a0, w0, h0) <- stampTickAsset fig col 0.0
         let ox0 = ox - w0 - 3.5

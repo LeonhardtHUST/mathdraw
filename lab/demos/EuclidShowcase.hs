@@ -4,7 +4,7 @@
 --   3. symmedianIncenter: Symmedian (L), Incenter (I), and Centroid (G) cevians with hollow markers
 module EuclidShowcase
   ( figure
-  , apolloniusSpieker
+  , apolloniusSpieker, apolloniusWith
   , rosetteClip
   , symmedianIncenter
   ) where
@@ -17,64 +17,94 @@ import MathDraw.Lab
 -- ============================================================================
 
 apolloniusSpieker :: Figure
-apolloniusSpieker =
-  let fig = ptFigure themeTextbook
-      ss  = ftStrokeScale fig
-      ptA = (0.0, 0.0)
+apolloniusSpieker = apolloniusWith euLabel
+
+data Apollonius = Apollonius
+  { referenceTriangle :: Triangle
+  , triangleCenters :: (C.Pt2,C.Pt2,C.Pt2,C.Pt2)
+  , excircleCenters :: Triangle
+  , projections :: (Triangle,Triangle)
+  , chordPoints :: (Triangle,Triangle)
+  , contactPoints :: (Triangle,Triangle)
+  , auxiliaryPoints :: Triangle
+  , mainCircle :: (C.Pt2,Double)
+  , auxiliaryCircles :: [(C.Pt2,Double)]
+  }
+
+constructApollonius :: Either ConstructionError Apollonius
+constructApollonius = do
+  let ptA = (0.0, 0.0)
       ptB = (6.0, 0.0)
       ptC = (0.8, 4.0)
 
-      ptN  = eulerCenter ptA ptB ptC
-      ptO  = circumcenter ptA ptB ptC
-      ptK  = lemoinePoint ptA ptB ptC
-      (ptJa, ptJb, ptJc) = excenters ptA ptB ptC
-      (_ptMa, _ptMb, ptMc) = medialTriangle ptA ptB ptC
-      ptSp = spiekerCenter ptA ptB ptC
+  ptN <- eulerCenter ptA ptB ptC
+  ptO <- circumcenter ptA ptB ptC
+  ptK <- lemoinePoint ptA ptB ptC
+  (ptJa, ptJb, ptJc) <- excenters ptA ptB ptC
+  let ptMc = midpoint2 ptA ptB
+  ptSp <- spiekerCenter ptA ptB ptC
 
-      -- Excenter projections onto sides (Y on BC, Z on AC, X on AB)
-      ptXa = projectOntoLine ptJa ptA ptB
-      ptZa = projectOntoLine ptJa ptA ptC
-      ptXb = projectOntoLine ptJb ptA ptB
-      ptYb = projectOntoLine ptJb ptB ptC
-      ptYc = projectOntoLine ptJc ptB ptC
-      ptZc = projectOntoLine ptJc ptA ptC
+  -- Excenter projections onto sides (Y on BC, Z on AC, X on AB)
+  ptXa <- projectOntoLine ptJa ptA ptB
+  ptZa <- projectOntoLine ptJa ptA ptC
+  ptXb <- projectOntoLine ptJb ptA ptB
+  ptYb <- projectOntoLine ptJb ptB ptC
+  ptYc <- projectOntoLine ptJc ptB ptC
+  ptZc <- projectOntoLine ptJc ptA ptC
 
-      -- Parallels & reflections
-      ptXc = parallelThrough ptZa ptA ptB
-      ptC' = interLL ptZa ptXc ptC ptB
+  -- Parallels & reflections
+  let ptXc = parallelThrough ptZa ptA ptB
       ptYa = parallelThrough ptZc ptB ptC
-      ptA' = interLL ptZc ptYa ptA ptB
-      ptAb = reflectOverLine ptC' ptJa ptJc
-      ptCb = reflectOverLine ptA' ptJa ptJc
+  ptC' <- interLL ptZa ptXc ptC ptB
+  ptA' <- interLL ptZc ptYa ptA ptB
+  ptQ <- interLL ptK ptO ptN ptSp
+  ptAb <- reflectOverLine ptC' ptJa ptJc
+  ptCb <- reflectOverLine ptA' ptJa ptJc
+  let rQ = dist2 ptQ ptCb
+      chord a b = interLC a b ptQ rQ >>= chordEnds
+  ptBa <- interLCNextTo ptA' ptA ptB ptQ rQ
+  (ca,ac) <- chord ptA ptC
+  ptBc <- interLCNextTo ptC' ptB ptC' ptQ rQ
+  ptF'a <- interLCNextTo ptJa ptJa ptQ ptQ rQ
+  ptF'b <- interLCNextTo ptJb ptJb ptQ ptQ rQ
+  ptF'c <- interLCNextTo ptJc ptJc ptQ ptQ rQ
+  let (ptCa,ptAc) = if snd ca <= snd ac then (ca,ac) else (ac,ca)
+  (ptEa, rEa) <- excircle ptA ptB ptC
+  (ptEb, rEb) <- excircle ptB ptC ptA
+  (ptEc, rEc) <- excircle ptC ptA ptB
+  (ptE,  rE) <- ninePointCircle ptA ptB ptC
 
-      -- Apollonius circle (Q, rQ)
-      ptQ  = interLL ptK ptO ptN ptSp
-      rQ   = dist2 ptQ ptCb
+  ptFa <- interLCOther ptF'a ptSp ptF'a ptJa rEa
+  ptFb <- interLCOther ptF'b ptSp ptF'b ptJb rEb
+  ptFc <- interLCOther ptF'c ptSp ptF'c ptJc rEc
+  (p1,p2) <- chord ptMc ptSp
+  let ptA'' = if snd p1 >= snd p2 then p1 else p2
+  pure Apollonius
+    { referenceTriangle = (ptA,ptB,ptC)
+    , triangleCenters = (ptK,ptN,ptO,ptSp)
+    , excircleCenters = (ptJa,ptJb,ptJc)
+    , projections = ((ptXa,ptXb,ptYb),(ptYc,ptZa,ptZc))
+    , chordPoints = ((ptAb,ptBc,ptCa),(ptAc,ptBa,ptCb))
+    , contactPoints = ((ptFa,ptFb,ptFc),(ptF'a,ptF'b,ptF'c))
+    , auxiliaryPoints = (ptA',ptC',ptA'')
+    , mainCircle = (ptQ,rQ)
+    , auxiliaryCircles = [(ptE,rE),(ptEa,rEa),(ptEb,rEb),(ptEc,rEc)]
+    }
 
-      -- Intersections of triangle sidelines & excenter rays with Apollonius circle
-      ptBa = interLCNextTo ptA' ptA ptB ptQ rQ
-      (ptCa, ptAc) =
-        let (p1, p2) = interLC ptA ptC ptQ rQ
-        in if snd p1 <= snd p2 then (p1, p2) else (p2, p1)
-      ptBc = interLCNextTo ptC' ptB ptC' ptQ rQ
-
-      ptF'a = interLCNextTo ptJa ptJa ptQ ptQ rQ
-      ptF'b = interLCNextTo ptJb ptJb ptQ ptQ rQ
-      ptF'c = interLCNextTo ptJc ptJc ptQ ptQ rQ
-
-      (ptEa, rEa) = excircle ptA ptB ptC
-      (ptEb, rEb) = excircle ptB ptC ptA
-      (ptEc, rEc) = excircle ptC ptA ptB
-      (ptE,  rE)  = ninePointCircle ptA ptB ptC
-
-      ptFa = interLCOther ptF'a ptSp ptF'a ptJa rEa
-      ptFb = interLCOther ptF'b ptSp ptF'b ptJb rEb
-      ptFc = interLCOther ptF'c ptSp ptF'c ptJc rEc
-
-      ptA'' =
-        let (p1, p2) = interLC ptMc ptSp ptQ rQ
-        in if snd p1 >= snd p2 then p1 else p2
-
+apolloniusWith :: (LabelPos -> Double -> C.Color -> C.Pt2 -> String -> EuclidItem) -> Figure
+apolloniusWith label = do
+  diagram <- labResult constructApollonius
+  let fig = ptFigure themeTextbook
+      ss = ftStrokeScale fig
+      (ptA,ptB,ptC) = referenceTriangle diagram
+      ptMc = midpoint2 ptA ptB
+      (ptK,ptN,ptO,ptSp) = triangleCenters diagram
+      (ptJa,ptJb,ptJc) = excircleCenters diagram
+      ((ptXa,ptXb,ptYb),(ptYc,ptZa,ptZc)) = projections diagram
+      ((ptAb,ptBc,ptCa),(ptAc,ptBa,ptCb)) = chordPoints diagram
+      ((ptFa,ptFb,ptFc),(ptF'a,ptF'b,ptF'c)) = contactPoints diagram
+      (ptA',ptC',ptA'') = auxiliaryPoints diagram
+      (ptQ,rQ) = mainCircle diagram
       -- Palette tuned to tkz-euclide aesthetics over FigureTheme stroke ladder
       tealInk    = rgba 0.08 0.45 0.48 1.0
       circleGray = rgba 0.62 0.62 0.64 1.0
@@ -89,13 +119,7 @@ apolloniusSpieker =
       fineW      = ssVeryThin ss * 1.35
       dashPat    = [3.2, 2.2]
 
-      allCircles =
-        [ euCircle circleGray fineW ptQ rQ
-        , euCircle circleGray fineW ptE rE
-        , euCircle circleGray fineW ptEa rEa
-        , euCircle circleGray fineW ptEb rEb
-        , euCircle circleGray fineW ptEc rEc
-        ]
+      allCircles = map (uncurry (euCircle circleGray fineW)) (mainCircle diagram : auxiliaryCircles diagram)
 
       dashedTeal = map (uncurry (euDashed tealInk fineW dashPat))
         [ (ptA, ptA'), (ptC, ptC'), (ptA', ptZc), (ptZa, ptC')
@@ -103,12 +127,12 @@ apolloniusSpieker =
         , (ptJa, ptXa), (ptJb, ptYb), (ptJc, ptZc)
         ]
 
-      clippedLines =
+  clippedLines <- labResult $ sequence
         [ euLineInCircle orangeCol fineW ptK ptO ptQ rQ
         , euLineInCircle darkRed   fineW ptN ptSp ptQ rQ
         ]
 
-      coloredSegs =
+  let coloredSegs =
         [ euPolygon tealInk thinW [ptA, ptB, ptC]
         , euSegment tealInk fineW ptFc ptF'c
         , euSegment tealInk fineW ptFb ptF'b
@@ -139,8 +163,7 @@ apolloniusSpieker =
         , ptFa, ptFb, ptFc, ptF'a, ptF'b, ptF'c
         ]
 
-      scL = 0.56
-      lbl pos p t = euLabel pos scL tealInk p t
+      lbl pos = label pos 0.56 tealInk
       labels =
         [ lbl PosBelow ptJa "J_a", lbl PosBelow ptJb "J_b", lbl PosBelow ptJc "J_c"
         , lbl PosBelow ptQ  "Q",   lbl PosBelow ptXa "X_a", lbl PosBelow ptXb "X_b"
@@ -162,7 +185,7 @@ apolloniusSpieker =
       (qx, qy) = ptQ
       bnds = (qx - rQ - 1.4, qx + rQ + 1.0, qy - rQ - 1.0, qy + rQ + 1.0)
       items = allCircles ++ dashedTeal ++ clippedLines ++ coloredSegs ++ pts ++ labels
-  in renderEuclid (euclidScene fig bnds (C.Viewport 340.0 320.0) items)
+  renderEuclid (euclidScene fig bnds (C.Viewport 340.0 320.0) items)
 
 -- ============================================================================
 -- Figure 2: Circle-Clipped Rosette (OverlayGroup in/out clipping)
@@ -203,19 +226,19 @@ rosetteClip =
 -- ============================================================================
 
 symmedianIncenter :: Figure
-symmedianIncenter =
+symmedianIncenter = do
   let fig = ptFigure themeTextbook
       ss  = ftStrokeScale fig
       ptA = (0.0, 0.0)
       ptB = (6.0, 0.0)
       ptC = (2.4, 1.8)
 
-      ptL = lemoinePoint ptA ptB ptC
-      ptI = incenter ptA ptB ptC
-      ptG = centroid ptA ptB ptC
-      (ptLa, ptLb, ptLc) = symmedianTriangle ptA ptB ptC
-      (ptIa, ptIb, ptIc) = incentralTriangle ptA ptB ptC
-      (ptMa, ptMb, ptMc) = medialTriangle ptA ptB ptC
+  ptL <- labResult (lemoinePoint ptA ptB ptC)
+  ptI <- labResult (incenter ptA ptB ptC)
+  let ptG = centroid ptA ptB ptC
+  (ptLa,ptLb,ptLc) <- labResult (symmedianTriangle ptA ptB ptC)
+  (ptIa,ptIb,ptIc) <- labResult (incentralTriangle ptA ptB ptC)
+  let (ptMa,ptMb,ptMc) = medialTriangle ptA ptB ptC
 
       tealInk = rgba 0.05 0.44 0.44 1.0
       edgeCol = rgba 0.48 0.66 0.66 0.85
@@ -254,7 +277,7 @@ symmedianIncenter =
            , euLabel PosBelow     0.72 tealInk ptIc "I_c"
            , euLabel PosBelow     0.72 tealInk ptMc "M_c"
            ]
-  in renderEuclid (euclidScene fig (-0.4, 6.4, -0.45, 2.25) (C.Viewport 280.0 160.0) items)
+  renderEuclid (euclidScene fig (-0.4, 6.4, -0.45, 2.25) (C.Viewport 280.0 160.0) items)
 
 figure :: Figure
 figure =

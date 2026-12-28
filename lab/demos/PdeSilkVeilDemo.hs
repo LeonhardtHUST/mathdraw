@@ -106,8 +106,8 @@ buildMaskAndChrome = do
 figure :: Figure
 figure = do
   chrome <- buildMaskAndChrome
+  veils <- labResult (buildFlowVeilNodes (artX0, artY0, artW, artH) defaultFlowVeilSpec)
   let artBg = C.OverlayPath (C.Path2DItem (rectCmds artX0 artY0 artW artH) (Just (rgb 1.0 1.0 1.0)) C.FillNonZero Nothing)
-      veils = buildFlowVeilNodes (artX0, artY0, artW, artH) defaultFlowVeilSpec
       ov    = C.Overlay2DLayer Nothing C.FillNonZero 1.0 (artBg : veils ++ chrome)
       cam   = C.CameraSpec (0.0, 0.0, 5.0) (0.0, 0.0, 0.0) 35.0 Nothing Nothing Nothing
       lit   = C.LightingSpec (0.0, 0.0, 1.0) 1.0 0.0

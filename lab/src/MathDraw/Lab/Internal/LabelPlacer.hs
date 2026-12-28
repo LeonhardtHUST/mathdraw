@@ -1,4 +1,3 @@
-{-# LANGUAGE BangPatterns #-}
 -- Geometry-aware automatic label placement engine for dense 2D diagrams.
 -- Uses exact screen-space (pt) box-vs-segment, box-vs-circle, and box-vs-point
 -- distance kernels, 3-ring polar candidate slots, greedy initialization,

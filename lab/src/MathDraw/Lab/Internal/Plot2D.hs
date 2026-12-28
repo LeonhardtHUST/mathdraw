@@ -4,7 +4,6 @@ module MathDraw.Lab.Internal.Plot2D
   , PlotRect (..)
   , SampleConfig (..)
   , defaultSampleConfig
-  , isFiniteDouble
   , splitDomainByBreaks
   , sampleFunctionSegments
   , inferYRange
@@ -15,9 +14,10 @@ module MathDraw.Lab.Internal.Plot2D
   , polylineToPathCmds
   ) where
 
-import Data.List (sort)
+import Data.List (group, sort)
 import qualified MathDraw.Core as C
-import Text.Printf (printf)
+import MathDraw.Lab.Internal.Numeric (finite)
+import Numeric (showEFloat, showFFloat)
 
 data PlotBounds = PlotBounds
   { pbXMin :: Double
@@ -46,118 +46,96 @@ defaultSampleConfig = SampleConfig
   , scBreakMargin   = 1.0e-4
   }
 
-isFiniteDouble :: Double -> Bool
-isFiniteDouble x = not (isNaN x || isInfinite x)
+-- Leave space only at actual breaks, always retaining part of each interval.
+splitDomainByBreaks :: (Double,Double) -> [Double] -> Double -> [(Double,Double)]
+splitDomainByBreaks (lo,hi) breaks margin
+  | not (all finite [lo,hi,hi-lo,margin]) || lo >= hi = []
+  | otherwise = [(x,y) | (a,b) <- zip cuts (drop 1 cuts)
+                       , let pad = min (max 0 margin) ((b-a)/4)
+                       , let x = if a == lo then a else a+pad
+                       , let y = if b == hi then b else b-pad
+                       , x < y]
+  where
+    cuts = lo : uniqueSorted [x | x <- breaks, finite x, lo < x, x < hi] ++ [hi]
 
--- Split [xMin, xMax] around explicit discontinuity points with a small margin.
-splitDomainByBreaks :: (Double, Double) -> [Double] -> Double -> [(Double, Double)]
-splitDomainByBreaks (xMin, xMax) breaks margin
-  | not (isFiniteDouble xMin && isFiniteDouble xMax) || xMin >= xMax = []
-  | otherwise =
-      let inner = sort [b | b <- breaks, isFiniteDouble b, b > xMin + margin, b < xMax - margin]
-          go cur [] = [(cur, xMax) | xMax > cur + margin]
-          go cur (b : bs) =
-            let leftEnd = b - margin
-                seg = [(cur, leftEnd) | leftEnd > cur + margin]
-            in seg ++ go (b + margin) bs
-      in go xMin inner
+uniqueSorted :: [Double] -> [Double]
+uniqueSorted = map head . group . sort
 
--- Sample a function into continuous polylines, splitting on non-finite values or pole jumps.
+-- Determine the vertical scale from finite data before testing continuity.
+-- A steep secant is not evidence of a pole when the midpoint agrees.
 sampleFunctionSegments
-  :: SampleConfig
-  -> (Double -> Double)
-  -> (Double, Double)
-  -> [Double]
-  -> Maybe (Double, Double)
-  -> [[C.Pt2]]
-sampleFunctionSegments cfg f dom breaks mYRange =
-  let subDomains = splitDomainByBreaks dom breaks (scBreakMargin cfg)
-      totalLen = max 1.0e-12 (sum [b - a | (a, b) <- subDomains])
-      nTotal = max 16 (scBaseSamples cfg)
-      ySpan = case mYRange of
-        Just (y0, y1) -> max 1.0e-9 (y1 - y0)
-        Nothing       -> 10.0
-      maxJump = max 1.0e-6 (scJumpLimitFrac cfg * ySpan)
-      sampleSub (a, b) =
-        let n = max 8 (round (fromIntegral nTotal * ((b - a) / totalLen)) :: Int)
-            step = (b - a) / fromIntegral n
-            pts = [let x = a + fromIntegral i * step in (x, f x) | i <- [0 .. n]]
-        in splitOnJumps maxJump mYRange pts
-  in concatMap sampleSub subDomains
+  :: SampleConfig -> (Double -> Double) -> (Double,Double) -> [Double]
+  -> Maybe (Double,Double) -> [[C.Pt2]]
+sampleFunctionSegments cfg f dom breaks bounds =
+  let domains = splitDomainByBreaks dom breaks (scBreakMargin cfg)
+      total = sum [b-a | (a,b) <- domains]
+      sample (a,b) =
+        let n = max 8 (round (fromIntegral (max 16 (scBaseSamples cfg)) * ((b-a)/total)) :: Int)
+            at i = if i == n then b else a + (b-a)*(fromIntegral i / fromIntegral n)
+            pts = [(x,f x) | i <- [0..n], let x = at i]
+            (low,high) = maybe (inferYRange [pts]) id bounds
+        in splitOnJumps f (scJumpLimitFrac cfg * (high-low)) pts
+  in concatMap sample domains
 
-splitOnJumps :: Double -> Maybe (Double, Double) -> [C.Pt2] -> [[C.Pt2]]
-splitOnJumps maxJump mYRange = finish . foldl step ([], [])
+splitOnJumps :: (Double -> Double) -> Double -> [C.Pt2] -> [[C.Pt2]]
+splitOnJumps f threshold = finish . foldl step ([],[])
   where
-    inCap y = case mYRange of
-      Nothing       -> abs y <= 1.0e6
-      Just (y0, y1) -> let spanY = max 1.0 (y1 - y0) in y >= y0 - 4.0 * spanY && y <= y1 + 4.0 * spanY
-    validPt (x, y) = isFiniteDouble x && isFiniteDouble y && inCap y
-    step (acc, cur) pt@(x1, y1)
-      | not (validPt pt) = (flush cur acc, [])
-      | otherwise = case cur of
-          [] -> (acc, [pt])
-          ((_, y0) : _) ->
-            let bigJump = abs (y1 - y0) > maxJump && isOppositeJump y0 y1
-                extremeJump = abs (y1 - y0) > 2.5 * maxJump
-            in if bigJump || extremeJump
-                 then (flush cur acc, [(x1, y1)])
-                 else (acc, pt : cur)
-    isOppositeJump y0 y1 = (y0 * y1 < 0.0) && (abs y0 > 0.25 * maxJump || abs y1 > 0.25 * maxJump)
-    flush cur acc = if length cur >= 2 then reverse cur : acc else acc
-    finish (acc, cur) = reverse (flush cur acc)
+    step (acc,cur) p@(_,y)
+      | not (finite y) = (flush cur acc,[])
+      | prev:_ <- cur, gap prev p = (flush cur acc,[p])
+      | otherwise = (acc,p:cur)
+    gap (x,a) (y,b)
+      | abs (a-b) <= threshold = False
+      | otherwise =
+          let mid = f (x+(y-x)/2)
+          in not (finite mid) || abs (mid-(0.5*a+0.5*b)) > abs (a-b)/4
+    flush points@(_:_:_) acc = reverse points : acc
+    flush _ acc = acc
+    finish (acc,cur) = reverse (flush cur acc)
 
--- Infer a safe y-range from sampled segments, adding padding for flat curves.
-inferYRange :: [[C.Pt2]] -> (Double, Double)
+inferYRange :: [[C.Pt2]] -> (Double,Double)
 inferYRange segs =
-  let ys = [y | seg <- segs, (_, y) <- seg, isFiniteDouble y]
-  in case ys of
-       [] -> (-1.0, 1.0)
-       _  ->
-         let lo = minimum ys
-             hi = maximum ys
-             spanY = hi - lo
-         in if spanY < 1.0e-9
-              then (lo - 1.0, hi + 1.0)
-              else (lo - 0.08 * spanY, hi + 0.08 * spanY)
+  case [y | seg <- segs, (_,y) <- seg, finite y] of
+    [] -> (-1,1)
+    ys -> let lo = minimum ys
+              hi = maximum ys
+              pad = if lo == hi then max 1 (abs lo * 0.08) else 0.08*(hi-lo)
+          in (lo-pad,hi+pad)
 
--- Compute clean human-readable tick positions within [lo, hi].
-niceTicks :: (Double, Double) -> Int -> [Double]
-niceTicks (lo, hi) maxTicks
-  | not (isFiniteDouble lo && isFiniteDouble hi) || hi <= lo || maxTicks < 2 = []
-  | otherwise =
-      let rawStep = (hi - lo) / fromIntegral (maxTicks - 1)
-          mag = 10.0 ** fromIntegral (floor (logBase 10 rawStep) :: Int)
-          norm = rawStep / mag
-          step = mag * pickNice norm
-          startIdx = ceiling ((lo - 1.0e-9 * step) / step) :: Int
-          endIdx = floor ((hi + 1.0e-9 * step) / step) :: Int
-          ticks = [cleanZero (fromIntegral k * step) | k <- [startIdx .. endIdx]]
-      in filter (\v -> v >= lo - 1.0e-9 * step && v <= hi + 1.0e-9 * step) ticks
+-- Generate decimal multiples exactly, then round each tick once. This also
+-- avoids fixed absolute thresholds around zero and oversized Int indices.
+niceTicks :: (Double,Double) -> Int -> [Double]
+niceTicks (lo,hi) count
+  | not (all finite [lo,hi,hi-lo]) || hi <= lo || count < 2 = []
+  | raw == 0 = [lo,hi]
+  | otherwise = uniqueSorted [v | i <- [first..lastIndex], let v = fromRational (fromInteger i*step)
+                                , v >= lo, v <= hi]
   where
-    pickNice n
-      | n <= 1.0  = 1.0
-      | n <= 2.0  = 2.0
-      | n <= 2.5  = 2.5
-      | n <= 5.0  = 5.0
-      | otherwise = 10.0
-    cleanZero v = if abs v < 1.0e-12 then 0.0 else v
+    raw = (hi-lo)/fromIntegral (count-1)
+    mag = 10 ^^ (floor (logBase 10 raw) :: Int) :: Rational
+    step = mag * maybe 10 id (pick [1,2,2.5,5,10])
+    pick [] = Nothing
+    pick (n:ns) | fromRational (n*mag) >= raw = Just n
+                | otherwise = pick ns
+    first = floor (toRational lo / step)
+    lastIndex = ceiling (toRational hi / step)
 
+-- Shortest decimal that round-trips the tick, including explicitly set ticks.
 formatTick :: Double -> String
 formatTick v
-  | abs v < 1.0e-12 = "0"
-  | abs (v - fromIntegral (round v :: Int)) < 1.0e-6 = show (round v :: Int)
-  | abs v >= 100.0 || abs v < 0.01 = printf "%.2g" v
-  | otherwise = stripZeros (printf "%.2f" v)
-  where
-    stripZeros s =
-      let r = dropWhile (== '0') (reverse s)
-      in reverse (case r of ('.' : rest) -> rest; _ -> r)
+  | v == 0 = "0"
+  | otherwise =
+      let fmt = if abs v < 0.001 || abs v >= 1.0e7 then showEFloat else showFFloat
+          (mantissa,power) = break (== 'e') (fmt Nothing v "")
+      in case reverse mantissa of
+        '0':'.':rest -> reverse rest ++ power
+        _ -> mantissa ++ power
 
 -- Map data coordinates to top-left screen coordinates (pt).
 dataToScreen :: PlotBounds -> PlotRect -> C.Pt2 -> C.Pt2
 dataToScreen b r (x, y) =
-  let tx = (x - pbXMin b) / max 1.0e-12 (pbXMax b - pbXMin b)
-      ty = (y - pbYMin b) / max 1.0e-12 (pbYMax b - pbYMin b)
+  let tx = (x - pbXMin b) / (pbXMax b - pbXMin b)
+      ty = (y - pbYMin b) / (pbYMax b - pbYMin b)
   in (prX0 r + tx * prW r, prY0 r + ty * prH r)
 
 -- Clip a polyline in data coordinates to PlotBounds using Liang-Barsky per segment.
@@ -171,14 +149,11 @@ clipPolylineToRect b pts =
             case cur of
               [] -> (acc, [q1, q0])
               (lastPt : _)
-                | distSq lastPt q0 < 1.0e-12 -> (acc, q1 : cur)
+                | lastPt == q0 -> (acc, q1 : cur)
                 | otherwise                  -> (flush cur acc, [q1, q0])
       flush cur acc = if length cur >= 2 then reverse cur : acc else acc
       (done, tailSeg) = foldl step ([], []) segs
   in reverse (flush tailSeg done)
-
-distSq :: C.Pt2 -> C.Pt2 -> Double
-distSq (x0, y0) (x1, y1) = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)
 
 clipSegment :: PlotBounds -> C.Pt2 -> C.Pt2 -> Maybe (C.Pt2, C.Pt2)
 clipSegment b (x0, y0) (x1, y1) =
@@ -192,12 +167,16 @@ clipSegment b (x0, y0) (x1, y1) =
         ]
   in case foldl clipEdge (Just (0.0, 1.0)) checks of
        Nothing -> Nothing
-       Just (t0, t1) -> Just ((x0 + t0 * dx, y0 + t0 * dy), (x0 + t1 * dx, y0 + t1 * dy))
+       Just (t0,t1) ->
+         let at t | t == 0 = (x0,y0)
+                  | t == 1 = (x1,y1)
+                  | otherwise = (x0+t*dx,y0+t*dy)
+         in Just (at t0,at t1)
 
 clipEdge :: Maybe (Double, Double) -> (Double, Double) -> Maybe (Double, Double)
 clipEdge Nothing _ = Nothing
 clipEdge (Just (t0, t1)) (p, q)
-  | abs p < 1.0e-14 = if q < 0.0 then Nothing else Just (t0, t1)
+  | p == 0 = if q < 0.0 then Nothing else Just (t0, t1)
   | p < 0.0 =
       let r = q / p
       in if r > t1 then Nothing else Just (max t0 r, t1)

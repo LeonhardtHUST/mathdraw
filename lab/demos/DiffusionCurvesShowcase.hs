@@ -157,6 +157,7 @@ mainSilkRibbonSpec = DiffusionRibbonSpec
       , ColorStop 0.94 (0.16, 0.32, 0.90)
       , ColorStop 1.00 (0.92, 0.34, 0.48)
       ]
+  , drsBudgetBytes = defaultGridBudget
   , drsGrid      = (220, 26)
   , drsOpacity   = 0.74
   , drsFilaments = 15
@@ -184,6 +185,7 @@ buildPanel1 = do
 orzanCanvasSpec :: DiffusionCanvasSpec
 orzanCanvasSpec = DiffusionCanvasSpec
   { dcsBounds     = (-2.48, 2.48, -1.02, 1.18)
+  , dcsBudgetBytes = defaultGridBudget
   , dcsGrid       = (188, 84)
   , dcsIterations = 260
   , dcsShowCurves = True

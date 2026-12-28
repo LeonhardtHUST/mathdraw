@@ -4,7 +4,7 @@ Experimental high-level Haskell library and CLI built strictly on top of `MathDr
 
 ## Prerequisites
 
-- GHC (verified with GHC 9.4.7; works with `cabal` locally or via `lab/.ghc-pkg-db/` without `cabal`)
+- GHC and the dependencies listed in [mathdraw-lab.cabal](mathdraw-lab.cabal) and [mathdraw.cabal](../haskell/mathdraw.cabal). Both `cabal` and GHC's bundled Cabal library use these manifests. When running without the `cabal` executable, make dependencies available to GHC via its package databases or `GHC_PACKAGE_PATH`. The CLI registers the two local libraries in `lab/.ghc-pkg-db/`.
 - Built `mathdraw-daemon` binary (`target/release/mathdraw-daemon`, or `MATHDRAW_DAEMON` env var, or `mathdraw daemon` on `PATH`)
 - Python 3.10+ (`pdfinfo` / `pdftoppm` for verification scripts)
 
@@ -18,7 +18,7 @@ Run any script or module defining `figure :: Figure` (defaults to `<stem>.pdf` i
 lab/scripts/mathdraw-lab lab/demos/MultiPanelGaussian.hs -o lab/out/gauss.pdf
 ```
 
-Add `--both` to emit both `.pdf` and `.svg` atomically, or `--preview` to open the rendered output once on success.
+Use `--both` for PDF and SVG, or `--preview` to open the output after a successful render. Extensions are case insensitive. The CLI checks each staged file and destination before replacing any output. If the second replacement fails it restores the previous files. If restoration itself fails the diagnostic identifies the retained backup directory. Each rename is atomic. Readers can briefly see different generations of the two files, and a power failure can interrupt publication.
 
 ### 2. Render Another Target from the Same File
 
@@ -31,7 +31,7 @@ lab/scripts/mathdraw-lab lab/demos/StyleReplications.hs --target gauss01Paper -o
 
 ### 3. Edit Local Helper Modules & Live Refresh (`--watch`)
 
-`mathdraw-lab` automatically adds the source file's directory to GHC's search path so adjacent helper modules work out of the box, and `--watch` tracks both the entry file and local dependencies (including atomic editor save-replace and error recovery without overwriting the last good PDF):
+`mathdraw-lab` adds the source file's directory to GHC's search path. The watcher reads the local import graph from `ghc -M`, including nested modules, and keeps the last known dependencies during a compile error. Files changed while rendering trigger a fresh build before publication.
 
 ```bash
 lab/scripts/mathdraw-lab lab/demos/HelixSection3D.hs --watch -o lab/out/helix.pdf
@@ -49,20 +49,29 @@ Run from the repository root:
 
 ```bash
 python3 lab/scripts/check_lab.py --smoke   # Fast hygiene + LabSpec + 01/04 + error preservation
-python3 lab/scripts/check_lab.py --all     # Full 16-work suite + static checks + watch + negative tests
+python3 lab/scripts/check_lab.py --all     # All registered figures, API, LabSpec, CLI and watch checks
+python3 scripts/render_lab.py --skip-rust-build  # Refresh PDF and SVG in review/lab
 python3 lab/scripts/check_lab.py --bench   # Compile, shared-split, watch, and 300-frame animation benchmarks
 ```
+
+The [verification script](scripts/check_lab.py) checks each registered test name exactly once. Its `review_jobs()` list defines the figure set for both verification and rendering. Visual review remains a separate step.
+
+## Numerical results and proofs
+
+`solveScene` checks the original residuals against `scTol`. A solution or a conjecture from sampled scenes carries numerical evidence only. `provePredicate` and `proveConjecture` use exact rational values of finite `Double` inputs and arbitrary-precision integer polynomial arithmetic. Rounding that took place before the call cannot be undone. Only `ProofProved` makes `isProved` true. Inspect `prSummary` for the conditions of a `ProofConditional` or the reason for a `ProofUnproved`. Both begin with `MathDraw Lab Prover can not prove it now.`
+
+Geometric constructions and sampled fields return explicit errors for invalid inputs. Use `labResult` to propagate a failure in a figure. The default diffusion workspace budget is 256 MiB per grid. A sampled `Field3D` has a 128 MiB payload limit. See the [API reference](API_REFERENCE.md) for units, domain checks and worked examples.
 
 ## Evidence Index
 
 - `lab/evidence/env.md` — toolchain & sandbox environment snapshot
-- `lab/evidence/figures.tsv` — index of all 16 works, commands, assertions, artifacts, and visual status
+- `lab/evidence/figures.tsv` — selected figures with commands, assertions and visual review notes
 - `lab/evidence/recipe.md` — Experiment A (`withSplit` vs `RecipeAst` RPC counts)
 - [Style composition and stroke output](evidence/style.md) — `StyleSpec` inheritance, joins, caps and miter limits
 - `lab/evidence/watch.md` — `--watch` cold/hot compile & save-to-PDF benchmarks
 - `lab/evidence/animation.md` — 300-frame single-session long run, out-of-order SHA & memory profiling
 - `lab/evidence/api.tsv` — symbol-level usage & classification table
-- `lab/API_REFERENCE.md` — complete module-by-module API reference manual for all 15 public `MathDraw.Lab.*` modules
+- [API reference](API_REFERENCE.md) — the `MathDraw.Lab` entry point, its 14 re-exports and the separate `Runner` and `Formula` modules
 - `lab/evidence/decisions.md` — final Group 6 architectural decisions, 6 deletion experiments, and 3 `MathDraw.Plain` comparisons
 
 ## Publication Themes & Synthetic Euclidean Geometry

@@ -5,10 +5,10 @@
 --            and runAnimHtmlParWith multicore parallel MDVA/HTML export.
 module Main (main) where
 
-import qualified Data.ByteString as BS
+import MathDraw.Lab.Base (labResult)
 import MathDraw.Plain
 import MathDraw.Lab.Runner
-import MathDraw.Lab.Surfaces (blendField3D, sampleField3D, smin)
+import MathDraw.Lab.Surfaces (Field3D, field3Bytes, field3Spec, field3FromBytes, blendField3D, sampleField3D, smin)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
@@ -41,12 +41,13 @@ sdGenus2 p = smin 0.20 (sdTorusX (-0.60) 0.56 0.25 p) (sdTorusX 0.60 0.56 0.25 p
 -- Precompute the 3 genus SDF grids once per worker:
 -- * Genus 0 from an actual Mesh3D via meshSignedField3D (exercises BVH dipole winding SDF)
 -- * Genus 1 and Genus 2 via analytical sampleField3D + smin
-initFields :: Draw (BS.ByteString, BS.ByteString, BS.ByteString)
+initFields :: Draw (Field3D, Field3D, Field3D)
 initFields = do
   sphMesh <- meshSphere (SphereSpec (0.0, 0.0, 0.0) 0.84 36 22)
-  sdf0    <- meshSignedField3D SdfWindingNumber sphMesh fieldSpec
-  let sdf1 = sampleField3D fieldSpec sdGenus1
-      sdf2 = sampleField3D fieldSpec sdGenus2
+  raw <- meshSignedField3D SdfWindingNumber sphMesh fieldSpec
+  sdf0 <- labResult (field3FromBytes fieldSpec raw)
+  sdf1 <- labResult (sampleField3D fieldSpec sdGenus1)
+  sdf2 <- labResult (sampleField3D fieldSpec sdGenus2)
   pure (sdf0, sdf1, sdf2)
 
 -- Smooth cyclic blend across t in [0, 1):
@@ -56,13 +57,13 @@ initFields = do
 --   [0.41, 0.66] morph g=1 -> g=2
 --   [0.66, 0.74] hold g=2
 --   [0.74, 1.00] morph g=2 -> g=0
-blendedFieldAt :: (BS.ByteString, BS.ByteString, BS.ByteString) -> Double -> BS.ByteString
+blendedFieldAt :: (Field3D, Field3D, Field3D) -> Double -> Either String Field3D
 blendedFieldAt (s0, s1, s2) t
-  | t < 0.08  = s0
+  | t < 0.08  = Right s0
   | t < 0.33  = let u = smoothstep 0.08 0.33 t in blendField3D (\a b -> (1.0 - u) * a + u * b) s0 s1
-  | t < 0.41  = s1
+  | t < 0.41  = Right s1
   | t < 0.66  = let u = smoothstep 0.41 0.66 t in blendField3D (\a b -> (1.0 - u) * a + u * b) s1 s2
-  | t < 0.74  = s2
+  | t < 0.74  = Right s2
   | otherwise = let u = smoothstep 0.74 1.00 t in blendField3D (\a b -> (1.0 - u) * a + u * b) s2 s0
 
 ellipseCmds :: Double -> Double -> Double -> Double -> [PathCmd]
@@ -84,9 +85,10 @@ shadowLayer widen = overlayFromPaths
   , pathItem (ellipseCmds 480 144 (155 + 35 * widen) 24) (Just (rgba 0.08 0.22 0.30 0.09)) Nothing
   ]
 
-frameAt :: (BS.ByteString, BS.ByteString, BS.ByteString) -> Double -> Draw Box2D
+frameAt :: (Field3D, Field3D, Field3D) -> Double -> Draw Box2D
 frameAt fields t = do
-  mesh <- meshFromField3D fieldSpec 0.0 FieldOpen (blendedFieldAt fields t)
+  field <- labResult (blendedFieldAt fields t)
+  mesh <- meshFromField3D (field3Spec field) 0.0 FieldOpen (field3Bytes field)
   let vp = Viewport 960 720
       az = (-52.0 + 360.0 * t) * pi / 180.0
       el = (28.0 + 10.0 * sin (4.0 * pi * t)) * pi / 180.0
@@ -121,9 +123,10 @@ shadowLayerShowcase widen = overlayFromPaths
   , pathItem (ellipseCmds 120 44.5 (42 + 9 * widen) 6.5) (Just (rgba 0.08 0.22 0.30 0.09)) Nothing
   ]
 
-frameAtShowcase :: (BS.ByteString, BS.ByteString, BS.ByteString) -> Double -> Draw Box2D
+frameAtShowcase :: (Field3D, Field3D, Field3D) -> Double -> Draw Box2D
 frameAtShowcase fields t = do
-  mesh <- meshFromField3D fieldSpec 0.0 FieldOpen (blendedFieldAt fields t)
+  field <- labResult (blendedFieldAt fields t)
+  mesh <- meshFromField3D (field3Spec field) 0.0 FieldOpen (field3Bytes field)
   let vp = Viewport 240 240
       az = (-52.0 + 360.0 * t) * pi / 180.0
       el = (28.0 + 10.0 * sin (4.0 * pi * t)) * pi / 180.0
