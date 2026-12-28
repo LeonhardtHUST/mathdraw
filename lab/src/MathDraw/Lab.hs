@@ -16,6 +16,7 @@ module MathDraw.Lab
   , module MathDraw.Lab.Animation
   , module MathDraw.Lab.DiffusionCurves
   , module MathDraw.Lab.Manifold
+  , module MathDraw.Lab.Sketch
   ) where
 
 import MathDraw.Lab.Annotation
@@ -23,6 +24,7 @@ import MathDraw.Lab.Base
 import MathDraw.Lab.Calculus
 import MathDraw.Lab.DiffusionCurves
 import MathDraw.Lab.Manifold
+import MathDraw.Lab.Sketch
 import MathDraw.Lab.Geometry
 import MathDraw.Lab.Layout
 import MathDraw.Lab.Style

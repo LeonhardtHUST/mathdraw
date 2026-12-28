@@ -461,9 +461,43 @@ manifoldChecks =
             Left _ -> False)
      ]
 
+sketchChecks :: [Check]
+sketchChecks =
+  let st1 = sketchExcalidraw 42
+      st2 = sketchExcalidraw 43
+      stZero = (sketchExcalidraw 42) { skRoughness = 0.0, skStrokePasses = 1 }
+      rectCmds = [C.MoveTo (0.0, 0.0), C.LineTo (40.0, 0.0), C.LineTo (40.0, 30.0), C.LineTo (0.0, 30.0), C.ClosePath]
+      rectItem = C.Path2DItem rectCmds (Just inkBlack) C.FillNonZero (Just (strokeOf inkBlack 1.0))
+      outerSq  = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]
+      innerSq  = [(14.0, 14.0), (26.0, 14.0), (26.0, 26.0), (14.0, 26.0)]
+      stHole   = (sketchExcalidraw 7) { skRoughness = 0.0, skHachureAngle = 0.0, skHachureGap = 2.0, skFillStyle = SketchFillHachure }
+      hCmds    = hachureFillRings stHole 1 [outerSq, innerSq]
+      midPts (C.MoveTo (x0, y0) : C.LineTo (x1, y1) : rest) = ((0.5 * (x0 + x1), 0.5 * (y0 + y1))) : midPts rest
+      midPts (_ : rest) = midPts rest
+      midPts [] = []
+      mids = midPts hCmds
+      outsideHole (mx, my) = mx < 13.9 || mx > 26.1 || my < 13.9 || my > 26.1
+      ov = C.Overlay2DLayer Nothing C.FillNonZero 1.0
+             [C.OverlayGroup (C.Overlay2DLayer Nothing C.FillNonZero 1.0 [C.OverlayPath rectItem])]
+      ovSk = sketchOverlay st1 ov
+      hasGroup (C.OverlayGroup _) = True
+      hasGroup _ = False
+  in [ check "sketchPathItem is bitwise deterministic per seed and varies across seeds"
+         (sketchPathItem st1 1 rectItem == sketchPathItem st1 1 rectItem
+          && sketchPathItem st1 1 rectItem /= sketchPathItem st2 1 rectItem)
+     , check "sketchSegment with zero roughness preserves exact endpoints"
+         (sketchSegment stZero 1 (1.0, 2.0) (9.0, 5.0) == [[C.MoveTo (1.0, 2.0), C.LineTo (9.0, 5.0)]])
+     , check "hachureFillRings excludes interior hole via even-odd scanlines"
+         (not (null mids) && all outsideHole mids)
+     , check "sketchSegment generates exact multi-stroke pass count"
+         (length (sketchSegment st1 3 (0.0, 0.0) (50.0, 0.0)) == 2)
+     , check "sketchOverlay preserves nested OverlayGroup structure"
+         (any hasGroup (C.overlayNodes ovSk))
+     ]
+
 pureRegressions :: IO ()
 pureRegressions = runChecks $ concat [geometryChecks, proofChecks, scalarChecks, domainChecks, fieldChecks, plotChecks,
-  diffusionChecks, intersectionChecks, manifoldChecks,
+  diffusionChecks, intersectionChecks, manifoldChecks, sketchChecks,
   [ ioCheck "animation cancellation joins all workers" workerCancellation
   , ioCheck "interrupted formula does not shift replies" formulaSession ]]
 

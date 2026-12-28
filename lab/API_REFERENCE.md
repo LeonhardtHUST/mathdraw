@@ -304,3 +304,17 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
 | 管状邻域 | `TubularSpec`、`TubularCheck`、`checkTubular`、`tubularNeighborhood` 基于 `Dual` 自动微分计算单位法向与最大曲率 $\kappa_{\max}$，同时校验局部无折叠（$\epsilon < 1/\kappa_{\max}$）与离散全局无自交；`tubularDomainStrip` 绘制对应平直矩形域 $(-\epsilon,\epsilon)\times[a,b]$。 |
 | 纤维丛示意图 | `FiberShape`、`FiberBundleSpec`、`fiberBundleDiagram` 沿基空间曲线按弧长均匀挂载纤维，并用 Catmull-Rom 样条连接截面曲线与可选局部对称箭头。 |
 | 3D 切空间 | `TangentSpaceSpec`、`evalTangentFrame`、`tangentSpaceScene` 基于 `paramSurfaceDual` 与 `Dual` 构造 3D 光滑曲面、半透明切平面 $T_x M$、曲面曲线 $\gamma(t)$ 与严格正交于法向的切向量 $v$。 |
+
+---
+
+## 18. `MathDraw.Lab.Sketch` — 正交手绘轮廓风格转换器
+
+确定性、零随机漂移的 Excalidraw / Rough.js 风格轮廓转换器，基于 `SplitMix64` 纯函数 PRNG 与连续空间噪声场，支持任意 2D 路径、图层、`Euclid` 场景、任意系统字体轮廓与数学公式的一键手绘化：
+
+| 用途 | 接口及说明 |
+| --- | --- |
+| 风格配置与预设 | `SketchFillStyle`（`SketchFillSolid`、`SketchFillHachure`、`SketchFillCrossHatch`、`SketchFillZigZag`）、`GlyphSketchMode`（`GlyphWobble`、`GlyphHatch`、`GlyphOutlineOnly`）、`SketchStyle` 及预设 `defaultSketchStyle`、`sketchExcalidraw`、`sketchPencil`、`sketchGlyph`、`sketchTitleHatch`。 |
+| 底层路径手绘化 | `sketchSegment`、`sketchPolyline`、`sketchPolygon`、`sketchCircle`、`sketchPath`、`sketchPathItem` 与通用带洞奇偶扫描线排线填充 `hachureFillRings`。 |
+| 正交图层与场景转换 | `sketchOverlay` 递归手绘化 `Overlay2DLayer` 中的路径与分组；`sketchEuclid` 将现有 `EuclidItem`（含 `Manifold` 图元）直接转为手绘风格。 |
+| 任意字体与公式轮廓 | `sketchGlyphOutlines`、`sketchText`（基于 `Core.Text.glyphRunOutlines`）与 `sketchFormula`（基于 `Lab.Formula.formulaToPaths`）对任意字体和 LaTeX/Typst 公式施加可控手绘微扰或排线填充。 |
+| 轻量 3D 曲线扰动 | `sketchCurve3D` 在 Lab 侧对 3D 参数曲线采样点施加低频确定性手绘扰动。 |
