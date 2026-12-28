@@ -342,6 +342,8 @@ def review_jobs():
         ("21_geometric_scene", LAB_ROOT / "demos" / "GeometricSceneShowcase.hs", "figure"),
         ("22_auto_label_showcase", LAB_ROOT / "demos" / "AutoLabelShowcase.hs", "figure"),
         ("23_coaxial_pencils_showcase", LAB_ROOT / "demos" / "CoaxialPencilsShowcase.hs", "figure"),
+        ("24_diffusion_curves_showcase", LAB_ROOT / "demos" / "DiffusionCurvesShowcase.hs", "figure"),
+        ("25_pde_silk_veil", LAB_ROOT / "demos" / "PdeSilkVeilDemo.hs", "figure"),
         ("style_01_paper", LAB_ROOT / "demos" / "StyleReplications.hs", "gauss01Paper"),
         ("style_07_textbook", LAB_ROOT / "demos" / "StyleReplications.hs", "work07Textbook"),
     ]

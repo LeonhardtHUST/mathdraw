@@ -25,6 +25,7 @@ library
     MathDraw.Lab.Surfaces
     MathDraw.Lab.Topology
     MathDraw.Lab.Animation
+    MathDraw.Lab.DiffusionCurves
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
   other-modules:
@@ -62,6 +63,7 @@ test-suite lab-test
     MathDraw.Lab.Surfaces
     MathDraw.Lab.Topology
     MathDraw.Lab.Animation
+    MathDraw.Lab.DiffusionCurves
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
     MathDraw.Lab.Internal.Diagnostic
