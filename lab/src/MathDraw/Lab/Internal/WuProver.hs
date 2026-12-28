@@ -18,13 +18,22 @@ module MathDraw.Lab.Internal.WuProver
   , polyMul
   , polyScale
   , polyPrimitive
+  , polyNormal
+  , polyValue
+  , polyTerms
+  , polyMonomial
+  , monoEven
+  , monoVars
+  , polyCancel
+  , polyInitial
+  , EliminationError (..)
   , polyPremBounded
   , wuTriangulate
   , wuReduceBounded
   , formatPoly
   ) where
 
-import Data.List (intercalate, minimumBy)
+import Data.List (intercalate, minimumBy, nub, partition)
 import Data.Ord (comparing)
 
 type VarId = Int
@@ -142,14 +151,41 @@ polyMul p@(Poly ts1) q@(Poly ts2)
   | length ts1 > length ts2 = polyMul q p
   | otherwise               = polySumList [polyMulTerm t q | t <- ts1]
 
--- Divide out integer content (GCD of all coefficients) and normalize sign.
-polyPrimitive :: Poly -> Poly
-polyPrimitive (Poly []) = polyZero
-polyPrimitive (Poly ts) =
+-- Positive content can be removed even when the sign of a polynomial matters.
+polyNormal :: Poly -> Poly
+polyNormal (Poly []) = polyZero
+polyNormal (Poly ts) =
   let g = foldl1 gcd (map (abs . snd) ts)
-      sgn = if snd (last ts) < 0 then (-1) else 1
-      d = g * sgn
-  in Poly [(m, c `div` d) | (m, c) <- ts]
+  in Poly [(m, c `div` g) | (m,c) <- ts]
+
+polyValue :: (VarId -> Rational) -> Poly -> Rational
+polyValue at (Poly ts) =
+  sum [fromInteger c * product [at v ^ n | (v,n) <- factors] | (Mono factors,c) <- ts]
+
+polyTerms :: Poly -> [(Mono, Integer)]
+polyTerms (Poly ts) = ts
+
+polyMonomial :: Mono -> Poly
+polyMonomial m = Poly [(m,1)]
+
+monoEven :: Mono -> Bool
+monoEven (Mono factors) = all (even . snd) factors
+
+-- Divide equations only by common monomial factors known to be nonzero.
+polyCancel :: [VarId] -> Poly -> Poly
+polyCancel _ (Poly []) = polyZero
+polyCancel vars (Poly ts@((m,_):_)) =
+  let power v = minimum [monoDeg v t | (t,_) <- ts]
+      common = [(v,power v) | v <- monoVars m, v `elem` vars]
+      dropPowers (Mono factors) =
+        Mono [(v,n-k) | (v,n) <- factors, let k = maybe 0 id (lookup v common), n > k]
+  in Poly [(dropPowers t,c) | (t,c) <- ts]
+
+-- An equation and its negative have the same set of zeros.
+polyPrimitive :: Poly -> Poly
+polyPrimitive p@(Poly ts)
+  | not (null ts) && snd (last ts) < 0 = polyNormal (polyNeg p)
+  | otherwise = polyNormal p
 
 -- ============================================================================
 -- Variable Class, Degree, Initial & Bounded Exact Pseudo-Division
@@ -176,51 +212,59 @@ polyPremBounded :: Int -> VarId -> Poly -> Poly -> Maybe (Poly, [Poly])
 polyPremBounded maxTerms v a0 b0 =
   if db <= 0 || polyIsZero a0
     then Just (a0, [])
-    else go a0 False
+    else go maxTerms a0 False
   where
     db = polyDeg v b0
     ib = polyInitial v b0
-    go a used
+    go remaining a used
       | polyIsZero a = Just (polyZero, [ib | used])
       | polyNumTerms a > maxTerms = Nothing
-      | da < db = Just (polyPrimitive a, [ib | used])
+      | da < db = Just (polyNormal a, [ib | used])
+      | remaining <= 0 = Nothing
       | tooLarge ib a || tooLarge ca b0 = Nothing
       | otherwise =
           let shift = Poly [(monoVar v (da - db), 1)]
               term = polyMul (polyMul ca shift) b0
               reduced = polySub (polyMul ib a) term
-          in go (polyPrimitive reduced) True
+          in go (remaining - 1) (polyNormal reduced) True
       where
         da = polyDeg v a
         ca = polyInitial v a
     tooLarge p q = polyNumTerms p * polyNumTerms q > maxTerms * 6
 
--- Each replacement is a polynomial consequence of the original hypotheses.
--- Only multipliers used when reducing the goal require nonzero evidence.
-wuTriangulate :: Int -> (VarId -> Int) -> [Poly] -> Either String [(VarId, Poly)]
-wuTriangulate budget rankFn raw = go budget (nonzero (map polyPrimitive raw)) []
+data EliminationError = Inconsistent | Exhausted String deriving (Eq, Show)
+
+-- A unit linear pivot is valid on the entire variety. Substituting it first
+-- also specializes the remaining equations on an exceptional zero branch.
+wuTriangulate :: Int -> (VarId -> Int) -> [VarId] -> [Poly] -> Either EliminationError [(VarId, Poly)]
+wuTriangulate budget rankFn nonzero raw = go budget (normalize raw) []
   where
-    nonzero = filter (not . polyIsZero)
+    normalize = nub . filter (not . polyIsZero) . map (polyCancel nonzero . polyPrimitive)
     go _ [] acc = Right (reverse acc)
     go remaining pool acc
-      | any polyIsConstant pool = Left "inconsistent polynomial hypotheses"
-      | remaining <= 0 || sum (map polyNumTerms pool) > budget = Left "triangulation budget exceeded"
+      | any polyIsConstant pool = Left Inconsistent
+      | remaining <= 0 || sum (map polyNumTerms pool) > budget = Left (Exhausted "triangulation")
       | otherwise =
           let classed = [(cls, p) | p <- pool, Just cls <- [polyClass rankFn p]]
-          in case classed of
-            [] -> Left "unclassified hypothesis"
-            _ -> eliminate remaining classed acc
-    eliminate remaining classed acc =
+              unit ((_,v),p) = polyDeg v p == 1 && polyIsConstant (polyInitial v p)
+          in case filter unit classed of
+            ((_,v),p):_ -> eliminate remaining v p (removeFirst p pool) [] acc
+            [] -> topPivot remaining classed acc
+    topPivot _ [] _ = Left (Exhausted "unclassified hypothesis")
+    topPivot remaining classed acc =
       let top@(_,v) = maximum (map fst classed)
-          atTop = [p | (c,p) <- classed, c == top]
-          below = [p | (c,p) <- classed, c /= top]
+          (same,lower) = partition ((== top) . fst) classed
+          atTop = map snd same
           pivot = minimumBy (comparing (\p -> (polyDeg v p, polyNumTerms p))) atTop
-          others = removeFirst pivot atTop
-      in case mapM (\q -> polyPremBounded budget v q pivot) others of
-        Nothing -> Left "pseudo-division budget exceeded"
-        Just reduced -> case nonzero (map fst reduced) of
-          [] -> go (remaining-1) below ((v,pivot):acc)
-          rest -> go (remaining-1) (pivot:rest ++ below) acc
+      in eliminate remaining v pivot (removeFirst pivot atTop) (map snd lower) acc
+    eliminate remaining v pivot others below acc =
+      case mapM (\q -> polyPremBounded budget v q pivot) others of
+        Nothing -> Left (Exhausted "pseudo-division")
+        Just reduced ->
+          let rest = normalize (map fst reduced)
+          in if any ((> 0) . polyDeg v) rest
+             then go (remaining-1) (pivot:rest ++ below) acc
+             else go (remaining-1) (rest ++ below) ((v,pivot):acc)
 
 removeFirst :: Eq a => a -> [a] -> [a]
 removeFirst _ [] = []
@@ -229,7 +273,7 @@ removeFirst x (y : ys)
   | otherwise = y : removeFirst x ys
 
 wuReduceBounded :: Int -> [(VarId, Poly)] -> Poly -> Maybe (Poly, [Poly])
-wuReduceBounded maxTerms triSet g0 = go triSet (polyPrimitive g0) []
+wuReduceBounded maxTerms triSet g0 = go triSet (polyNormal g0) []
   where
     go [] g inits = Just (g, inits)
     go ((v, p) : rest) g inits

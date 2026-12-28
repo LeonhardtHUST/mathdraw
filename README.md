@@ -35,7 +35,7 @@ Things escalated.
     <td align="center" width="33%">
       <a href="assets/gallery/geometric-scene.png"><img src="assets/gallery/geometric-scene.png" width="268" alt="声明式几何约束求解与吴方法自动证明"/></a><br/>
       <strong>声明式几何求解与吴方法证明</strong><br/>
-      <sub>Malfatti 问题 · Steiner 6 圆链 · Varignon 中点关系证明 · Simson 线的附条件结论 · <a href="lab/demos/GeometricSceneShowcase.hs">源码</a></sub>
+      <sub>Malfatti 问题 · Steiner 6 圆链 · Varignon 中点关系证明 · Simson 线证明 · <a href="lab/demos/GeometricSceneShowcase.hs">源码</a></sub>
     </td>
     <td align="center" width="33%">
       <a href="assets/gallery/advanced-euclid.png"><img src="assets/gallery/advanced-euclid.png" width="268" alt="阿波罗尼奥斯垫片、庞加莱双曲铺砌与庞斯莱包络"/></a><br/>
@@ -138,7 +138,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 三个独立的 Lab 示例覆盖核心排版能力：[字形与曲面](lab/demos/TypographyDemo.hs)组合曲线排字、可变字体及立体字；[区域排版](lab/demos/RegionTypesettingDemo.hs)比较裁剪、布尔求交与保留完整字形的排版，再演示带孔分栏和字形填充；[多语种双向混排](lab/demos/BidiParagraphDemo.hs)演示中文、阿拉伯语（RTL）与英文在 LTR / RTL 基准方向下的混合段落排版。[运行方法与样张](lab/evidence/text-studies.md)
 
-另有六组基于 `FigureTheme` 出版主题体系的 Lab 综合示例：[出版主题对照](lab/demos/ThemeShowcase.hs)（`themeTextbook` / `themeMonograph` / `themeScientific` 与可组合 `PlotChrome`）、[欧氏几何作图](lab/demos/EuclidShowcase.hs)（`MathDraw.Lab.Euclid` 复刻 `tkz-euclide` / `tkz-elements` 风格阿波罗尼奥斯圆、圆内外裁切玫瑰窗与似中线构造）、[进阶反演与双曲几何](lab/demos/AdvancedEuclid.hs)（整数阿波罗尼奥斯垫片、庞加莱圆盘 $\{5,4\}$ 双曲铺砌与庞斯莱闭合包络）、[声明式几何约束求解](lab/demos/GeometricSceneShowcase.hs)（`MathDraw.Lab.GeometricScene` 复刻 Wolfram `GeometricScene` 风格：Malfatti 问题、21 未知数 Steiner 6 圆链、`RandomInstance` 采样、`FindGeometricConjectures` 发现猜想与[吴方法的证明条件](lab/API_REFERENCE.md#数值解候选命题和证明)）、[密集标签自动避让](lab/demos/AutoLabelShowcase.hs) 与[正交共轴圆系](lab/demos/CoaxialPencilsShowcase.hs)（`euAutoLabels` 零手工方位提示自动排版 33 / 50 个几何标签）。
+另有六组基于 `FigureTheme` 出版主题体系的 Lab 综合示例：[出版主题对照](lab/demos/ThemeShowcase.hs)（`themeTextbook` / `themeMonograph` / `themeScientific` 与可组合 `PlotChrome`）、[欧氏几何作图](lab/demos/EuclidShowcase.hs)（`MathDraw.Lab.Euclid` 复刻 `tkz-euclide` / `tkz-elements` 风格阿波罗尼奥斯圆、圆内外裁切玫瑰窗与似中线构造）、[进阶反演与双曲几何](lab/demos/AdvancedEuclid.hs)（整数阿波罗尼奥斯垫片、庞加莱圆盘 $\{5,4\}$ 双曲铺砌与庞斯莱闭合包络）、[声明式几何约束求解](lab/demos/GeometricSceneShowcase.hs)（Malfatti 问题、21 未知数 Steiner 6 圆链、随机采样与猜想发现、[局部假设与吴方法分类证明](lab/API_REFERENCE.md#数值解候选命题和证明)）、[密集标签自动避让](lab/demos/AutoLabelShowcase.hs) 与[正交共轴圆系](lab/demos/CoaxialPencilsShowcase.hs)（`euAutoLabels` 零手工方位提示自动排版 33 / 50 个几何标签）。
 
 ## 安装与启动
 

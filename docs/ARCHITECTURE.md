@@ -50,6 +50,15 @@ PDF 按实际面板收集文字，按字体实例预检权限并构建子集。�
 
 `FormulaProvider` 在收到公式时生成布局和矢量资产。LaTeX 调用 `latex` 与 `dvisvgm --no-fonts`，Typst 编译单页透明 SVG。两套工具独立可选，解析错误报告所选后端的诊断。缓存区分后端、模板、工具和字体环境、源文本等输入。同一编译结果供布局和资产复用。普通文字使用前述独立的塑形与字体管线。公式输入按受信任本地内容处理，选装工具及其字体、包和环境仍会影响结果。
 
+### Lab 几何假设与代数证明
+
+[场景模型](../lab/src/MathDraw/Lab/Internal/GeoModel.hs) 用 `Constraint` 表示构造、假设、数值检验和证明目标。`assuming` 把局部前提追加到派生场景。数值求解、抽样与证明读取同一组构造和前提。固定量直接代入，LM 只迭代自由量。采样区间、初值和求解容差不参与符号证明。
+
+1. [代数表示](../lab/src/MathDraw/Lab/Internal/GeoAlgebra.hs) 将关系和定义域转为多项式等式、非零、严格及非严格不等式。有限输入按实际二进制值转成有理数。除法保留分母非零条件，距离平方比较保留符号约束。只有前提和目标都允许刚体变换时才平移、旋转坐标系。
+2. [符号推导](../lab/src/MathDraw/Lab/Internal/Signs.hs) 用正整数倍组合消去不等式中的单项式，结合偶次幂、已知界的乘积和非零因子推导符号。单项式间的部分非线性联系可能丢失，推导不足时保留待证条件。检测到前提矛盾时返回 `ProofUnproved`。
+3. [吴方法消元](../lab/src/MathDraw/Lab/Internal/WuProver.hs) 优先代入首项系数为非零常数的线性方程。伪除得到零余式时，[证明器](../lab/src/MathDraw/Lab/Internal/GeoProof.hs) 检查所用的首项系数。对每个无法确证非零的因子，向原始前提加入该因子等于零的方程，重新消元并检查同一目标。所有零值分支都已证明或导出矛盾后，才能给出 QED。
+4. `prAssumptions` 保留显式假设，`prNonDegeneracy` 仅列仍需另加的非零条件，`prCaseSplits` 记录分类次数。只覆盖一般情形时返回 `ProofConditional`。超出支持范围或计算预算时，不能把未检查的分支当作已证明。证明只断言前提蕴含结论，构型存在性须另行判断。
+
 ## 几何、可见性与渲染
 
 ### 统一几何内核与连续交线重建架构
@@ -303,6 +312,8 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 | --- | --- |
 | Lab 证明器把微小常数近似成零，误证 `5e-7` 与 `9e-7` 等长、面积行列式为 5 的三点共线。 | 每个有限输入先按实际二进制值转成有理数，再做平方与清分母。多项式系数和指数使用 `Integer`。[`geometryChecks`、`proofChecks`](../lab/test/Regressions.hs) 覆盖相邻浮点数及平方会溢出或下溢的长度。 |
 | 共圆行列式也会在共线或重合时消失。伪除的首项系数可能为零，部分表达式假设未参与证明。 | [`GeoProof`](../lab/src/MathDraw/Lab/Internal/GeoProof.hs) 检查假设和非零条件，区分已证明、附条件和未证明。[`proofChecks`](../lab/test/Regressions.hs) 对比正方形与共线点，[`runGeometricSceneTests`](../lab/test/LabSpec.hs) 核对 Varignon、Euler 和 Simson 的证明状态。 |
+| 消元时直接要求首项系数非零，导致合法构型被排除。正面积和共线同时作为前提时也可能得到 QED。 | [标量回归](../lab/test/Regressions.hs) 对照 $xy=0$ 和再加入 $(x-1)y=0$ 后的结论，核对符号、矛盾与除法定义域。[`runConjectureTests`](../lab/test/LabSpec.hs) 要求 Euler、Simson 完整证明。另测三种直角、三心重合与圆周点落在顶点的构型。 |
+| 固定值小于数值容差时，迭代可能在零初值处提前结束。坐标归一化也可能把原点选择误当成绝对位置。 | [`scalarChecks`、`domainChecks`](../lab/test/Regressions.hs) 验证固定值 $10^{-200}$ 的平方非零，并分别检查自由点和固定点的绝对坐标目标。 |
 | 无未知数的矛盾等式、含 NaN 的残差及超出指定容差的近似解都可能被接受。编号相同的无关变量可能被混用。 | [`geometryChecks`](../lab/test/Regressions.hs) 检查常量等式、交换非法约束顺序、冲突固定值和跨声明引用。求解和读值先验证变量声明，求解后按原始约束重新计算有限残差，严格使用 `scTol`。 |
 | 反向三角形的内点判定不同，退化多边形通过凸性检查。重合圆或零半径点通过相切检查，小尺度的非共圆点也可能通过检验。 | [`geometryChecks`](../lab/test/Regressions.hs) 检查两种绕向、自交、零面积、退化圆和同一构型的多种尺度。按多边形绕向逐边检查所有顶点，单独验证相切的定义域，共圆残差按相对坐标归一化。 |
 | 平行线、圆外直线和退化三角形会得到虚构的交点或中心。短方向向量使投影和反演偏移。 | [`intersectionChecks`](../lab/test/Regressions.hs) 检查相切、双交、无交、反演极点及单位圆盘测地线。构造先用精确行列式、判别式和分母分类，根式按尺度求值，无法构造时返回 `ConstructionError`。 |
@@ -554,7 +565,7 @@ python3 -B scripts/tests/test_review_assembly.py
 `--run` 重新生成所选类别，只收录此次刷新的文件。`--strict` 要求所选类别有输出且压测未报错。无 `--run` 时只合并已有文件。`-o` 相对仓库根解析，`--filter` 按最终 PDF 路径筛选。可重复指定 `--only demo|rust|stress|lab|text|stroke|animation`。`--full` 切换压力测试档位，动画档位独立使用 `--animations sample|full|off`。合册只纳入动画自带的 PDF 关键帧。默认 smoke 不含交互式 PDF 动画。选中带表单控件的交互式 PDF 时，合册保留静态屏幕外观，原文件仍供单独播放。带不支持的批注的外部文件可用 `--original-width` 保留页面尺寸。
 
 文字组运行[原生文字检查](../scripts/audits/check_text_exports.py)、[三份 Lab 文字作品及定位字形](../lab/scripts/TextStudies.hs)和[公式对照](../lab/scripts/FormulaProof.hs)，使用 Poppler、Python 的 msgpack、fontTools、Pillow、所需字体和 TeX 工具。实时对照需要[已核对的 rtex、STIX、LuaLaTeX 和 Typst](../lab/evidence/formula-backends.md)，也可指定 `--formula replay` 使用录制的布局或 `--formula off` 跳过公式对照。自动模式在 rtex 或 Typst 缺席时选择回放，实时运行失败会明确报错。描边组三份独立样张由 [check_stroke_exports.py](../scripts/audits/check_stroke_exports.py) 生成。第 14 号压测的六张极限页和 Lab 几何标记分别保留在原分组，合订时保持各自的分组。
-Lab 样张统一由 [review_jobs](../lab/scripts/check_lab.py) 登记，[render_lab.py](../scripts/render_lab.py) 生成两种格式。第 18 至 20 号展示出版主题、三角形中心与圆形裁剪、反演及双曲几何。第 21 号用对偶数求解约束，从多个构型发现猜想，分别标注 Varignon 中点关系的证明、面积比近似值和 Simson 线的附条件结论。第 22、23 号展示自动标签排版，第 24、25 号展示扩散曲线、丝带与流场。
+Lab 样张统一由 [review_jobs](../lab/scripts/check_lab.py) 登记，[render_lab.py](../scripts/render_lab.py) 生成两种格式。第 18 至 20 号展示出版主题、三角形中心与圆形裁剪、反演及双曲几何。第 21 号标注 Varignon 中点关系的证明、面积比近似值和 Simson 线证明。Simson 的证明覆盖非退化三角形外接圆上的任意点，绘图时单独选择适合排版的实例。第 22、23 号展示自动标签排版，第 24、25 号展示扩散曲线、丝带与流场。
 
 运行器从 `mathdraw-stress --list-cases` 取得图号、变体、档位和产物清单。新增用例在 Haskell 侧登记。2400 帧装配动画通过 `python3 -B scripts/render_stress.py --figure 13 --format mp4 --timeout 900` 显式运行。样例逐帧导出 SVG，再用带 librsvg 和 libx264 的 FFmpeg 编成 120 fps 的 MP4。FFprobe 校验帧数、帧率和时长。
 

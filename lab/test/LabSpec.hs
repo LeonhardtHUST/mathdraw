@@ -5,7 +5,7 @@ import Regressions (runRegressions)
 import Control.Exception (bracket)
 import Control.Monad (unless, void)
 import qualified Data.ByteString as BS
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf)
 import qualified MathDraw.Core as C
 import qualified MathDraw.Core.Dual as D
 import MathDraw.Lab
@@ -527,7 +527,7 @@ runConjectureTests = do
   assertTrue "Varignon GeometricSolveValues area ratio == 0.5 across all instances"
     (all (\sol -> either (const False) (\r -> abs (r - 0.5) < 1.0e-9) (geometricSolveValue sol ratioExpr)) varSols)
   assertTrue "Varignon GeometricTest confirms convex quad"
-    (toPassed (geometricTest 1.0e-6 varSols (PredConvex [vA', vB', vC', vD'])))
+    (toPassed (geometricTest 1.0e-6 varSols (CConvex [vA', vB', vC', vD'] 0)))
   assertTrue "FindGeometricConjectures discovers M1M2 || M3M4"
     (any (\c -> conjKind c == ConjParallel "M1" "M2" "M3" "M4") varConjs)
   assertTrue "FindGeometricConjectures discovers |M1M2| = |M3M4|"
@@ -561,30 +561,25 @@ runConjectureTests = do
     Right sol -> do
       assertTrue "Concyclic + AngleVal + InTriangle residual < 1e-9" (srMaxResidual sol < 1.0e-9)
       assertTrue "GeometricTest confirms Concyclic(A,B,C,D)"
-        (toPassed (geometricTest 1.0e-6 [sol] (PredConcyclic qA qB qC qD)))
+        (toPassed (geometricTest 1.0e-6 [sol] (CConcyclic qA qB qC qD)))
       assertTrue "GeometricTest confirms InTriangle(M,A,B,C)"
-        (toPassed (geometricTest 1.0e-6 [sol] (PredInTriangle qM qA qB qC)))
+        (toPassed (geometricTest 1.0e-6 [sol] (CInTriangle qM qA qB qC 0)))
 
   -- Wu's Method automated algebraic prover (Discover -> Prove closed loop)
   let varProved = findAndProveConjectures 11 4 scVar
       eulerProved = findAndProveConjectures 5 4 scEuler
       simsonProved = findAndProveConjectures 7 4 scSimson
       (_, (eA, eB, eC), _) = sceneEulerLine
-      conditional result = case result of
-        ProofConditional _ conditions summary ->
-          not (null conditions) && not (isProved result) && not ("QED" `isInfixOf` summary)
-          && "MathDraw Lab Prover can not prove it now." `isPrefixOf` summary
-        _ -> False
   assertTrue "Wu's method proves Varignon M1M2 || M3M4 (QED)"
     (any (\pc -> conjKind (pcConjecture pc) == ConjParallel "M1" "M2" "M3" "M4" && isProved (pcProof pc)) varProved)
   assertTrue "Wu's method proves Varignon |M1M2| = |M3M4| (QED)"
     (any (\pc -> conjKind (pcConjecture pc) == ConjEqualDist "M1" "M2" "M3" "M4" && isProved (pcProof pc)) varProved)
-  assertTrue "Wu's method reports conditions for Euler line Collinear(O, G, H)"
-    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "O" "G" "H" && conditional (pcProof pc)) eulerProved)
-  assertTrue "Wu's method reports conditions for Simson line Collinear(D, E, F)"
-    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F" && conditional (pcProof pc)) simsonProved)
+  assertTrue "Wu's method proves Euler line Collinear(O, G, H)"
+    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "O" "G" "H" && isProved (pcProof pc)) eulerProved)
+  assertTrue "Wu's method proves Simson line Collinear(D, E, F)"
+    (any (\pc -> conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F" && isProved (pcProof pc)) simsonProved)
   assertTrue "Wu's method rejects false statement Collinear(A, B, C)"
-    (not (isProved (provePredicate scEuler (PredCollinear eA eB eC))))
+    (not (isProved (provePredicate scEuler (CCollinear eA eB eC))))
 
 
 runAutoLabelTests :: IO ()

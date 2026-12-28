@@ -58,7 +58,11 @@ The [verification script](scripts/check_lab.py) checks each registered test name
 
 ## Numerical results and proofs
 
-`solveScene` checks the original residuals against `scTol`. A solution or a conjecture from sampled scenes carries numerical evidence only. `provePredicate` and `proveConjecture` use exact rational values of finite `Double` inputs and arbitrary-precision integer polynomial arithmetic. Rounding that took place before the call cannot be undone. Only `ProofProved` makes `isProved` true. Inspect `prSummary` for the conditions of a `ProofConditional` or the reason for a `ProofUnproved`. Both begin with `MathDraw Lab Prover can not prove it now.`
+Use the same `Constraint` for a construction, a local premise in `assuming`, a numerical check with `geometricTest`, or a goal for `provePredicate`. Fixed values remain exact inputs to the numerical solver. The solver checks the residuals of the original relations against `scTol`. Samples supply candidate conjectures.
+
+The prover lifts finite `Double` values to exact binary rationals and uses integer polynomial arithmetic. It checks signs and revisits the original equations where an elimination multiplier vanishes. Only `ProofProved` makes `isProved` true. Inspect `prAssumptions` for the explicit premises, `prNonDegeneracy` for unresolved conditions and `prSummary` for the verdict. A proof establishes an implication for all configurations satisfying the premises. The [API reference](API_REFERENCE.md#数值解候选命题和证明) describes the supported relations and resource limits.
+
+Euler and Simson each assume a noncollinear triangle. The Simson proof covers every point on the circumcircle. The [illustration](demos/GeometricSceneShowcase.hs) applies additional constraints only to select the displayed instance.
 
 Geometric constructions and sampled fields return explicit errors for invalid inputs. Use `labResult` to propagate a failure in a figure. The default diffusion workspace budget is 256 MiB per grid. A sampled `Field3D` has a 128 MiB payload limit. See the [API reference](API_REFERENCE.md) for units, domain checks and worked examples.
 
@@ -78,7 +82,7 @@ Geometric constructions and sampled fields return explicit errors for invalid in
 
 - **`MathDraw.Lab.Theme`**: Two-layer visual styling separating global figure grammar (`FigureTheme`: TikZ stroke ladder, palette, `TypoTeXMath` / `TypoSans`, arrow tips) from composable 2D coordinate shells (`PlotChrome` merged via `<>`). Ships three orthogonal presets: `themeTextbook` (open origin axes, `stealth` arrows, transparent tick numerals, direct LaTeX curve labels), `themeMonograph` (print-first monochrome ink + automatic dash hierarchy), and `themeScientific` (boxed frame, sans-serif, grid, legend).
 - **`MathDraw.Lab.Euclid`**: Dedicated 2D synthetic Euclidean geometry DSL over `FigureTheme` (triangle centers, line/circle intersections, cubic Bezier circles/semicircles, `OverlayGroup` in/out circle clipping, right-angle & segment marks, directional LaTeX labels).
-- **`MathDraw.Lab.GeometricScene`**: Pure-Haskell declarative 2D geometric constraint solver & automated conjecture finder inspired by Wolfram `GeometricScene` (forward-mode dual numbers, multi-start Levenberg-Marquardt, `RandomInstance`, `GeometricSolveValues`, `GeometricTest`, `FindGeometricConjectures`, `UnconstrainedParameters`, and `GeometricStep`).
+- **`MathDraw.Lab.GeometricScene`** combines geometric construction, local assumptions, numerical solving, conjecture discovery and exact algebraic proofs. See [Numerical results and proofs](#numerical-results-and-proofs).
 
 ```bash
 lab/scripts/mathdraw-lab lab/demos/ThemeShowcase.hs -o lab/out/theme_showcase.pdf

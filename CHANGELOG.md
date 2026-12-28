@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- MathDraw Lab uses `Constraint` for construction, local assumptions, numerical tests and proof goals. Proof results expose explicit premises, remaining nonzero conditions and the number of exceptional cases checked. [Lab geometry API](lab/API_REFERENCE.md#数值解候选命题和证明)
 - SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Consecutive translucent paths inherit ink while retaining their individual paint operations. [Measurements and references](docs/SVG.md)
 - Rust `write_vector_svg` returns `Result<String, RenderError>`. SVG, PDF and contour extraction apply the scene's visibility workspace budget before allocating the coverage index.
 - Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
@@ -16,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Check exact signs and re-evaluate the original equations where a polynomial multiplier vanishes. Euler and Simson now pass under the noncollinearity assumption, including right triangles. Fixed numerical inputs retain their supplied values.
 - Keep dense SVG meshes opaque at reduced zoom and clip each multicolour surface to its outline. Preserve subpath origins and local references when packing SMIL animation frames.
 - Preserve narrow rings that still cover an area after PDF coordinate quantization. Regression checks cover empty clips, thin rings, edge colours, and overlapping translucent surfaces.
 - Reduce redraw work on the sphere-eversion frame `s35`. Five-run median draw time at 1,976 pixels went from 559.26 to 358.95 ms in MuPDF and from 678.23 to 291.86 ms in PDFium, against the previous build. [Measurement scope](docs/ARCHITECTURE.md#性能基线)

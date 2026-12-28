@@ -139,37 +139,53 @@ drawing = do
 | 未约束参数与步骤 | `addUnconstrainedPoint`、`addUnconstrainedScalar`、`addStep`、`sceneSteps`、`scenePointNames`、`sceneCircleNames` | 对应 `UnconstrainedParameters`（供 `RandomInstance` 随机采样）与 `GeometricStep`。 |
 | 声明式约束（`Constraint`） | `CFixPoint`、`CFixCircle`、`CFixCircleCenter`、`CFixScalar`、`CDistEq`、`CEqualDist`、`CRatioEq`、`CMidpoint`、`CCollinear`、`CParallel`、`CPerpendicular`、`CConcyclic`、`CAngleEq`、`CAngleVal`、`CConvex`、`CCongruentTri`、`CSimilarTri`、`COnCircle`、`CTangentLineSigned`、`CTangentExt`、`CTangentInt`、`CInDisk`、`CInTriangle`、`COnSegment`、`CEqualExpr`、`CPositiveRadius`、`CPositiveArea`、`CDistMin` | 覆盖相切、共线、共圆、角度、全等、相似、凸性、区域内点与符号表达式相等。 |
 | 数值求解与随机采样 | `defaultSolveConfig`、`solveScene`、`randomInstance`、`randomInstances`、`solvedPoint`、`solvedCircle`、`solvedScalar` | 多起点 LM 阻尼最小二乘求解与随机实例批量生成。 |
-| 符号量求值与断言校验 | `GeoExpr`（`ExprDist`、`ExprAngle`、`ExprArea`、`ExprRadius` 及四则运算）、`geometricSolveValue`、`geometricSolveValues`、`GeoPredicate`、`geometricTest`、`TestOutcome` | 对应 `GeometricSolveValues` 与 `GeometricTest`。 |
-| 自动发现 + 吴方法证明 | `findGeometricConjectures`、`formatConjecture`、`provePredicate`、`proveConjecture`、`findAndProveConjectures`、`ProofResult`、`ProvedConjecture`、`isProved` | 数值样本只筛选 `Conjecture`，`ConjectureKind` 指明待证关系。证明器独立检查代数蕴含。 |
+| 符号量求值与断言校验 | `GeoExpr`（`ExprDist`、`ExprAngle`、`ExprArea`、`ExprRadius` 及四则运算）、`geometricSolveValue`、`geometricSolveValues`、`geometricTest`、`TestOutcome` | 对应 `GeometricSolveValues` 与 `GeometricTest`。 |
+| 自动发现 + 吴方法证明 | `findGeometricConjectures`、`formatConjecture`、`provePredicate`、`proveConjecture`、`findAndProveConjectures`、`ProofResult`、`ProofStatus`、`ProvedConjecture`、`isProved` | 数值样本只筛选 `Conjecture`，`ConjectureKind` 指明待证关系。证明器独立检查代数蕴含。 |
 | 内置著名定理场景 | `sceneMalfatti`、`sceneVarignon`、`sceneEulerLine`、`sceneSimsonLine` | 开箱即用的经典定理声明式场景。 |
 
 ### 数值解、候选命题和证明
 
-`addConstraint` 和 `addConstraints` 在场景上累积条件。变量句柄记录创建时的声明前缀，包括类型、名称、初值和采样范围。派生场景可以使用该前缀的句柄。声明前缀完全相同的纯值等价。重名、越界、声明不匹配及非有限值均在计算前检查。
+`Constraint` 统一表示构造条件、局部假设、数值检验和待证目标。`addConstraint`、`addConstraints`、`addStep` 记录构造，`assuming :: [Constraint] -> SceneSpec -> SceneSpec` 在派生场景中追加假设，多次调用取合取。变量句柄记录声明前缀，派生场景可以使用前缀中的变量。重名、越界、声明不匹配及非有限值均在计算前检查。
 
-`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` 使用对偶数计算雅可比矩阵。默认最多迭代 160 次、重启 8 次、扰动幅度 0.35、最大绝对残差容限 `1e-10`。求解结果公开 `srValues`、`srMaxResidual`、`srIterations`、`srRestartUsed`。`solvedPoint`、`solvedCircle`、`solvedScalar`、`geometricSolveValue`、`geometricSolveValues` 都返回 `Either String a`。半径不得为负。`CPositiveRadius` 要求正半径。`CInTriangle` 和 `CConvex` 接受任一绕向。`CPositiveArea` 要求有向面积为正，指定下界作用于两倍有向面积。相切要求正半径，圆与圆的圆心必须不同。`CTangentInt outer inner` 的外圆半径大于内圆。`CTangentLineSigned` 的方向参数为 +1 或 −1。`geometricTest` 只报告给定样本是否满足指定容差。
-
-`provePredicate` 和 `proveConjecture` 返回 `ProofResult`。有限 `Double` 先用 `toRational` 按二进制实际值精确提升，之后才平方、通分和消元。多项式系数与指数使用任意精度 `Integer`。例如输入 `0.1 :: Double` 代表 `3602879701896397/36028797018963968`。传入前已舍入的十进制或大整数无法还原。随机样本、近似解和容差不参与证明。
-
-| 返回值 | 可以据此得出的结论 |
+| 关系 | 数学语义 |
 | --- | --- |
-| `ProofProved` | 假设蕴含目标等式，所需非零条件均已消解。仅此时 `isProved` 返回 `True`。 |
-| `ProofConditional` | 精确伪余为零，仍需 `prNonDegeneracy` 中的非零条件。`prSummary` 给出坐标约定与条件。 |
-| `ProofUnproved` | 目标或假设不受支持、输入无效、发现矛盾或退化、超出计算预算、余式非零等。不能据此断言命题为假。 |
+| `Distinct a b`、`NonCollinear a b c` | 两点不同、三点不共线。非共线允许两种绕向，蕴含三条边长度均为正。 |
+| `NonZero e`、`Positive e`、`NonNegative e` | 表达式分别满足 $e \ne 0$、$e>0$、$e \ge 0$。用 `Positive (ExprSub x y)` 表示 $x>y$。 |
+| `CPositiveArea a b c m`、`CPositiveRadius c m`、`CDistMin a b m` | 两倍有向面积、半径、距离分别至少为 $m$。前两项还要求严格为正。无向面积 `ExprArea` 取行列式绝对值的一半。 |
+| `CParallel`、`CPerpendicular`、`CConcyclic` | 向量行列式为零、点积为零、四点不同且前三点不共线并满足共圆行列式。需要非零向量时可用 `Distinct` 约束两端点。 |
 
-后两种结果的 `prSummary` 以 `MathDraw Lab Prover can not prove it now.` 开头。证明只说明在满足假设的构型上成立，不保证构型存在。平行、垂直分别指向量行列式、点积为零。共圆要求四点不同且前三点不共线。距离等式可以平方为必要条件，忽略不等式会扩大待检构型集合。角度等不支持的等式会明确报告。证明器按 2,500 项限制三角化与伪除过程，并检查中间乘积规模。
+`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` 用对偶数计算雅可比矩阵，固定值直接代入，只迭代自由坐标。默认最多迭代 160 次、重启 8 次、扰动幅度 0.35、最大绝对残差容限 `1e-10`。求解结果公开 `srValues`、`srMaxResidual`、`srIterations`、`srRestartUsed`。`solvedPoint`、`solvedCircle`、`solvedScalar`、`geometricSolveValue`、`geometricSolveValues` 返回 `Either String a`。半径须非负。`CInTriangle` 和 `CConvex` 接受任一绕向。相切要求正半径，圆与圆的圆心必须不同。`CTangentInt outer inner` 的外圆半径大于内圆。`CTangentLineSigned` 的方向参数为 +1 或 −1。`geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome` 检查样本残差及定义域。严格符号和非退化条件独立于残差容差。
+
+`provePredicate :: SceneSpec -> Constraint -> ProofResult` 与 `proveConjecture` 共用精确证明过程。有限 `Double` 先按实际二进制值转成有理数，之后才平方和通分。多项式系数和指数使用 `Integer`。例如 `0.1 :: Double` 代表 `3602879701896397/36028797018963968`。传入前已丢失的精度无法恢复。采样区间、初值和数值容差只用于寻找实例与猜想。
+
+| `prStatus` | 含义 |
+| --- | --- |
+| `ProofProved` | 所有满足构造和显式假设的构型都满足目标。仅此状态令 `isProved` 返回 `True`。 |
+| `ProofConditional` | 一般情形的精确伪余为零，仍需 `prNonDegeneracy` 中的非零条件。 |
+| `ProofUnproved` | 发现矛盾、输入无效、关系不受支持、推导不足或预算耗尽等。无法据此断言目标为假。 |
+
+`prAssumptions` 原样返回 `assuming` 的输入。`prNonDegeneracy` 只列消元所需且尚未消解的额外条件。`prCaseSplits` 记录检查的零值分支数，`prTriangularSize` 记录主分支的三角列长度。后两种状态的 `prSummary` 以 `MathDraw Lab Prover can not prove it now.` 开头。证明针对逻辑蕴含，构型是否存在须单独判断。
+
+符号推导支持多项式、有理式、直接比较距离或无向面积等关系。分母必须非零，平方比较保留符号限制。角度、一般嵌套根式和部分负边距区域超出当前能力。符号推导以实数单项式的线性约束、偶次幂非负性和已知界的乘积为依据。三角化、伪除、符号消元和分类按 2,500 的工作预算限制规模。未能覆盖的零值分支保留原非零条件。
 
 ```haskell
 demoProof :: IO ()
 demoProof = do
-  let (scene,_,(a,b,c,d)) = sceneVarignon
-      proof = provePredicate scene (PredEqualDist a b c d)
-  putStrLn (prSummary proof)
+  let (x, s1) = addFreeScalar 0 emptyScene
+      (y, s2) = addFreeScalar 1 s1
+      u = ExprScalar x
+      v = ExprScalar y
+      zero = ExprConst 0
+      scene = addConstraint (CEqualExpr (ExprMul u v) zero) s2
+      goal = CEqualExpr v zero
+      conditional = provePredicate scene goal
+      proved = provePredicate (assuming [NonZero u] scene) goal
+  mapM_ (putStrLn . prSummary) [conditional, proved]
 ```
 
-[几何场景示例](demos/GeometricSceneShowcase.hs) 分开显示 Varignon 中点向量关系的证明结果、面积比近似值及 Simson 线的条件结论。
+上例从 $xy=0$ 推出 $y=0$ 时，$x=0$ 的分支允许任意 $y$。声明 $x \ne 0$ 后才可消去 $x$。如果增加等式 $(x-1)y=0$，证明器也能在 $x=0$ 时推出 $y=0$，此时无需额外假设。
 
----
+`sceneEulerLine` 与 `sceneSimsonLine` 都只显式假设 `NonCollinear a b c`。前者证明外心、重心、垂心的共线行列式为零，允许三心重合。后者对外接圆上的任意点证明三个垂足共线，包括直角三角形和圆周点恰为顶点的情形。[第 21 号示例](demos/GeometricSceneShowcase.hs) 另在取图时选择便于排版的实例，图注读取实际证明状态。
 
 ## 8. `MathDraw.Lab.Annotation` — 二维通用标注与避让
 

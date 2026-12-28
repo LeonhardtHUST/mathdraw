@@ -57,7 +57,45 @@ data Constraint
   | CPositiveRadius CircVar Double
   | CPositiveArea PtVar PtVar PtVar Double
   | CDistMin PtVar PtVar Double
+  | Distinct PtVar PtVar
+  | NonCollinear PtVar PtVar PtVar
+  | NonZero GeoExpr
+  | Positive GeoExpr
+  | NonNegative GeoExpr
   deriving (Show, Eq)
+
+-- An absolute coordinate pin precludes a change of reference frame.
+coordinatePins :: Constraint -> [(Int, Double)]
+coordinatePins con =
+  let pair i (x,y) = [(i,x),(i+1,y)]
+  in case con of
+    CFixPoint (PtVar k) xy -> pair (slotIndex k) xy
+    CFixCircle (CircVar k) xy r -> pair (slotIndex k) xy ++ [(slotIndex k+2,r)]
+    CFixCircleCenter (CircVar k) xy -> pair (slotIndex k) xy
+    _ -> []
+
+fixedValues :: Constraint -> [(Int, Double)]
+fixedValues (CFixScalar (ScalarVar k) x) = [(slotIndex k,x)]
+fixedValues con = coordinatePins con
+
+-- These preconditions are part of the relation for both evaluation and proof.
+domainConditions :: Constraint -> [Constraint]
+domainConditions con =
+  let proper (a,b,c) = NonCollinear a b c
+      radius = Positive . ExprRadius
+  in case con of
+    NonCollinear a b c -> [Distinct a b, Distinct b c, Distinct c a]
+    CPositiveArea a b c _ -> [NonCollinear a b c]
+    CConcyclic a b c d -> [NonCollinear a b c, Distinct a d, Distinct b d, Distinct c d]
+    CInTriangle _ a b c _ -> [NonCollinear a b c]
+    COnSegment _ a b _ -> [Distinct a b]
+    CPositiveRadius c _ -> [radius c]
+    CCongruentTri abc def -> [proper abc, proper def]
+    CSimilarTri abc def -> [proper abc, proper def]
+    CTangentLineSigned c a b _ -> [radius c, Distinct a b]
+    CTangentExt c d -> [radius c, radius d]
+    CTangentInt c d -> [Positive (ExprSub (ExprRadius c) (ExprRadius d)), radius d]
+    _ -> []
 
 data GeometricStep = GeometricStep
   { gsName        :: String
@@ -69,43 +107,12 @@ data UnconstrainedParam
   | UncScalar ScalarVar (Double, Double)
   deriving (Show, Eq)
 
-data GeoPredicate
-  = PredCollinear PtVar PtVar PtVar
-  | PredConcyclic PtVar PtVar PtVar PtVar
-  | PredParallel PtVar PtVar PtVar PtVar
-  | PredPerpendicular PtVar PtVar PtVar PtVar
-  | PredEqualDist PtVar PtVar PtVar PtVar
-  | PredEqualAngle PtVar PtVar PtVar PtVar PtVar PtVar
-  | PredMidpoint PtVar PtVar PtVar
-  | PredOnCircle PtVar CircVar
-  | PredTangentExt CircVar CircVar
-  | PredTangentInt CircVar CircVar
-  | PredConvex [PtVar]
-  | PredInTriangle PtVar PtVar PtVar PtVar
-  | PredInDisk PtVar CircVar
-  deriving (Show, Eq)
-
-predicateToConstraint :: GeoPredicate -> Constraint
-predicateToConstraint pr = case pr of
-  PredCollinear a b c           -> CCollinear a b c
-  PredConcyclic a b c d         -> CConcyclic a b c d
-  PredParallel a b c d          -> CParallel a b c d
-  PredPerpendicular a b c d     -> CPerpendicular a b c d
-  PredEqualDist a b c d         -> CEqualDist a b c d
-  PredEqualAngle a1 v1 b1 a2 v2 b2 -> CAngleEq a1 v1 b1 a2 v2 b2
-  PredMidpoint m a b            -> CMidpoint m a b
-  PredOnCircle p c              -> COnCircle p c
-  PredTangentExt c1 c2          -> CTangentExt c1 c2
-  PredTangentInt c1 c2          -> CTangentInt c1 c2
-  PredConvex pts                -> CConvex pts 0.0
-  PredInTriangle p a b c        -> CInTriangle p a b c 0.0
-  PredInDisk p c                -> CInDisk p c 0.0
-
 data SceneSpec = SceneSpec
   { ssNumScalars    :: Int
   , ssScope         :: Scope
   , ssInitial       :: [Double]
   , ssConstraints   :: [Constraint]
+  , ssAssumptions   :: [Constraint]
   , ssSteps         :: [GeometricStep]
   , ssPointNames    :: [(String, PtVar)]
   , ssCircleNames   :: [(String, CircVar)]
@@ -115,7 +122,14 @@ data SceneSpec = SceneSpec
 type GeometricScene = SceneSpec
 
 emptyScene :: SceneSpec
-emptyScene = SceneSpec 0 [] [] [] [] [] [] []
+emptyScene = SceneSpec 0 [] [] [] [] [] [] [] []
+
+-- A derived scene keeps the caller's premises separate from construction steps.
+assuming :: [Constraint] -> SceneSpec -> SceneSpec
+assuming cs sc = sc { ssAssumptions = ssAssumptions sc ++ cs }
+
+sceneConditions :: SceneSpec -> [Constraint]
+sceneConditions sc = ssConstraints sc ++ ssAssumptions sc
 
 declare :: Variable -> Binding -> Maybe String -> [Double] -> SceneSpec -> (Slot, SceneSpec)
 declare kind binding name hints sc =
@@ -266,6 +280,11 @@ validateConstraint scope con =
     CPositiveRadius c m -> circ c >> number m
     CPositiveArea a b c m -> pts [a,b,c] >> number m
     CDistMin a b d -> pts [a,b] >> distance d
+    Distinct a b -> pts [a,b]
+    NonCollinear a b c -> pts [a,b,c]
+    NonZero expr -> validateExpr scope expr
+    Positive expr -> validateExpr scope expr
+    NonNegative expr -> validateExpr scope expr
 
 validateScene :: SceneSpec -> Either String ()
 validateScene sc = do
@@ -278,4 +297,6 @@ validateScene sc = do
     then pure ()
     else Left "Duplicate geometry variable name"
   if all validRange (ssUnconstrained sc) then pure () else Left "Invalid sampling range"
-  mapM_ (validateConstraint (ssScope sc)) (ssConstraints sc)
+  mapM_ (validateConstraint (ssScope sc)) (sceneConditions sc)
+  let pins = nub (concatMap fixedValues (sceneConditions sc))
+  if unique (map fst pins) then pure () else Left "Conflicting fixed values"

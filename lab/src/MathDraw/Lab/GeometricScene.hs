@@ -24,6 +24,7 @@ module MathDraw.Lab.GeometricScene
   , addUnconstrainedScalar
   , addConstraint
   , addConstraints
+  , assuming
   , addStep
   , sceneSteps
   , scenePointNames
@@ -42,7 +43,6 @@ module MathDraw.Lab.GeometricScene
   , geometricSolveValue
   , geometricSolveValues
     -- * GeometricTest
-  , GeoPredicate (..)
   , TestOutcome (..)
   , geometricTest
     -- * FindGeometricConjectures
@@ -51,7 +51,14 @@ module MathDraw.Lab.GeometricScene
   , findGeometricConjectures
   , formatConjecture
     -- * Wu's Method Algebraic Prover (Discover -> Prove Closed Loop)
-  , ProofResult (..)
+  , ProofStatus (..)
+  , ProofResult
+  , prStatus
+  , prAssumptions
+  , prNonDegeneracy
+  , prCaseSplits
+  , prTriangularSize
+  , prSummary
   , ProvedConjecture (..)
   , isProved
   , provePredicate
@@ -64,10 +71,12 @@ module MathDraw.Lab.GeometricScene
   , sceneSimsonLine
   ) where
 
-import Data.Array (Array, (!), elems, listArray)
+import Data.Array (Array, (!), (//), elems, listArray)
 import Data.List (nub, sortOn)
 import qualified MathDraw.Core as C
+import MathDraw.Lab.Internal.GeoAlgebra (constraintFacts, holdsAt)
 import MathDraw.Lab.Internal.GeoModel
+import MathDraw.Lab.Internal.WuProver (polyVar)
 import MathDraw.Lab.Internal.GeoSolver
 import MathDraw.Lab.Internal.Numeric (finite)
 import MathDraw.Lab.Internal.GeoProof
@@ -214,6 +223,11 @@ evalConstraint xs con = case con of
     let (x1, y1) = getPt xs p1; (x2, y2) = getPt xs p2; (x3, y3) = getPt xs p3
     in [dHinge (dConst minA - ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1)))]
   CDistMin p1 p2 minD           -> [dHinge (dConst minD - distDual xs p1 p2)]
+  Positive e                    -> [dHinge (negate (evalExprDual xs e))]
+  NonNegative e                 -> [dHinge (negate (evalExprDual xs e))]
+  NonZero {}                    -> []
+  Distinct {}                   -> []
+  NonCollinear {}               -> []
 
 area2 :: Values -> PtVar -> PtVar -> PtVar -> Dual
 area2 xs a b c =
@@ -235,45 +249,40 @@ polygonResidual xs vs margin =
 
 -- Domain checks are independent of a user's residual tolerance.
 defined :: Values -> Constraint -> Bool
-defined xs con =
-  let pointAt p = let (Dual x _,Dual y _) = getPt xs p in (toRational x,toRational y)
-      orientation a b c =
-        let (x,y) = pointAt a; (u,v) = pointAt b; (p,q) = pointAt c
-        in (u-x)*(q-y) - (v-y)*(p-x)
-      proper a b c = orientation a b c /= 0
-      distinct ps = length (nub (map pointAt ps)) == length ps
-      circleAt c = let (Dual x _,Dual y _,Dual r _) = getCirc xs c in ((x,y),r)
-      radius = snd . circleAt
-      separate c d = fst (circleAt c) /= fst (circleAt d)
-  in case con of
-    CTangentInt c d -> separate c d && radius c > radius d && radius d > 0
-    CTangentExt c d -> separate c d && radius c > 0 && radius d > 0
-    CTangentLineSigned c a b _ -> radius c > 0 && pointAt a /= pointAt b
-    CPositiveRadius c _ -> radius c > 0
-    CPositiveArea a b c _ -> orientation a b c > 0
-    CInTriangle _ a b c _ -> proper a b c
-    CConvex ps _ -> let Dual area _ = polygonArea2 xs ps in distinct ps && finite area && area /= 0
-    CConcyclic a b c d -> distinct [a,b,c,d] && proper a b c
-    CCongruentTri (a,b,c) (d,e,f) -> proper a b c && proper d e f
-    CSimilarTri (a,b,c) (d,e,f) -> proper a b c && proper d e f
-    _ -> True
+defined xs con = all (defined xs) (domainConditions con) && valid
+  where
+    at i = let Dual v _ = xs ! i in toRational v
+    pointAt (PtVar k) = (at (slotIndex k),at (slotIndex k+1))
+    center (CircVar k) = (at (slotIndex k),at (slotIndex k+1))
+    exact = either (const False) (all (holdsAt at)) (constraintFacts polyVar con)
+    valid = case con of
+      CTangentInt c d -> center c /= center d
+      CTangentExt c d -> center c /= center d
+      Distinct a b -> pointAt a /= pointAt b
+      NonCollinear {} -> exact
+      Positive {} -> exact
+      NonNegative {} -> exact
+      NonZero {} -> exact
+      CPositiveArea {} -> exact
+      CConvex ps _ ->
+        let Dual area _ = polygonArea2 xs ps
+        in length (nub (map pointAt ps)) == length ps && finite area && area /= 0
+      _ -> True
 
-evalResiduals :: [Constraint] -> [Double] -> [Double]
-evalResiduals cs xs =
-  let ds = vector (map dConst xs)
-  in [val | Dual val _ <- concatMap (evalConstraint ds) cs]
+-- LM varies only free coordinates. Reconstruct the full vector for each
+-- evaluation so that a pin has its exact value and a zero derivative.
+residuals :: [Constraint] -> Values -> [Dual]
+residuals cs ds = concatMap (evalConstraint ds) cs
 
-jacobian :: [Constraint] -> [Double] -> [[Double]]
-jacobian cs xs =
-  let column j =
-        let ds = vector [Dual v (if i == j then 1 else 0) | (i,v) <- zip [0..] xs]
-        in [dv | Dual _ dv <- concatMap (evalConstraint ds) cs]
+jacobian :: ([Dual] -> [Dual]) -> [Double] -> [[Double]]
+jacobian evaluate xs =
+  let column j = [dv | Dual _ dv <- evaluate [Dual v (if i == j then 1 else 0) | (i,v) <- zip [0..] xs]]
   in map column [0..length xs-1]
 
 checkedResidual :: Scope -> [Constraint] -> [Double] -> Either String Double
 checkedResidual scope cs xs = do
   let ds = vector (map dConst xs)
-      err = normInf (evalResiduals cs xs)
+      err = normInf [val | Dual val _ <- residuals cs ds]
       radii = [r | Declaration i Circle _ _ _ <- scope, let Dual r _ = ds ! (i+2)]
   finiteValues (err:xs)
   if all (>=0) radii then pure () else Left "Negative circle radius"
@@ -318,15 +327,22 @@ solveScene cfg sc = do
     then Left "Invalid solver configuration"
     else attempt 0
   where
-    cs = ssConstraints sc
+    cs = sceneConditions sc
+    pins = concatMap fixedValues cs
+    free = [i | i <- [0..ssNumScalars sc-1], i `notElem` map fst pins]
+    base = vector (ssInitial sc) // pins
+    expand xs = fmap dConst base // zip free xs
+    evaluate = residuals cs . expand
+    errors xs = [val | Dual val _ <- evaluate (map dConst xs)]
     attempt k
       | k > scRestarts cfg = Left "No finite, non-degenerate solution within the requested tolerance"
       | otherwise =
-          let start = jitterVec k (scJitter cfg) (ssInitial sc)
-              result = runLM (evalResiduals cs) (jacobian cs) (scMaxIter cfg) (scTol cfg) start
+          let start = jitterVec k (scJitter cfg) [base ! i | i <- free]
+              result = runLM errors (jacobian evaluate) (scMaxIter cfg) (scTol cfg) start
           in case result of
-            Just (xs,it) | Right err <- checkedResidual (ssScope sc) cs xs, err <= scTol cfg ->
-              Right (SolvedScene (ssScope sc) (vector xs) err it k)
+            Just (xs,it) | let values = base // zip free xs
+                         , Right err <- checkedResidual (ssScope sc) cs (elems values)
+                         , err <= scTol cfg -> Right (SolvedScene (ssScope sc) values err it k)
             _ -> attempt (k+1)
 
 -- Sample all UnconstrainedParameters deterministically from a seed and pin them.
@@ -395,10 +411,9 @@ data TestOutcome = TestOutcome
   , toSummary  :: String
   } deriving (Show, Eq)
 
-geometricTest :: Double -> [SolvedScene] -> GeoPredicate -> TestOutcome
-geometricTest tol sols pr =
-  let con = predicateToConstraint pr
-      test sol = validateConstraint (srScope sol) con >> checkedResidual (srScope sol) [con] (srValues sol)
+geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome
+geometricTest tol sols con =
+  let test sol = validateConstraint (srScope sol) con >> checkedResidual (srScope sol) [con] (srValues sol)
       invalid reason = TestOutcome False (1/0) ("Invalid geometric test. " ++ reason)
   in case mapM test sols of
     Left reason -> invalid reason
@@ -480,7 +495,7 @@ discoverTriples tol sols pts =
            | distinctPts sols [pa, pb, pc] && err < tol]
       checkMid ((na, pa), (nb, pb), (nc, pc)) =
         let tryM (nm, pm) (n1, p1) (n2, p2) =
-              let e = toMaxError (geometricTest tol sols (PredMidpoint pm p1 p2))
+              let e = toMaxError (geometricTest tol sols (CMidpoint pm p1 p2))
               in [Conjecture (ConjMidpoint nm n1 n2) e (nm ++ " = Midpoint(" ++ n1 ++ ", " ++ n2 ++ ")")
                  | distinctPts sols [pm, p1, p2] && e < tol]
         in tryM (na, pa) (nb, pb) (nc, pc)
@@ -502,14 +517,14 @@ discoverQuadruples tol sols pts =
       checkConc ((na, pa), (nb, pb), (nc, pc), (nd, pd)) =
         let notCol = all (\(u, v, w) -> maximum [collinearErr s u v w | s <- sols] > 1.0e-3)
                        [(pa, pb, pc), (pa, pb, pd), (pa, pc, pd), (pb, pc, pd)]
-            e = toMaxError (geometricTest tol sols (PredConcyclic pa pb pc pd))
+            e = toMaxError (geometricTest tol sols (CConcyclic pa pb pc pd))
         in [Conjecture (ConjConcyclic na nb nc nd) e ("Concyclic(" ++ na ++ ", " ++ nb ++ ", " ++ nc ++ ", " ++ nd ++ ")")
            | distinctPts sols [pa, pb, pc, pd] && notCol && e < tol]
       checkSegPair (((_, (na, pa)), (_, (nb, pb))), ((_, (nc, pc)), (_, (nd, pd)))) =
         let ok = distinctPts sols [pa, pb, pc, pd]
-            ePar  = toMaxError (geometricTest tol sols (PredParallel pa pb pc pd))
-            ePerp = toMaxError (geometricTest tol sols (PredPerpendicular pa pb pc pd))
-            eDist = toMaxError (geometricTest tol sols (PredEqualDist pa pb pc pd))
+            ePar  = toMaxError (geometricTest tol sols (CParallel pa pb pc pd))
+            ePerp = toMaxError (geometricTest tol sols (CPerpendicular pa pb pc pd))
+            eDist = toMaxError (geometricTest tol sols (CEqualDist pa pb pc pd))
         in [Conjecture (ConjParallel na nb nc nd) ePar (na ++ nb ++ " || " ++ nc ++ nd) | ok && ePar < tol]
            ++ [Conjecture (ConjPerp na nb nc nd) ePerp (na ++ nb ++ " perp " ++ nc ++ nd) | ok && ePerp < tol]
            ++ [Conjecture (ConjEqualDist na nb nc nd) eDist ("|" ++ na ++ nb ++ "| = |" ++ nc ++ nd ++ "|") | ok && eDist < tol]
@@ -568,7 +583,8 @@ sceneEulerLine =
       (pH, s6) = addFreePointNamed "H" (2.2, 1.8) s5
       (mAB, s7) = addFreePoint (2.2, 0.2) s6
       (mBC, s8) = addFreePoint (3.2, 1.8) s7
-      sc = addStep "Circumcenter O" [CEqualDist pO pA pO pB, CEqualDist pO pB pO pC]
+      sc = assuming [NonCollinear pA pB pC]
+         $ addStep "Circumcenter O" [CEqualDist pO pA pO pB, CEqualDist pO pB pO pC]
          $ addStep "Centroid G" [CMidpoint mAB pA pB, CMidpoint mBC pB pC, CCollinear pC pG mAB, CCollinear pA pG mBC]
          $ addStep "Orthocenter H" [CPerpendicular pA pH pB pC, CPerpendicular pB pH pC pA] s8
   in (sc, (pA, pB, pC), (pO, pG, pH))
@@ -585,16 +601,13 @@ sceneSimsonLine =
       (pD, s6) = addFreePointNamed "D" (3.1, 2.0) s5
       (pE, s7) = addFreePointNamed "E" (2.0, 2.6) s6
       (pF, s8) = addFreePointNamed "F" (4.3, 0.3) s7
-      (ang, s9) = addUnconstrainedScalar "theta" (0.25, 0.85) s8
-      sc = addStep "Circumcircle"
-             [ COnCircle pA cO, COnCircle pB cO, COnCircle pC cO, CPositiveRadius cO 0.5 ]
-         $ addStep "Point P on circumcircle"
-             [ COnCircle pP cO, CEqualExpr (ExprDist pP pB) (ExprMul (ExprScalar ang) (ExprRadius cO))
-             , CPositiveArea pB pP pC 0.4 ]
+      sc = assuming [NonCollinear pA pB pC]
+         $ addStep "Circumcircle" [COnCircle pA cO, COnCircle pB cO, COnCircle pC cO]
+         $ addStep "Point P on circumcircle" [COnCircle pP cO]
          $ addStep "Perpendicular feet D, E, F"
              [ CCollinear pD pB pC, CPerpendicular pP pD pB pC
              , CCollinear pE pC pA, CPerpendicular pP pE pC pA
-             , CCollinear pF pA pB, CPerpendicular pP pF pA pB ] s9
+             , CCollinear pF pA pB, CPerpendicular pP pF pA pB ] s8
   in (sc, (pA, pB, pC), pP, cO, (pD, pE, pF))
 
 data ProvedConjecture = ProvedConjecture
@@ -602,21 +615,21 @@ data ProvedConjecture = ProvedConjecture
   , pcProof      :: ProofResult
   } deriving (Show, Eq)
 
-conjectureToPredicate :: SceneSpec -> Conjecture -> Maybe GeoPredicate
+conjectureToPredicate :: SceneSpec -> Conjecture -> Maybe Constraint
 conjectureToPredicate sc conj =
   let lk nm = lookup nm (ssPointNames sc)
   in case conjKind conj of
-    ConjCollinear a b c     -> PredCollinear <$> lk a <*> lk b <*> lk c
-    ConjMidpoint m a b      -> PredMidpoint <$> lk m <*> lk a <*> lk b
-    ConjConcyclic a b c d   -> PredConcyclic <$> lk a <*> lk b <*> lk c <*> lk d
-    ConjParallel a b c d    -> PredParallel <$> lk a <*> lk b <*> lk c <*> lk d
-    ConjPerp a b c d        -> PredPerpendicular <$> lk a <*> lk b <*> lk c <*> lk d
-    ConjEqualDist a b c d   -> PredEqualDist <$> lk a <*> lk b <*> lk c <*> lk d
+    ConjCollinear a b c     -> CCollinear <$> lk a <*> lk b <*> lk c
+    ConjMidpoint m a b      -> CMidpoint <$> lk m <*> lk a <*> lk b
+    ConjConcyclic a b c d   -> CConcyclic <$> lk a <*> lk b <*> lk c <*> lk d
+    ConjParallel a b c d    -> CParallel <$> lk a <*> lk b <*> lk c <*> lk d
+    ConjPerp a b c d        -> CPerpendicular <$> lk a <*> lk b <*> lk c <*> lk d
+    ConjEqualDist a b c d   -> CEqualDist <$> lk a <*> lk b <*> lk c <*> lk d
 
 proveConjecture :: SceneSpec -> Conjecture -> ProofResult
 proveConjecture sc =
   let prove = provePredicate sc
-  in maybe (unproved "unknown point in conjecture") prove . conjectureToPredicate sc
+  in maybe (unproved sc "unknown point in conjecture") prove . conjectureToPredicate sc
 
 findAndProveConjectures :: Int -> Int -> SceneSpec -> [ProvedConjecture]
 findAndProveConjectures seed numInst sc =

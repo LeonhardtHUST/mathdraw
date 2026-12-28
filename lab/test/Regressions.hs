@@ -79,26 +79,26 @@ geometryChecks =
       (dot,circles) = addFixedCircle (2,0) 0 c2
       tiny t' = points4 addFixedPoint (0,0) (t',0) (t',t') (0,2*t')
       noncyclic len = let (s,r1,r2,r3,r4) = tiny len
-                      in satisfied s (PredConcyclic r1 r2 r3 r4) == Right False
-  in [ check "exact nonzero determinant cannot prove collinearity" (not (isProved (provePredicate sc (PredCollinear a b c))))
-     , check "different sub-micron distances remain unequal" (not (isProved (provePredicate lengths (PredEqualDist w x y z))))
-     , check "distinct finite constants stay distinct" (not (isProved (provePredicate offset (PredEqualDist h l h n))))
+                      in satisfied s (CConcyclic r1 r2 r3 r4) == Right False
+  in [ check "exact nonzero determinant cannot prove collinearity" (not (isProved (provePredicate sc (CCollinear a b c))))
+     , check "different sub-micron distances remain unequal" (not (isProved (provePredicate lengths (CEqualDist w x y z))))
+     , check "distinct finite constants stay distinct" (not (isProved (provePredicate offset (CEqualDist h l h n))))
      , check "constant equations still have residuals" (isLeft (constant 2) && fmap srMaxResidual (constant 1) == Right 0)
      , check "nonfinite constraints fail in either order" (all (isLeft . solve . flip addConstraints s0) [[pin,bad],[bad,pin]])
      , check "inconsistent pins obey configured tolerance" (isLeft (solve (addConstraints [pin,CFixScalar v 1.0e-6] s0)))
      , check "point outside the scene fails safely" (isLeft (solve (addConstraint (CFixPoint c (0,0)) s0)))
      , check "same index with a different declaration cannot alias" (isLeft (solve (addConstraint (CFixPoint foreignPoint (0,0)) triangle)))
-     , check "containment ignores winding" (all ((== Right True) . satisfied triangle) [PredInTriangle m p q t, PredInTriangle m p t q])
-     , check "degenerate triangle has no interior" (satisfied flat (PredInTriangle u i j k) == Right False)
-     , check "bow ties are not convex" (satisfied crossed (PredConvex [h1,h2,h3,h4]) == Right False)
+     , check "containment ignores winding" (all ((== Right True) . satisfied triangle) [CInTriangle m p q t 0, CInTriangle m p t q 0])
+     , check "degenerate triangle has no interior" (satisfied flat (CInTriangle u i j k 0) == Right False)
+     , check "bow ties are not convex" (satisfied crossed (CConvex [h1,h2,h3,h4] 0) == Right False)
      , check "no negative solved circle radius" (isLeft (solve negativeCircle))
      , check "internal tangency requires two different circles"
-         (map (satisfied circles . PredTangentInt outer) [copy,inner] == [Right False,Right True])
+         (map (satisfied circles . CTangentInt outer) [copy,inner] == [Right False,Right True])
      , check "a zero-radius point is not tangent to a circle"
-         (satisfied circles (PredTangentExt outer dot) == Right False)
+         (satisfied circles (CTangentExt outer dot) == Right False)
      , check "concyclicity rejects a noncyclic shape at every scale"
          (all noncyclic [1,1.0e-7,1.0e-100])
-     , check "convex polygons require area and accept either winding" (map (satisfied triangle . PredConvex) [[],[p,q],[p,q,t],[p,t,q]] == map Right [False,False,True,True])
+     , check "convex polygons require area and accept either winding" (map (satisfied triangle . flip CConvex 0) [[],[p,q],[p,q,t],[p,t,q]] == map Right [False,False,True,True])
      ]
 
 proofChecks :: [Check]
@@ -106,28 +106,156 @@ proofChecks =
   let (sc,a,b,c,d) = points4 addFixedPoint (0,0) (1,0) (2,0) (3,0)
       (squareSc,w,x,y,z) = points4 addFixedPoint (0,0) (1,0) (1,1) (0,1)
       (sf,p,q,r) = points3 addFreePoint (0,0) (1,0) (0,1)
-      equal = PredEqualDist p q p r
+      equal = CEqualDist p q p r
       dist = CEqualExpr (ExprDist p q) (ExprDist p r)
       cannot pr = not (isProved pr) && "MathDraw Lab Prover can not prove it now" `isPrefixOf` prSummary pr
       testRatio k = provePredicate (addConstraint (CRatioEq p q p r k) sf) equal
       unequal len =
         let (points,h,i,j) = points3 addFixedPoint (0,0) (len,0) (0,len*2)
-        in cannot (provePredicate points (PredEqualDist h i h j))
+        in cannot (provePredicate points (CEqualDist h i h j))
       contradiction = addConstraint (CEqualExpr (ExprConst 1) (ExprConst 2)) sf
       (stray,_) = addFreePoint (0,23) emptyScene
-  in [ check "zero circle determinant needs nondegenerate points" (cannot (provePredicate sc (PredConcyclic a b c d)))
-     , check "fixed unit square lies on a circle" (isProved (provePredicate squareSc (PredConcyclic w x y z)))
-     , check "unsupported predicates warn" (cannot (provePredicate sc (PredInTriangle a b c d)))
+  in [ check "zero circle determinant needs nondegenerate points" (cannot (provePredicate sc (CConcyclic a b c d)))
+     , check "fixed unit square lies on a circle" (isProved (provePredicate squareSc (CConcyclic w x y z)))
+     , check "unsupported predicates warn" (cannot (provePredicate sc (CAngleVal a b c 0)))
      , check "proof rejects nonfinite inputs" (cannot (testRatio (0/0)) && cannot (testRatio (1/0)))
      , check "exact squares beyond floating point range" (all unequal [1.0e-200,1.0e200])
      , check "inconsistent constant hypotheses must not prove reflexivity"
-         (cannot (provePredicate contradiction (PredEqualDist p q p q)))
+         (cannot (provePredicate contradiction (CEqualDist p q p q)))
      , check "exact ratio keeps adjacent doubles distinct" (isProved (testRatio 1) && cannot (testRatio (1 + 2 ** (-52))))
      , check "distance expression is an active hypothesis" (isProved (provePredicate (addConstraint dist sf) equal))
-     , check "unbound variables cannot prove reflexivity" (cannot (provePredicate sf (PredEqualDist p stray p stray)))
+     , check "unbound variables cannot prove reflexivity" (cannot (provePredicate sf (CEqualDist p stray p stray)))
      , check "solved point lookup checks its scope" (isLeft (solve sc >>= flip solvedPoint stray))
      , check "undefined expression fails at readout"
          (isLeft (solve sc >>= flip geometricSolveValue (ExprDiv (ExprConst 0) (ExprConst 0))))
+     ]
+
+
+-- The same sign and case rules must work without points, circles or samples.
+scalarChecks :: [Check]
+scalarChecks =
+  let (u,s1) = addFreeScalar 0 emptyScene
+      (v,s2) = addFreeScalar 1 s1
+      (w,sc) = addFreeScalar 2 s2
+      x = ExprScalar u
+      y = ExprScalar v
+      z = ExprScalar w
+      zero = ExprConst 0
+      one = ExprConst 1
+      mul = ExprMul
+      difference = ExprSub
+      sq a = mul a a
+      gt a b = Positive (difference a b)
+      ge a b = NonNegative (difference a b)
+      eq a = CEqualExpr a zero
+      proof hs = provePredicate (assuming hs sc)
+      yes hs = isProved . proof hs
+      no hs = (== ProofUnproved) . prStatus . proof hs
+      impossible hs = no hs (eq zero)
+      unsafe = proof [eq (mul x y)] (eq y)
+      split = proof [eq (mul x y),eq (mul (difference x one) y)] (eq y)
+      delta = ExprConst (1 + 2 ** (-52))
+      positiveX = assuming [Positive x] sc
+      positiveXY = assuming [Positive y] positiveX
+      bad = assuming [NonZero x, CFixScalar u 0] sc
+      pole = ExprDiv x x
+  in [ check "exceptional zero branch prevents invalid cancellation"
+         (prStatus unsafe == ProofConditional && not (isProved unsafe) &&
+          prAssumptions unsafe == [eq (mul x y)] && length (prNonDegeneracy unsafe) == 1 &&
+          "MathDraw Lab Prover can not prove it now." `isPrefixOf` prSummary unsafe)
+     , check "nonzero assumption discharges only its own multiplier"
+         (yes [NonZero x,eq (mul x y)] (eq y) && not (yes [NonZero z,eq (mul x y)] (eq y)))
+     , check "two independent equations cover complementary scalar cases"
+         (isProved split && null (prNonDegeneracy split) && prCaseSplits split > 0)
+     , check "weak inequality permits the zero factor" (not (yes [NonNegative x,eq (mul x y)] (eq y)))
+     , check "strict and weak bounds compose by transitivity" (yes [gt x y,ge y z] (gt x z))
+     , check "weak inequalities cannot prove a strict bound" (no [ge x y,ge y z] (gt x z))
+     , check "weak bound and disequality imply strict positivity" (yes [NonNegative x,NonZero x] (Positive x))
+     , check "positive factors imply a positive product" (yes [Positive x,Positive y] (Positive (mul x y)))
+     , check "squares are nonnegative before assigning any variables"
+         (yes [] (NonNegative (sq (difference x y))) && no [] (Positive (sq x)))
+     , check "a difference squared is positive under disequality"
+         (yes [NonZero (difference x y)] (Positive (sq (difference x y))))
+     , check "negative values stay negative through a signed pivot"
+         (yes [CEqualExpr (difference zero x) one] (gt zero x) && no [CFixScalar u (-1)] (Positive x))
+     , check "adjacent binary bounds use exact rational order"
+         (yes [ge x delta] (gt x one) && impossible [ge one x,ge x delta])
+     , check "a strict cycle rejects even a reflexive target" (impossible [gt x y,ge y z,ge z x])
+     , check "two negative factors cannot be used to assert a negative product"
+         (impossible [gt zero x,gt zero y,gt zero (mul x y)])
+     , check "a nonzero product forces each factor to be nonzero"
+         (all (yes [NonZero (mul x y)] . NonZero) [x,y])
+     , check "division retains its original pole under cancellation"
+         (yes [NonZero x] (CEqualExpr pole one) && no [] (CEqualExpr pole one) &&
+          impossible [eq x,eq (mul zero pole)])
+     , check "negative denominators reverse inequalities" (yes [CFixScalar u (-2)] (gt zero (ExprDiv one x)))
+     , check "strict assumptions are local to a derived scene"
+         (prAssumptions (provePredicate positiveXY (Positive x)) == [Positive x,Positive y] &&
+          not (isProved (provePredicate positiveX (Positive y))) && no [] (Positive x))
+     , check "numerical tolerance cannot satisfy conflicting scalar assumptions"
+         (isLeft (solve bad) && not (isProved (provePredicate bad (eq zero))))
+     , check "exact sign guards distinguish underflow from zero"
+         (yes [CFixScalar u 1.0e-200] (Positive (sq x)) &&
+          fmap (\s -> toPassed (geometricTest 0 [s] (NonZero (sq x)))) (solve (addConstraint (CFixScalar u 1.0e-200) sc)) == Right True)
+     ]
+
+domainChecks :: [Check]
+domainChecks =
+  let (s,a,b,c,d) = points4 addFreePoint (0,0) (1,0) (1,1) (0,1)
+      tri = NonCollinear a b c
+      (circle,s1) = addFreeCircle (0,0) 1 s
+      radius = ExprRadius circle
+      area = ExprArea a b c
+      (base,fa,fb,fc) = points3 addFixedPoint (0,0) (1,0) (0,1)
+      yes hs = isProved . provePredicate (assuming hs s1)
+      rejects hs = prStatus (provePredicate (assuming hs s1) (CCollinear a a a)) == ProofUnproved
+      (scVar,(p,q,_,_),_) = sceneVarignon
+      cyclic = CConcyclic a b c d
+      degenerate = [CCollinear a b c, CPositiveArea a b c 0]
+      invalid = assuming [NonZero (ExprConst (0/0))] s
+      (e,(v1,v2,v3),(o,g,h)) = sceneEulerLine
+      (sim,(p1,p2,p3),pt,_,(l,m,n)) = sceneSimsonLine
+      verdict = provePredicate sim (CCollinear l m n)
+      right i j k = CPerpendicular i j i k
+      special con = isProved (provePredicate (assuming [con] sim) (CCollinear l m n))
+      euler con = isProved (provePredicate (assuming [con] e) (CCollinear o g h))
+      eulerProof = provePredicate e (CCollinear o g h)
+  in [ check "scene hypotheses and case obligations remain separate"
+         (isProved verdict && prAssumptions verdict == [NonCollinear p1 p2 p3] &&
+          null (prNonDegeneracy verdict) && prCaseSplits verdict > 0 &&
+          isProved eulerProof && prAssumptions eulerProof == [NonCollinear v1 v2 v3] &&
+          null (prNonDegeneracy eulerProof))
+     , check "Simson permits right angles at every vertex"
+         (all special [right p1 p2 p3,right p2 p3 p1,right p3 p1 p2])
+     , check "Simson includes a point coincident with a vertex" (all (\v -> special (CDistEq pt v 0)) [p1,p2,p3])
+     , check "Euler includes coincident centers and right angles"
+         (all euler [CEqualDist v1 v2 v1 v3, right v1 v2 v3, right v2 v1 v3, right v3 v1 v2] &&
+          isProved (provePredicate (assuming [CEqualDist v1 v2 v1 v3,CEqualDist v1 v2 v2 v3] e) (CCollinear o g h)))
+     , check "coordinate choice cannot prove absolute coordinates"
+         (all (not . isProved . provePredicate scVar) [CFixPoint p (0,0),CFixPoint q (1,0)])
+     , check "a real coordinate pin can be proved" (isProved (provePredicate base (CFixPoint fb (1,0))))
+     , check "noncollinearity implies three distinct pairs"
+         (all (yes [tri]) [Distinct a b,Distinct b c,Distinct c a])
+     , check "noncollinearity does not prescribe an orientation" (not (yes [tri] (CPositiveArea a b c 0)))
+     , check "area sign and nondegeneracy agree for both orientations"
+         (yes [CPositiveArea a b c 0] tri && yes [CPositiveArea b a c 0] tri &&
+          yes [tri] (Positive area) && yes [Positive area] tri)
+     , check "positive distance bound implies distinctness" (yes [CDistMin a b 0.01] (Distinct a b))
+     , check "zero distance bound permits coincident endpoints" (not (yes [CDistMin a b 0] (Distinct a b)))
+     , check "circle lower bound implies strict radius" (yes [CPositiveRadius circle 2] (Positive radius))
+     , check "circle geometry rejects negative radii" (rejects [Positive (ExprSub (ExprConst 0) radius)])
+     , check "cyclic quadrilateral entails nondegeneracy" (yes [cyclic] tri && yes [cyclic] (Distinct d a))
+     , check "opposite collinearity premises cannot prove reflexivity" (rejects degenerate && rejects (reverse degenerate))
+     , check "a zero radius cannot be assumed positive" (rejects [CPositiveRadius circle 0,CEqualExpr radius (ExprConst 0)])
+     , check "squaring a distance retains the sign of the other operand"
+         (not (isProved (provePredicate base (CEqualExpr (ExprDist fa fb) (ExprConst (-1))))) &&
+          rejects [CEqualExpr (ExprDist a b) (ExprConst (-1))])
+     , check "invalid assumptions and handles fail before evaluation"
+         (isLeft (solve invalid) && not (isProved (provePredicate invalid tri)) &&
+          not (isProved (provePredicate (assuming [Distinct fa fc] s) (CCollinear a a a))))
+     , check "solving and numerical testing use the same nondegeneracy rule"
+         (isLeft (solve (assuming [NonCollinear fa fb fb] base)) &&
+          fmap (\sol -> toPassed (geometricTest 0 [sol] (NonCollinear fa fb fc))) (solve base) == Right True)
      ]
 
 fieldChecks :: [Check]
@@ -293,7 +421,7 @@ intersectionChecks =
      ]
 
 pureRegressions :: IO ()
-pureRegressions = runChecks $ concat [geometryChecks, proofChecks, fieldChecks, plotChecks,
+pureRegressions = runChecks $ concat [geometryChecks, proofChecks, scalarChecks, domainChecks, fieldChecks, plotChecks,
   diffusionChecks, intersectionChecks,
   [ ioCheck "animation cancellation joins all workers" workerCancellation
   , ioCheck "interrupted formula does not shift replies" formulaSession ]]

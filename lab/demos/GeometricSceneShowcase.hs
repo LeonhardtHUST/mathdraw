@@ -148,7 +148,13 @@ simsonConjecture = do
       proved = findAndProveConjectures 7 5 sc
       simsonProof = [pcProof pc | pc <- proved, conjKind (pcConjecture pc) == ConjCollinear "D" "E" "F"]
 
-  sol <- labResult (randomInstance 42 defaultSolveConfig sc)
+      -- These constraints select the illustration only. The proof admits every P on the circle.
+      (ang, sampling) = addUnconstrainedScalar "theta" (0.25, 0.85) sc
+      drawing = addConstraints
+        [ CEqualExpr (ExprDist vP vB) (ExprMul (ExprScalar ang) (ExprRadius cO))
+        , CPositiveArea vB vP vC 0.4
+        , CPositiveRadius cO 0.5 ] sampling
+  sol <- labResult (randomInstance 42 defaultSolveConfig drawing)
   pA <- labResult (solvedPoint sol vA)
   pB <- labResult (solvedPoint sol vB)
   pC <- labResult (solvedPoint sol vC)
@@ -165,9 +171,9 @@ simsonConjecture = do
       yMin = minimum ys - 0.85; yMax = maximum ys + 0.35
       midX = 0.5 * (xMin + xMax)
 
-      badge = case simsonProof of
-        ProofProved {} : _ -> "\\text{Simson line (QED)}"
-        ProofConditional {} : _ -> "\\text{Simson line (conditional proof)}"
+      badge = case map prStatus simsonProof of
+        ProofProved : _ -> "\\text{Simson line (QED)}"
+        ProofConditional : _ -> "\\text{Simson line (conditions pending)}"
         _ -> "\\text{Simson line (unproved)}"
 
       items =

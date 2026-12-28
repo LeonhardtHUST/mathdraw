@@ -39,6 +39,8 @@ library
     MathDraw.Lab.Internal.Grid
     MathDraw.Lab.Internal.GeoModel
     MathDraw.Lab.Internal.GeoProof
+    MathDraw.Lab.Internal.GeoAlgebra
+    MathDraw.Lab.Internal.Signs
     MathDraw.Lab.Internal.Workers
     MathDraw.Lab.Internal.WuProver
     MathDraw.Lab.Internal.LabelPlacer
@@ -84,6 +86,8 @@ test-suite lab-test
     MathDraw.Lab.Internal.Grid
     MathDraw.Lab.Internal.GeoModel
     MathDraw.Lab.Internal.GeoProof
+    MathDraw.Lab.Internal.GeoAlgebra
+    MathDraw.Lab.Internal.Signs
     MathDraw.Lab.Internal.Workers
     MathDraw.Lab.Internal.WuProver
     MathDraw.Lab.Internal.LabelPlacer
