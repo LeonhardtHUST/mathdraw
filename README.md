@@ -102,7 +102,7 @@ All 20 items below are generated directly by MathDraw: 15 static vector renders 
     <td align="center" width="25%">
       <a href="assets/gallery/cylinder-geodesics.webp"><img src="assets/gallery/cylinder-geodesics.webp" width="210" alt="Geodesics on a translucent cylinder connecting two points via a straight ruling and helical curves"/></a><br/>
       <strong>Cylinder Geodesics</strong><br/>
-      <sub>Ruling &amp; helical geodesic family · translucent glass cylinder(PBR) · layered depth sorting · <a href="examples/plain/haskell/CylinderGeodesicsDemo.hs">source</a></sub>
+      <sub>Ruling &amp; helical geodesic family · translucent glass cylinder(PBR) · layered depth sorting · <a href="examples/plain/stress/CylinderGeodesicsDemo.hs">source</a></sub>
     </td>
     <td align="center" width="25%">
       <a href="assets/animations/sphere-eversion.svg"><img src="assets/animations/sphere-eversion.svg" width="210" alt="Pure-vector SMIL SVG animation of sphere eversion"/></a><br/>
