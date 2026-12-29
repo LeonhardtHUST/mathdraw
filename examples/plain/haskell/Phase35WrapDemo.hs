@@ -191,7 +191,7 @@ buildDemo = do
 
   let page = grid2D 10.0 10.0 [[p1, p2], [p3, p4]]
   pdf "review/phase35_wrap_demo.pdf" page
-  shipoutSvg "review/phase35_wrap_demo.svg" page
+  shipoutSvg "review/phase35_wrap_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

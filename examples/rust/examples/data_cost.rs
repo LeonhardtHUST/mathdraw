@@ -59,7 +59,7 @@ fn instances(n: usize) {
     let project = t.elapsed();
     let panels = [ViewportPanel { scene: &rendered, offset_x_pt: 0., offset_y_pt: 0. }];
     let pdf = write_vector_pdf(400., 400., &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
-    let svg = write_vector_svg(400., 400., &panels).expect("SVG export");
+    let svg = write_vector_svg(400., 400., &panels, Default::default()).expect("SVG export");
     let glb = write_scene_glb(&scene);
     println!(
         "instances {n} build={build:?} project={project:?} pdf={} svg={} glb={} forms={} uses={} {}",
@@ -92,7 +92,7 @@ fn repeated_panels(scene: &Scene3D) {
             .collect();
         let pdf =
             write_vector_pdf(900., 900., &placed, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
-        let svg = write_vector_svg(900., 900., &placed).expect("SVG export");
+        let svg = write_vector_svg(900., 900., &placed, Default::default()).expect("SVG export");
         let mode = if unique { "copies" } else { "shared" };
         println!("panels {mode} pdf={} svg={}", pdf.len(), svg.len());
         std::fs::write(dir.join(format!("{mode}.pdf")), pdf).unwrap();

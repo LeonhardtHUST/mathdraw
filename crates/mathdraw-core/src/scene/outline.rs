@@ -16,13 +16,14 @@ fn paths(mesh: &SceneMesh, view: &OutlineView<'_>) -> Outlines {
 }
 
 pub(super) fn render(
-    panel: &mut RenderedScene2D,
-    meshes: &[ProjectedMesh2D],
-    raw: &[&SceneMesh],
+    panel: &mut Projection,
+    rims: &stroke::Rims<'_>,
+    sources: &[Source],
     ctx: &VisibilityContext,
     cover: &order::Cover,
     policy: LineVisibility,
 ) {
+    let (meshes, raw) = (rims.meshes, rims.raw);
     let requested = |m: &&SceneMesh| m.silhouette_stroke.is_some() || m.hidden_silhouette_stroke.is_some();
     if !raw.iter().any(requested) {
         return;
@@ -58,11 +59,24 @@ pub(super) fn render(
                 StrokeLayer::Hidden(_) => m.hidden_silhouette_stroke.as_ref().unwrap().style(),
                 StrokeLayer::Visible(_) => m.silhouette_stroke.as_ref().unwrap(),
             };
-            let ink = Ink::Outline(panel.outlines.len());
-            panel.outlines.push(ProjectedOutline2D { paths, stroke: stroke.clone() });
-            let dest = if key.hidden() { &mut panel.paint } else { &mut foreground };
-            dest.push(Paint { before: key.before(), opacity: 1., ink });
+            let mut source = sources[i].clone();
+            if source.role == PaintRole::Surface {
+                source.role = PaintRole::Outline;
+            }
+            source.pen = Pen::stroke(key.hidden(), m.hidden_silhouette_stroke.as_ref());
+            let limits = paths
+                .runs()
+                .zip(&paths.spans)
+                .map(|(run, span)| {
+                    let endpoints = [(run[0].p0, span.start), (run.last().unwrap().p3, span.end)];
+                    let points = endpoints.into_iter().filter_map(|(p, e)| (e == Endpoint::Occluded).then_some(p));
+                    rims.at(points, Some(i), policy == LineVisibility::HiddenLine)
+                })
+                .collect();
+            let ink = Ink::Outline(ProjectedOutline2D { paths, limits, stroke: stroke.clone() }.into());
+            let dest = if key.hidden() { &mut panel.placed } else { &mut foreground };
+            dest.push((key.before(), Paint::new(source, ink)));
         }
     }
-    panel.paint.extend(foreground);
+    panel.placed.extend(foreground);
 }

@@ -154,13 +154,6 @@ fn process_mesh_triangle(
     let centroid = (v0.pos + v1.pos + v2.pos) / 3.0;
     let view_dir = camera.view_dir_from(centroid);
     let front_facing = geo_normal.dot(view_dir) >= 0.0;
-    let avg_normal = (v0.normal + v1.normal + v2.normal).normalize_or_zero();
-    let shade_normal = if sm.material.shading == ShadingMode::Gouraud && avg_normal.length_squared() > 0.25 {
-        avg_normal
-    } else {
-        geo_normal
-    };
-
     let depth = (z0 + z1 + z2) / 3.0;
 
     let vbase = |idx: usize| -> ColorRgba {
@@ -176,14 +169,9 @@ fn process_mesh_triangle(
         sm.material.base_color
     };
     let (b0, b1, b2) = (vbase(i0), vbase(i1), vbase(i2));
-    let avg_base = ColorRgba::new(
-        (b0.r + b1.r + b2.r) / 3.0,
-        (b0.g + b1.g + b2.g) / 3.0,
-        (b0.b + b1.b + b2.b) / 3.0,
-        sm.material.base_color.a,
-    );
-    let color = shade_color(avg_base, shade_normal, geo_normal, view_dir, lighting, &sm.material);
     let vertex_colors = if sm.material.shading == ShadingMode::Faceted {
+        let base = ProjectedTri2D::mean_color([b0, b1, b2]);
+        let color = shade_color(base, geo_normal, geo_normal, view_dir, lighting, &sm.material);
         [color; 3]
     } else {
         [
@@ -199,7 +187,7 @@ fn process_mesh_triangle(
         p: [s0, s1, s2],
         depth,
         depth_key,
-        color,
+        color: ProjectedTri2D::mean_color(vertex_colors),
         vertex_colors,
         front_facing,
     };
@@ -218,6 +206,15 @@ fn process_mesh_triangle(
             &sm.mesh,
             EdgeKey::new(sm.mesh.topology_id(ia), sm.mesh.topology_id(ib)),
             ProjectedEdge2D {
+                trace: super::StrokeTrace {
+                    span: super::StrokeSpan {
+                        chain: source_face * 3 + i,
+                        arc: [0., sa.distance(sb)],
+                        start: super::Endpoint::Join,
+                        end: super::Endpoint::Join,
+                    },
+                    limits: Default::default(),
+                },
                 source_face: source_face as u32,
                 a: sa,
                 b: sb,
@@ -232,14 +229,15 @@ fn process_mesh_triangle(
 
 pub(super) fn apply_fog(mesh: &mut ProjectedMesh2D, fog: crate::FogSpec, ortho: bool) {
     for tri in mesh.front_tris.iter_mut().chain(&mut mesh.back_tris) {
-        tri.color = fog.mix(tri.depth, tri.color);
         if mesh.material.shading == ShadingMode::Faceted {
+            tri.color = fog.mix(tri.depth, tri.color);
             tri.vertex_colors = [tri.color; 3];
             continue;
         }
         for (color, z) in tri.vertex_colors.iter_mut().zip(tri.depth_key.to_array()) {
             *color = fog.mix(if ortho { -z } else { z.recip() }, *color);
         }
+        tri.color = ProjectedTri2D::mean_color(tri.vertex_colors);
     }
 }
 

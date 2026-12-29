@@ -138,36 +138,23 @@ pub(super) struct TextPlan {
     pub(super) report: PdfReport,
 }
 
-fn collect_layer_stamps<'a>(
-    layer: &'a mathdraw_core::Overlay2DLayer,
-    li: usize,
-    vp: (f64, f64),
-    out: &mut Vec<(usize, usize, &'a StampedAsset2D, &'a TextAsset)>,
-) {
-    if layer.clip_cmds.as_ref().is_some_and(Vec::is_empty) || layer.opacity <= 0.0 {
-        return;
-    }
-    let (w, h) = vp;
-    for (si, node) in layer.nodes.iter().enumerate() {
-        match node {
-            mathdraw_core::OverlayNode::Stamp(s) => {
-                let StampContent::Text(t) = &s.content else { continue };
-                let [x, y, sw, sh] = s.rect;
-                if t.color.a > 0. && x < w && y < h && x + sw > 0. && y + sh > 0. && t.placement(s.rect).is_some() {
-                    out.push((li, si, s, t));
-                }
-            }
-            mathdraw_core::OverlayNode::Group(child) => collect_layer_stamps(child, li, vp, out),
-            _ => {}
-        }
-    }
-}
-
 fn stamps<'a>(panel: &ViewportPanel<'a>) -> Vec<(usize, usize, &'a StampedAsset2D, &'a TextAsset)> {
-    let vp = panel.scene.viewport_pt;
+    use mathdraw_core::{Ink, SourceNode};
+    let (w, h) = panel.scene.viewport_pt;
     let mut out = Vec::new();
-    for (li, layer) in panel.scene.overlays_2d.iter().enumerate() {
-        collect_layer_stamps(layer, li, vp, &mut out);
+    for p in panel.scene.leaves() {
+        let Ink::Stamp(s) = &p.ink else { continue };
+        let StampContent::Text(t) = &s.content else { continue };
+        let [x, y, sw, sh] = s.rect;
+        if t.color.a <= 0. || x >= w || y >= h || x + sw <= 0. || y + sh <= 0. || t.placement(s.rect).is_none() {
+            continue;
+        }
+        let (layer, stamp) = match p.source.node {
+            SourceNode::Label(i) => (0, i),
+            SourceNode::Overlay(i) => (i, p.source.child.last().copied().unwrap_or(0)),
+            _ => continue,
+        };
+        out.push((layer, stamp, s.as_ref(), t));
     }
     out
 }

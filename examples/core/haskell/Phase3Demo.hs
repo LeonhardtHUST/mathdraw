@@ -249,7 +249,7 @@ buildPhase3Demo outPdf outSvg outGlb = do
       row2 = hcat [botLeft, strutX 12.0, botRight]
       page = vcat [row1, strutY 12.0, row2]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
   shipoutGlb outGlb boolScene
 
 renderPreview :: IO ()

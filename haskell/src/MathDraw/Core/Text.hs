@@ -8,7 +8,7 @@ import Data.List (nub, sort)
 import MathDraw.Core.Encode (encPt2, encColor, encMaybe, parseAssetInfo)
 import MathDraw.Core.Session (rpcDraw)
 import MathDraw.Core.Types
-import MathDraw.Core.Wire (expectArr, decodePoint2)
+import MathDraw.Core.Wire (expectArr, decodePoint2, decodePathCmd)
 import MathDraw.Wire.MsgPack
 import System.Directory (makeAbsolute)
 
@@ -190,18 +190,4 @@ parseItem val = do
                   <*> (lookupKey "font_id" m >>= optional bytes)
 
 parsePaths :: Fields -> Either String [[PathCmd]]
-parsePaths fields = lookupKey "paths" fields >>= expectArr >>= mapM (\v -> expectArr v >>= mapM parseCmd)
-
-parseCmd :: MpVal -> Either String PathCmd
-parseCmd v = do
-  m <- expectMap v
-  let num k = lookupKey k m >>= expectDouble
-      pt i = (,) <$> num ("x" ++ i) <*> num ("y" ++ i)
-  op <- lookupKey "op" m >>= expectStr
-  case op of
-    "MoveTo" -> MoveTo <$> pt ""
-    "LineTo" -> LineTo <$> pt ""
-    "QuadTo" -> QuadTo <$> pt "1" <*> pt ""
-    "CubicTo" -> CubicTo <$> pt "1" <*> pt "2" <*> pt ""
-    "Close" -> Right ClosePath
-    _ -> Left "Invalid glyph path command"
+parsePaths fields = lookupKey "paths" fields >>= expectArr >>= mapM (\v -> expectArr v >>= mapM decodePathCmd)

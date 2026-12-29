@@ -1,4 +1,4 @@
--- TeX-style irreducible microkernel facade for MathDraw (Core / Protocol v13).
+-- TeX-style irreducible microkernel facade for MathDraw (Core / Protocol v14).
 -- Zero presets, zero defaults, zero syntax sugar, zero Std dependencies.
 module MathDraw.Core
   ( -- * Fundamental value types
@@ -207,6 +207,8 @@ module MathDraw.Core
   , TexLabel (..)
   , PdfTextMode (..)
   , PdfSpec (..)
+  , SvgSpec (..)
+  , defaultSvgSpec
   , PdfReport (..)
   , PdfFont (..)
   , PdfOccurrence (..)
@@ -219,9 +221,25 @@ module MathDraw.Core
   , ScalarChannel (..)
   , IsoBandSpec (..)
   , ContourSpec (..)
-  , TriVectorizeMode (..)
-  , RasterPolicy (..)
-  , BoxTransformSpec (..)
+  , BoxTransform
+  , Selection
+  , Edit (..)
+  , SourceNode (..)
+  , PaintRole (..)
+  , PaintForm (..)
+  , PenClass (..)
+  , Endpoint (..)
+  , PaintView
+  , BandView
+  , viewSource, viewRole, viewPen, viewForm
+  , viewPanel, viewStack, viewChild, viewDerived
+  , viewStart, viewEnd, viewArc, viewPhase, viewStrokeId
+  , viewPath, viewBand
+  , bandLevel, bandLevels, bandRange, bandColor, bandFillRule, bandRegions
+  , allOf, anyOf, exceptFor
+  , atPanel, atStack, fromNode, atChild, roles, formIs
+  , visiblePen, hiddenPen, hiddenInScene, hiddenAboveFills
+  , withTransformBudget, keepOnly, makeBands, makeContours, simplifyPaths, rewrite
   , renderScene
   , renderOverlay
   , transformBox
@@ -239,6 +257,7 @@ module MathDraw.Core
 import MathDraw.Core.Layout
 import MathDraw.Core.Ops
 import MathDraw.Core.Scene
+import MathDraw.Core.Transform
 import MathDraw.Core.Session
 import MathDraw.Core.Text
 import MathDraw.Core.Types

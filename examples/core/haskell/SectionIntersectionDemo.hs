@@ -136,7 +136,7 @@ buildDemo place outPdf outSvg = do
 
   let page = hcat [p1, strutX 12.0, p2, strutX 12.0, p3]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderFiles :: (StrokeStyle -> HiddenStroke) -> FilePath -> FilePath -> IO ()
 renderFiles place outPdf outSvg = do

@@ -25,6 +25,13 @@
 
 ## 3. 几何、渲染与动画
 
+### 投影后的改写与手绘
+
+- [x] `transformBox` 按来源、布局位置和画序选择对象，组合线稿、简化、色带和局部改写。[六组应用与验收](mathdraw-transform-box-refactor-plan.md)
+- [x] SVG 共用可见覆盖和源面均色。同层同色的透明面只合并互不重叠的内部区域，动画精度由 `SvgSpec` 指定。[复验结果](SVG.md#画面与动画)
+- [ ] Lab 的 `sketchRegion` 和连写文字。整段字形先求并，再对连通分量和孔洞排线。[范围与验收](mathdraw-sketch-next-steps-plan.md)
+- [ ] 检查全尺寸 `09-gouraud-800-2048` 的面板缓存占用，目标是在默认 512 MiB 内完成。[实测用量](ARCHITECTURE.md#回归与性能记录)
+
 ### 3.1 准备场景与多帧导出
 
 Core 支持 `prepareScene`、持久网格节点 ID、`measurePreparedFrame` 和 `renderPreparedFrame`。逐帧更新相机、刚体姿态和材质。帧作用域回收临时面板和派生数据，按现有预算计量缓存数据。帧率、缓动、相机轨迹与动画封装由上层决定。[准备场景与逐帧输出](ARCHITECTURE.md#准备场景与逐帧输出)
@@ -32,9 +39,9 @@ Core 支持 `prepareScene`、持久网格节点 ID、`measurePreparedFrame` 和 
 动画功能面向离线导出。PDF 动画可由 LaTeX `animate` 封装，SVG 动画可将离散帧组织成单个文件，视频可由 FFmpeg 编码。固定拓扑的网格可用 `meshUpdateVertices` 更新顶点并生成新句柄。实时渲染、局部 BVH 复用和准备场景内的任意几何替换尚未列入计划。[十二面体 SVG](../assets/animations/dodecahedron-unfolding.svg) · [轨道观测台视频](OBSERVATORY.md)
 
 - **当前支持**　Core 的 `shipoutMdva` 和 Lab 的 `shipoutRigMdva` 可流式导出 MDVA v1.1。配套的 `mathdraw wrap-html` 生成离线 HTML 播放器。写入器与播放器已支持 Gouraud、参考帧差分和网格线端点索引。[格式与播放语义](ARCHITECTURE.md#pdf-和-svg-合成)
-- [x] **矢量色带与网格动画的 MDVA、HTML 体积**。色带和等值线与 PDF 共享可见区域计算，片集只在描边可能越界时额外裁剪。马克杯示例保留正反面透明度、两道阴影和双色网格。20 帧样片的 Haskell MDVA 和 HTML 分别比 Rust 大 57.19% 和 35.86%，两项都通过了 80% 增幅检查。[测量范围与复验](ARCHITECTURE.md#性能基线)
+- [x] **矢量色带与网格动画的 MDVA、HTML 体积**。色带和等值线与 PDF 共享可见区域计算，片集只在描边可能越界时额外裁剪。马克杯示例保留正反面透明度、两道阴影和双色网格。20 帧样片的 Haskell MDVA 和 HTML 分别比 Rust 大 87.94% 和 55.14%。MDVA 比 80% 增幅参考线多 6,165 字节，在该样片单项额外 11 KiB 的余量内。[测量范围与复验](ARCHITECTURE.md#性能基线)
 - **无损体积优化**　待验证批内折线坐标字典、同色相邻不透明三角形区域合并及已有色带边界提取；后续研究独立颜色索引与跨帧拓扑复用。参见[架构手册 MDVA 编码策略](ARCHITECTURE.md#纯矢量二进制动画格式-mdva-的设计理由与编码策略)。
-- **并行导出与资源上限**　Rust 马克杯每批最多并行生成四帧，按序写入。三个 [Haskell 动画](ARCHITECTURE.md#mdva-动画示例) 通过 Lab Runner 的独立会话并行提交，daemon 暂存乱序帧，按连续帧号写出。工作线程数限制了同时渲染的帧数，等待早期帧的队列仍缺少字节上限。跨会话取消权限、乱序冲刷原子回滚与临时文件回收已完成；后续补充等待早期帧队列的字节上限与慢首帧峰值内存压测。
+- **并行导出与资源上限**　Rust 马克杯每批最多并行生成四帧，按序写入。[Haskell 矢量动画](ARCHITECTURE.md#mdva-动画示例) 通过 Lab Runner 的独立会话并行提交，daemon 暂存乱序帧，按连续帧号写出。工作线程数限制了同时渲染的帧数，等待早期帧的队列仍缺少字节上限。跨会话取消权限、乱序冲刷原子回滚与临时文件回收已完成；后续补充等待早期帧队列的字节上限与慢首帧峰值内存压测。
 - **独立扩展实验**　ThorVG 的 WebGPU/WebGL 播放后端、多页 PDF 分镜、2D dotLottie 分别评估。dotLottie 需验证降为独立帧前能否保留对象身份与路径对应。每项单独提供可复现的收益和实现成本，再决定是否接入。
 
 ### 3.2 任意曲面与多面体的展开（评估现有 `unwrap` 接口）

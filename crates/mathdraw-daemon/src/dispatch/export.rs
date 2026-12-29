@@ -165,9 +165,9 @@ pub(super) fn pdf_owned(path: &str, resolved: &ResolvedOwnedDiagram, spec: &crat
     attempt().unwrap_or_else(|error| RpcResponse::Err { error })
 }
 
-pub(super) fn svg_owned(path: &str, resolved: &ResolvedOwnedDiagram) -> RpcResponse {
+pub(super) fn svg_owned(path: &str, resolved: &ResolvedOwnedDiagram, spec: mathdraw_export::SvgSpec) -> RpcResponse {
     let panels = borrow_viewport_panels(&resolved.panels);
-    match write_vector_svg(resolved.width_pt, resolved.height_pt, &panels) {
+    match write_vector_svg(resolved.width_pt, resolved.height_pt, &panels, spec) {
         Ok(svg) => write_output_bytes(path, svg.as_bytes()),
         Err(error) => RpcResponse::Err { error: error.into() },
     }
@@ -558,7 +558,7 @@ mod tests {
             registry.begin(owner.session_id, path.to_str().unwrap(), test_spec(2, ExportPolicy::VectorOnly)).unwrap();
 
         let mut bad_scene = RenderedScene2D::empty((24.0, 24.0));
-        bad_scene.overlays_2d.push(Overlay2DLayer::from_nodes(vec![OverlayNode::Stamp(StampedAsset2D {
+        bad_scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::Stamp(StampedAsset2D {
             rect: [0.0, 0.0, 10.0, 10.0],
             content: StampContent::Raster(Box::new(ProjectedRaster2D {
                 interpolate: false,

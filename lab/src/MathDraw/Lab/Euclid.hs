@@ -413,6 +413,7 @@ data EuclidItem
   | EuClipped C.Pt2 Double Bool [EuclidItem]  -- center, radius, isOut, children
   | EuFillEvenOdd C.Color [EuclidItem]        -- compound even-odd fill
   | EuPoint C.Pt2 Double C.Color Bool         -- center, radiusPt, color, hollow
+  | EuPolygonMark [C.Pt2] C.Color             -- solid annotation in world coordinates
   | EuRightAngle C.Pt2 C.Pt2 C.Pt2 Double C.StrokeStyle
   | EuSegmentMark C.Pt2 C.Pt2 Double C.StrokeStyle
   | EuPoincarePoly [C.Pt2] (Maybe C.Color) (Maybe C.StrokeStyle)
@@ -611,7 +612,9 @@ emitItem vw vh uScale toScr item = case item of
   EuSegment a b st ->
     pure $ C.OverlayPath $ C.Path2DItem [C.MoveTo (toScr a), C.LineTo (toScr b)] Nothing C.FillNonZero (Just st)
   EuPolygon pts mFill mSt ->
-    pure $ C.OverlayPath $ C.Path2DItem (polygonCmds (map toScr pts)) mFill C.FillNonZero mSt
+    polygon pts mFill mSt
+  EuPolygonMark pts col ->
+    polygon pts (Just col) Nothing
   EuCircle c r mFill mSt ->
     pure $ C.OverlayPath $ C.Path2DItem (circleCmds (toScr c) (r * uScale)) mFill C.FillNonZero mSt
   EuSemicircle c s st ->
@@ -669,6 +672,9 @@ emitItem vw vh uScale toScr item = case item of
         (sx, sy) = toScr p
     pure $ C.OverlayStamp (C.StampedAsset2D (sx - 0.5 * w) (sy - 0.5 * h) w h a (Just col))
   EuAutoLabel {} -> labError "LAB_LABEL" "Automatic label outside layout scope"
+  where
+    polygon pts mFill mSt =
+      pure $ C.OverlayPath $ C.Path2DItem (polygonCmds (map toScr pts)) mFill C.FillNonZero mSt
 
 partitionAutoItems :: [EuclidItem] -> ([EuclidItem], [(C.Pt2, Double, C.Color, String)])
 partitionAutoItems [] = ([], [])

@@ -15,6 +15,7 @@ struct CliArgs {
     adapter: Option<PathBuf>,
     socket_path: PathBuf,
     max_cache_mb: usize,
+    max_transform_mb: usize,
     cas_timeout_ms: u64,
 }
 
@@ -25,6 +26,7 @@ fn parse_args() -> Result<CliArgs, String> {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/tmp/mathdraw-daemon.sock")),
         max_cache_mb: 512,
+        max_transform_mb: 512,
         cas_timeout_ms: 1500,
     };
     let mut args = std::env::args().skip(1);
@@ -35,12 +37,17 @@ fn parse_args() -> Result<CliArgs, String> {
             .ok_or_else(|| format!("unknown option or missing value: {arg}"))?;
         match arg.as_str() {
             "--socket" => cli.socket_path = val.into(),
-            "--max-cache-mb" => {
-                cli.max_cache_mb = val
+            "--max-cache-mb" | "--max-transform-mb" => {
+                let mb = val
                     .parse()
                     .ok()
                     .filter(|n| (1..=usize::MAX / (1024 * 1024)).contains(n))
-                    .ok_or("invalid cache size")?
+                    .ok_or("invalid memory budget")?;
+                if arg == "--max-cache-mb" {
+                    cli.max_cache_mb = mb;
+                } else {
+                    cli.max_transform_mb = mb;
+                }
             }
             "--cas-timeout-ms" => {
                 cli.cas_timeout_ms = val.parse().ok().filter(|n| *n >= 100).ok_or("expected timeout >= 100 ms")?
@@ -59,14 +66,15 @@ fn main() {
     }
     let cli = parse_args().unwrap_or_else(|e| {
         eprintln!(
-            "{e}\nUsage: mathdraw-daemon [--socket PATH] [--max-cache-mb N] [--cas-timeout-ms N] [--cas-adapter /PATH]"
+            "{e}\nUsage: mathdraw-daemon [--socket PATH] [--max-cache-mb N] [--max-transform-mb N] [--cas-timeout-ms N] [--cas-adapter /PATH]"
         );
         std::process::exit(2)
     });
     let config = DaemonCacheConfig { max_bytes: cli.max_cache_mb * 1024 * 1024 };
     let cache = DaemonCache::new(config);
     let timeout = Duration::from_millis(cli.cas_timeout_ms);
-    if let Err(e) = serve_unix_socket(&cli.socket_path, cache, timeout, cli.adapter) {
+    if let Err(e) = serve_unix_socket(&cli.socket_path, cache, timeout, cli.adapter, cli.max_transform_mb * 1024 * 1024)
+    {
         eprintln!("mathdraw-daemon fatal error: {e}");
         std::process::exit(1);
     }

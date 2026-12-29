@@ -19,13 +19,13 @@ impl Default for PdfExportOptions {
 }
 
 use crate::ViewportPanel;
-use mathdraw_core::scene::RenderedScene2D;
 use mathdraw_core::TransparencyMode;
+use mathdraw_core::{Ink, Paint, PathCmd};
 use pdf_writer::{Content, Filter, Name, Pdf, Rect, Ref};
 
 use self::drawing::{
     draw_beziers_stream, draw_colored_curve_segment, draw_edges_stream, draw_filled_poly_stream, draw_polylines_stream,
-    draw_wrapped_raster_stream, emit_clip_contours_pdf, emit_sheet_tris, whole_object, PdfPanelFrame,
+    draw_wrapped_raster_stream, emit_clip_contours_pdf, emit_sheet_tris, PdfPanelFrame,
 };
 use self::resources::{write_page_resources, write_pdf_indirect_objects, FormKind, PdfRenderCtx};
 
@@ -37,10 +37,6 @@ struct OpaqueSheet<'a> {
 #[derive(Default)]
 struct OpaqueRun<'a> {
     sheets: Vec<OpaqueSheet<'a>>,
-}
-
-fn has_paint_slot(scene: &RenderedScene2D, slot: usize) -> bool {
-    !scene.paint_at(slot).is_empty()
 }
 
 fn collect_real_opaque_tris(sheets: &[OpaqueSheet<'_>]) -> Vec<mathdraw_core::scene::ProjectedTri2D> {
@@ -76,75 +72,6 @@ fn flush_opaque_run(run: &mut OpaqueRun<'_>, content: &mut Content, frame: PdfPa
     run.sheets.clear();
 }
 
-fn push_or_emit_sheet<'a>(
-    run: &mut OpaqueRun<'a>,
-    content: &mut Content,
-    mesh: &'a mathdraw_core::scene::ProjectedMesh2D,
-    tris: &'a [mathdraw_core::scene::ProjectedTri2D],
-    frame: PdfPanelFrame,
-    ctx: &mut PdfRenderCtx,
-) {
-    if tris.is_empty() {
-        return;
-    }
-    if mesh.material.base_color.a >= 1.0 {
-        let flat = (mesh.material.shading != mathdraw_core::ShadingMode::Gouraud).then_some(mesh);
-        run.sheets.push(OpaqueSheet { flat, tris });
-        return;
-    }
-    flush_opaque_run(run, content, frame, ctx);
-    emit_sheet_tris(content, mesh, tris, frame, ctx);
-}
-
-fn draw_panel_meshes(
-    content: &mut Content,
-    scene: &RenderedScene2D,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    let frame = PdfPanelFrame { ox, oy, vp };
-    let mut run = OpaqueRun::default();
-    for (i, mesh) in scene.meshes.iter().enumerate() {
-        let whole = mesh.material.transparency == TransparencyMode::WholeObjectGroup && mesh.material.base_color.a < 1.;
-        if has_paint_slot(scene, 2 * i) {
-            flush_opaque_run(&mut run, content, frame, ctx);
-            paint(content, scene, 2 * i, ox, oy, vp, ctx);
-        }
-        if !whole {
-            push_or_emit_sheet(&mut run, content, mesh, &mesh.back_tris, frame, ctx);
-            if let Some(style) = mesh.material.mesh_edge.as_ref().filter(|_| !mesh.back_mesh_edges.is_empty()) {
-                flush_opaque_run(&mut run, content, frame, ctx);
-                draw_edges_stream(content, &mesh.back_mesh_edges, style.style(), ox, oy, ctx);
-            }
-        }
-        if has_paint_slot(scene, 2 * i + 1) {
-            flush_opaque_run(&mut run, content, frame, ctx);
-            paint(content, scene, 2 * i + 1, ox, oy, vp, ctx);
-        }
-        if whole {
-            if !mesh.front_tris.is_empty() || !mesh.back_tris.is_empty() {
-                flush_opaque_run(&mut run, content, frame, ctx);
-                let x_name = whole_object(mesh, vp, ctx);
-                let gs = ctx.gs_name_for(mesh.material.base_color.a);
-                content.save_state();
-                content.set_parameters(Name(gs.as_bytes()));
-                content.transform([1.0, 0.0, 0.0, 1.0, ox, oy]);
-                content.x_object(Name(x_name.as_bytes()));
-                content.restore_state();
-            }
-        } else {
-            push_or_emit_sheet(&mut run, content, mesh, &mesh.front_tris, frame, ctx);
-        }
-        if let Some(style) = mesh.material.mesh_edge.as_ref().filter(|_| !mesh.front_mesh_edges.is_empty()) {
-            flush_opaque_run(&mut run, content, frame, ctx);
-            draw_edges_stream(content, &mesh.front_mesh_edges, style.style(), ox, oy, ctx);
-        }
-    }
-    flush_opaque_run(&mut run, content, frame, ctx);
-}
-
 fn paint_curve(
     content: &mut Content,
     curve: &mathdraw_core::ProjectedCurve2D,
@@ -170,70 +97,84 @@ fn paint_curve(
     }
 }
 
-fn paint(
+fn paint_sequence(
     content: &mut Content,
-    scene: &RenderedScene2D,
-    slot: usize,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
+    items: &[Paint],
+    clip: Option<&[PathCmd]>,
+    frame: PdfPanelFrame,
     ctx: &mut PdfRenderCtx,
 ) {
-    paint_layers(content, scene, scene.paint_at(slot), ox, oy, vp, ctx);
-}
-
-fn paint_layers(
-    content: &mut Content,
-    scene: &RenderedScene2D,
-    layers: &[mathdraw_core::Paint],
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    use mathdraw_core::Ink;
-    for layer in layers {
-        match &layer.ink {
-            Ink::Polys(r) => paint_polys(content, &scene.wrapped_polys[r.clone()], layer.opacity, ox, oy, vp, ctx),
-            Ink::Raster(i) => {
-                content.save_state();
-                let gs = ctx.gs_name_for(layer.opacity);
-                content.set_parameters(Name(gs.as_bytes()));
-                draw_wrapped_raster_stream(content, &scene.wrapped_rasters[*i], ox, oy, ctx);
-                content.restore_state();
+    let mut run = OpaqueRun::default();
+    for p in items.iter().filter(|p| p.visible()) {
+        match &p.ink {
+            Ink::Surface(sheet) if sheet.alpha() >= 1. => {
+                let flat =
+                    (sheet.mesh.material.shading == mathdraw_core::ShadingMode::Faceted).then_some(sheet.mesh.as_ref());
+                run.sheets.push(OpaqueSheet { flat, tris: sheet.triangles() });
             }
-            Ink::Group(children) => composite(content, layer.opacity, ox, oy, vp, ctx, |group, ctx| {
-                paint_layers(group, scene, children, 0., 0., vp, ctx);
-            }),
-            Ink::Outline(i) => {
-                let outline = &scene.outlines[*i];
-                draw_beziers_stream(content, &outline.paths, &outline.stroke, ox, oy, ctx);
+            Ink::Triangles(tris) => overlay::emit_tri_batch(&mut run, content, tris, frame, ctx),
+            ink => {
+                flush_opaque_run(&mut run, content, frame, ctx);
+                paint_ink(content, ink, p.opacity, clip, frame, ctx);
             }
-            Ink::Curve(i) => paint_curve(content, &scene.curves[*i], ox, oy, ctx),
+        }
+        if ctx.failure.is_some() {
+            return;
         }
     }
+    flush_opaque_run(&mut run, content, frame, ctx);
 }
 
-fn paint_polys(
+fn paint_ink(
     content: &mut Content,
-    polys: &[mathdraw_core::ProjectedPoly2D],
+    ink: &Ink,
     opacity: f32,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
+    clip: Option<&[PathCmd]>,
+    frame: PdfPanelFrame,
     ctx: &mut PdfRenderCtx,
 ) {
-    if opacity >= 1. {
-        for poly in polys {
-            draw_filled_poly_stream(content, poly, ox, oy, vp, ctx);
-        }
+    let PdfPanelFrame { ox, oy, vp } = frame;
+    if opacity < 1. {
+        composite(content, opacity, ox, oy, vp, ctx, |form, ctx| {
+            paint_ink(form, ink, 1., clip, PdfPanelFrame { ox: 0., oy: 0., vp }, ctx);
+        });
         return;
     }
-    composite(content, opacity, ox, oy, vp, ctx, |group, ctx| {
-        for poly in polys {
-            draw_filled_poly_stream(group, poly, 0., 0., vp, ctx);
+    match ink {
+        Ink::Group(group) => {
+            content.save_state();
+            let path = group.clip.as_deref().map(Vec::as_slice);
+            if let Some(cmds) = path {
+                overlay::apply_clip(content, cmds, group.rule, ox, oy);
+            }
+            paint_sequence(content, &group.items, path, frame, ctx);
+            content.restore_state();
         }
-    });
+        Ink::Surface(sheet) => {
+            drawing::emit_gouraud(content, sheet.triangles(), sheet.alpha(), TransparencyMode::PerFacet, frame, ctx)
+        }
+        Ink::Edges(sheet) => {
+            if let Some(style) = &sheet.mesh.material.mesh_edge {
+                draw_edges_stream(content, sheet.edges(), style.style(), ox, oy, ctx);
+            }
+        }
+        Ink::Path(path) => overlay::emit_path_item(content, path, ox, oy, ctx),
+        Ink::Bands(bands) => {
+            for band in bands.iter() {
+                overlay::emit_path_item(content, &band.path, ox, oy, ctx);
+            }
+        }
+        Ink::Stamp(stamp) => overlay::emit_stamp(content, stamp, clip, ox, oy, ctx),
+        Ink::Polys(polys) => {
+            for poly in polys.iter() {
+                draw_filled_poly_stream(content, poly, ox, oy, vp, ctx);
+            }
+        }
+        Ink::Raster(raster) => draw_wrapped_raster_stream(content, raster, ox, oy, ctx),
+        Ink::Outline(outline) => draw_beziers_stream(content, &outline.paths, &outline.stroke, ox, oy, ctx),
+        Ink::Curve(curve) => paint_curve(content, curve, ox, oy, ctx),
+        Ink::Triangles(_) => unreachable!("triangle batches are consumed by the mesh run"),
+    }
 }
 
 fn composite(
@@ -254,61 +195,21 @@ fn composite(
     content.restore_state();
 }
 
-fn draw_panel_visible_pass(
-    content: &mut Content,
-    scene: &RenderedScene2D,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    paint(content, scene, scene.meshes.len() * 2, ox, oy, vp, ctx);
-    for lbl in &scene.labels {
-        draw_filled_poly_stream(content, lbl, ox, oy, vp, ctx);
-    }
-    for layer in &scene.overlays_2d {
-        overlay::emit_layer(content, layer, ox, oy, vp, ctx);
-    }
-}
-
 fn draw_viewport_panel(content: &mut Content, panel: &ViewportPanel<'_>, ctx: &mut PdfRenderCtx) {
-    let ox = panel.offset_x_pt;
-    let oy = panel.offset_y_pt;
+    let (ox, oy) = (panel.offset_x_pt, panel.offset_y_pt);
     let vp = (panel.scene.viewport_pt.0 as f32, panel.scene.viewport_pt.1 as f32);
-
-    ctx.anti_seam_bevel_pt = panel.scene.tuning.anti_seam_bevel_pt.max(0.0);
-    ctx.max_visibility_memory_bytes = panel.scene.tuning.max_visibility_memory_bytes;
-
-    if let Some(bg) = panel.scene.background {
+    let frame = PdfPanelFrame { ox, oy, vp };
+    for layer in &panel.scene.layers {
+        ctx.anti_seam_bevel_pt = layer.tuning.anti_seam_bevel_pt.max(0.);
+        ctx.max_visibility_memory_bytes = layer.tuning.max_visibility_memory_bytes;
+        paint_sequence(content, &layer.surround, None, frame, ctx);
         content.save_state();
-        let gs = ctx.gs_name_for(bg.a);
-        content.set_parameters(Name(gs.as_bytes()));
-        content.set_fill_rgb(bg.r, bg.g, bg.b);
         content.rect(ox, oy, vp.0, vp.1);
-        content.fill_nonzero();
+        content.clip_nonzero();
+        content.end_path();
+        paint_sequence(content, &layer.paint, None, frame, ctx);
         content.restore_state();
     }
-    // Subtle border delineating the physical pt viewport (disabled when <= 0).
-    let border_w = panel.scene.tuning.panel_border_width_pt;
-    if border_w > 0.0 {
-        content.save_state();
-        content.set_stroke_rgb(0.84, 0.86, 0.89);
-        content.set_line_width(border_w);
-        content.rect(ox, oy, vp.0, vp.1);
-        content.stroke();
-        content.restore_state();
-    }
-
-    // Clip all panel geometry to the viewport rectangle.
-    content.save_state();
-    content.rect(ox, oy, vp.0, vp.1);
-    content.clip_nonzero();
-    content.end_path();
-
-    draw_panel_meshes(content, panel.scene, ox, oy, vp, ctx);
-    draw_panel_visible_pass(content, panel.scene, ox, oy, vp, ctx);
-
-    content.restore_state();
 }
 
 /// Encodes one or more physical-pt viewport panels into a pure-vector PDF byte stream.
@@ -354,7 +255,7 @@ pub fn write_vector_pdf_with_options(
             let scene = panel.scene;
             let (w, h) = scene.viewport_pt;
             // Round the form bounds outwards to preserve antialiased border pixels.
-            let pad = (scene.tuning.panel_border_width_pt.max(0.) / 2.).ceil();
+            let pad = (scene.layers.iter().map(|l| l.tuning.panel_border_width_pt).fold(0., f32::max) / 2.).ceil();
             let bbox = Rect::new(-pad, -pad, w as f32 + pad, h as f32 + pad);
             ctx.form(bbox, FormKind::Plain, |content, ctx| {
                 let local = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene };

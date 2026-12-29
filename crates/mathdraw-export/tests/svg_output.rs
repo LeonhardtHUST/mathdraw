@@ -13,10 +13,13 @@ fn tri(p: [[f64; 2]; 3], color: ColorRgba) -> ProjectedTri2D {
 }
 
 fn draw(nodes: Vec<OverlayNode>) -> String {
+    draw_with(nodes, Default::default())
+}
+fn draw_with(nodes: Vec<OverlayNode>, spec: mathdraw_export::SvgSpec) -> String {
     let mut scene = RenderedScene2D::empty((200., 200.));
-    scene.overlays_2d.push(Overlay2DLayer::from_nodes(nodes));
+    scene.push_overlay(Overlay2DLayer::from_nodes(nodes));
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];
-    write_vector_svg(200., 200., &panels).expect("SVG export")
+    write_vector_svg(200., 200., &panels, spec).expect("SVG export")
 }
 
 #[test]
@@ -139,11 +142,11 @@ fn per_facet_alpha_survives_mixed_opaque_and_translucent_batches() {
 #[test]
 fn coverage_exhaustion_returns_the_scene_budget_before_emitting_a_page() {
     let mut scene = RenderedScene2D::empty((100., 100.));
-    scene.tuning.max_visibility_memory_bytes = 64 * 1024;
+    scene.layers[0].tuning.max_visibility_memory_bytes = 64 * 1024;
     let t = tri([[0., 0.], [10., 10.], [0., 10.]], BLUE);
-    scene.overlays_2d.push(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
+    scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];
-    let result = write_vector_svg(100., 100., &panels);
+    let result = write_vector_svg(100., 100., &panels, Default::default());
     assert!(matches!(
         result,
         Err(mathdraw_core::RenderError::VisibilityBudgetExceeded { active_faces: 1024, budget_bytes: 65536, .. })
@@ -208,9 +211,9 @@ fn overlapping_glass_shares_ink_but_each_face_is_composited_in_order() {
 #[test]
 fn an_overlay_cannot_bypass_the_panel_budget_in_pdf() {
     let mut scene = RenderedScene2D::empty((100., 100.));
-    scene.tuning.max_visibility_memory_bytes = 64 * 1024;
+    scene.layers[0].tuning.max_visibility_memory_bytes = 64 * 1024;
     let t = tri([[0., 0.], [10., 10.], [0., 10.]], BLUE);
-    scene.overlays_2d.push(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
+    scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];
     let result = mathdraw_export::write_vector_pdf(100., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines);
     assert!(matches!(result, Err(mathdraw_export::PdfError(_, message)) if message.contains("budget=65536")));
@@ -236,4 +239,69 @@ fn sharing_pen_attributes_keeps_stroke_caps_dash_phases_and_independent_alpha() 
     assert!(!svg.contains(r#"<g opacity="#));
     let svg = draw(vec![line(10., 0., 1.), line(11., 0., 1.)]);
     assert_eq!(svg.split("/>").filter(|p| p.contains("<path ") && p.contains("vector-effect=")).count(), 2);
+}
+
+#[test]
+fn glass_merges_shared_edges_without_losing_any_overlapping_coats() {
+    let glass = RED.with_alpha(0.56);
+    let mut strip = Vec::new();
+    for i in 0..120 {
+        let x = f64::from(i);
+        strip.push(tri([[x, 0.], [x + 1., 0.], [x, 1.]], glass));
+        strip.push(tri([[x, 1.], [x + 1., 1.], [x + 1., 0.]], glass));
+    }
+    let svg = draw(vec![OverlayNode::TriBatch([strip.clone(), strip].concat())]);
+    assert_eq!(svg.matches("<path ").count(), 2);
+    assert_eq!(svg.matches('z').count(), 2);
+    assert!(svg.contains(r#"fill-opacity="0.56""#));
+    assert!(!svg.contains("crispEdges"));
+}
+
+#[test]
+fn partial_overlap_must_keep_the_order_even_across_two_batches() {
+    let glass = RED.with_alpha(0.4);
+    let face = |x, c| tri([[x, 0.], [x + 25., 0.], [x, 45.]], c);
+    let svg = draw(vec![
+        OverlayNode::TriBatch(vec![face(0., glass), face(10., BLUE.with_alpha(0.4))]),
+        OverlayNode::TriBatch(vec![face(20., glass), face(100., glass)]),
+    ]);
+    let (behind, above) = svg.split_once("#0000ff").unwrap();
+    assert!(behind.contains("#ff0000"));
+    assert!(above.contains("#ff0000"));
+    assert_eq!(svg.matches("<path ").count(), 3);
+    assert_eq!(svg.matches(r#"fill-opacity="0.4""#).count(), 1);
+}
+
+#[test]
+fn a_depth_cut_never_relights_the_original_facet_in_svg() {
+    let color = |r, g, b| ColorRgba::new(r, g, b, 0.5);
+    let facet = ProjectedTri2D::from_display(
+        [P::ZERO, P::X * 100., P::Y * 100.],
+        [color(1., 0., 0.), color(0., 1., 0.), color(0., 0., 1.)],
+    );
+    let front = tri([[0., 0.], [45., 0.], [0., 45.]], RED.with_alpha(0.5));
+    let split = mathdraw_core::scene::facet_layers(&[facet, front], 1 << 20).unwrap();
+    assert_eq!(split.len(), 2);
+    let fragments: Vec<_> = split.into_iter().flatten().collect();
+    assert!(fragments.len() > 2);
+    assert!(fragments.iter().any(|t| t.vertex_colors.iter().any(|c| c.r > 0. && c.r < 1.)));
+    let svg = draw(vec![OverlayNode::TriBatch(fragments)]);
+    assert!(svg.contains("#555555") && svg.contains("#ff0000"), "{svg}");
+    // The nearer red sliver also shares a rank with the uncovered grey.
+    assert!(svg.split_once("#ff0000").unwrap().0.contains("#555555"));
+    assert_eq!(svg.matches("<path ").count(), 3);
+}
+
+#[test]
+fn bounded_animation_paint_joins_nearby_colours_only_when_requested() {
+    let shades = [ColorRgba::rgb(124. / 255., 0., 0.), ColorRgba::rgb(126. / 255., 0., 0.)];
+    let nodes = vec![OverlayNode::TriBatch(vec![
+        tri([[0., 0.], [50., 0.], [0., 50.]], shades[0]),
+        tri([[50., 50.], [50., 0.], [0., 50.]], shades[1]),
+    ])];
+    let page = draw(nodes.clone());
+    assert!(page.contains("#7c0000") && page.contains("#7e0000"));
+    let frame = draw_with(nodes, mathdraw_export::SvgSpec::new(0., 2).unwrap());
+    assert_eq!(frame.matches("<path ").count(), 1);
+    assert!(frame.contains("#7d0000"));
 }

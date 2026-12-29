@@ -109,7 +109,7 @@ example = do
   methods <- construction
   let page = vcat [low, high, methods]
   void (shipoutPdf "review/revolution_edges.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/revolution_edges.svg" page
+  shipoutSvg "review/revolution_edges.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

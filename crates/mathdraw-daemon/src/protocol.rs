@@ -310,6 +310,13 @@ pub enum Diagram2DRef {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum TransformAction {
+    Start { diagram: Diagram2DRef, operations: Vec<mathdraw_export::transform::Operation>, budget: Option<usize> },
+    Resume { token: u64, step: usize, edits: Vec<mathdraw_export::transform::Reply> },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SurfaceIntersection {
     pub eq1: String,
     pub eq2: String,
@@ -811,8 +818,7 @@ pub enum RpcRequest {
         layer: Overlay2DLayerRef,
     },
     TransformBox {
-        diagram: Diagram2DRef,
-        spec: mathdraw_export::BoxTransformSpec,
+        action: TransformAction,
     },
     StackBoxes {
         diagrams: Vec<Diagram2DRef>,
@@ -830,6 +836,7 @@ pub enum RpcRequest {
     ExportSvg {
         path: String,
         diagram: Diagram2DRef,
+        svg_spec: mathdraw_export::SvgSpec,
     },
     ExportGlb {
         path: String,
@@ -949,6 +956,14 @@ pub enum RpcResponse {
     SignedDistances {
         #[serde(with = "binary")]
         distances_le: Vec<u8>,
+    },
+    Items {
+        token: u64,
+        step: usize,
+        items: std::sync::Arc<Vec<mathdraw_export::transform::PaintView>>,
+    },
+    Done {
+        diagram: Diagram2DRef,
     },
     Diagram {
         diagram: Diagram2DRef,

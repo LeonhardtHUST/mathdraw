@@ -113,7 +113,7 @@ buildTexWrapDemo outPdf outSvg = do
   rightPanel <- buildTiltedPlaneProjPanel
   let page = hcatSep 14.0 [leftPanel, rightPanel]
   pdf outPdf page
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

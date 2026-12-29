@@ -291,7 +291,7 @@ renderAnimFrames tmpDir fmt = do
         panel <- renderPreparedFrame prepared fittedView vp update
         let path = tmpDir </> printf "frame-%03d" k <.> fmt
         if fmt == "svg"
-          then shipoutSvg path panel
+          then shipoutSvg path defaultSvgSpec panel
           else void (shipoutPdf path (PdfSpec PdfOutlines Nothing) panel)
   mapM_ exportFrame (zip [0 :: Int ..] changes)
 

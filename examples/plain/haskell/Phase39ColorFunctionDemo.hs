@@ -217,7 +217,7 @@ buildDemo = do
 
   let page = hcatSep 12.0 [p1, p2]
   pdf "review/phase39_colorfunction_demo.pdf" page
-  shipoutSvg "review/phase39_colorfunction_demo.svg" page
+  shipoutSvg "review/phase39_colorfunction_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

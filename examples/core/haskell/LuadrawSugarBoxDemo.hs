@@ -249,7 +249,7 @@ buildSugarBox = do
 
   diag <- renderScene view (Viewport 340.0 245.0) scene
   void (shipoutPdf "review/luadraw_sugar_box.pdf" (PdfSpec PdfOutlines Nothing) diag)
-  shipoutSvg "review/luadraw_sugar_box.svg" diag
+  shipoutSvg "review/luadraw_sugar_box.svg" defaultSvgSpec diag
 
 renderPreview :: IO ()
 renderPreview = do

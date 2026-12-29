@@ -180,6 +180,6 @@ mod tests {
             markers: vec![],
         };
         let p = unwrap_items(&host, &[UVItem::Curve(line)], (200., 200.), None).unwrap();
-        assert_eq!(p.curves[0].segments.len(), 2);
+        assert_eq!(p.curves().next().unwrap().segments.len(), 2);
     }
 }

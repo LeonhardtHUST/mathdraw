@@ -4,6 +4,7 @@ use crate::raster_proj::ScreenTriUv;
 use crate::scene::{
     decal::{contours, interpolate},
     order::{Cover, Region},
+    Projection,
 };
 use crate::tolerance::parametric;
 use crate::*;
@@ -164,7 +165,7 @@ impl Chart<'_> {
         groups
     }
 
-    fn draw(&self, d: &Decal, panel: &mut RenderedScene2D) {
+    fn draw(&self, d: &Decal, index: usize, panel: &mut Projection) {
         let unit = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
         let mut vectors = BTreeMap::<u32, Vec<ProjectedPoly2D>>::new();
         let image = match &d.asset {
@@ -188,11 +189,11 @@ impl Chart<'_> {
                         front_facing: true,
                     });
                 }
-                WrappedAsset3D::Raster(_) => self.image(panel, d, image.as_ref().unwrap(), bits, &rings),
+                WrappedAsset3D::Raster(_) => self.image(index, panel, d, image.as_ref().unwrap(), bits, &rings),
             }
         }
         for (bits, polys) in vectors {
-            panel.vectors(bits as usize, d.opacity, polys);
+            panel.vectors(bits as usize, Source::new(SourceNode::Wrapped(index), PaintRole::Decal), d.opacity, polys);
         }
     }
 
@@ -222,7 +223,15 @@ impl Chart<'_> {
             clip_rings: vec![],
         }
     }
-    fn image(&self, panel: &mut RenderedScene2D, d: &Decal, img: &ProjectedRaster2D, bits: u32, rings: &Region) {
+    fn image(
+        &self,
+        index: usize,
+        panel: &mut Projection,
+        d: &Decal,
+        img: &ProjectedRaster2D,
+        bits: u32,
+        rings: &Region,
+    ) {
         let (lo, hi) = (img.bbox_min, img.bbox_max);
         for shift in self.copies(lo, hi) {
             let (u, v) = (lo + shift, hi + shift);
@@ -238,6 +247,7 @@ impl Chart<'_> {
                 .collect();
             panel.image(
                 bits as usize,
+                Source::new(SourceNode::Wrapped(index), PaintRole::Decal),
                 d.opacity,
                 ProjectedRaster2D { bbox_min: self.screen(u), bbox_max: self.screen(v), clip_rings, ..img.clone() },
             );
@@ -311,7 +321,7 @@ impl Chart<'_> {
         intervals
     }
 
-    fn curve(&self, panel: &mut RenderedScene2D, c: &Curve3D) -> Result<(), &'static str> {
+    fn curve(&self, index: usize, panel: &mut Projection, c: &Curve3D) -> Result<(), &'static str> {
         let mut parts = BTreeMap::<u32, Vec<hlr::HlrColorPiece>>::new();
         let Some(&first) = c.points.first() else { return Ok(()) };
         let mut last = self.host.curve_uv(first, None)?;
@@ -340,8 +350,10 @@ impl Chart<'_> {
             let style = c.visible_stroke.clone();
             panel.curve(
                 bits as usize,
+                Source::new(SourceNode::Curve(index), PaintRole::Curve).with_pen(Pen::Visible),
                 ProjectedCurve2D {
                     visible_clip: vec![],
+                    limits: Default::default(),
                     segments: hlr::chain_curve_pieces(raw),
                     visible_stroke: style,
                 },
@@ -398,14 +410,14 @@ pub fn unwrap_items(
         size: V::new(vp.0, vp.1) - V::splat(2. * padding),
         padding,
     };
-    let mut panel = RenderedScene2D::empty(vp);
-    for item in items {
+    let mut panel = Projection::new(vp);
+    for (index, item) in items.iter().enumerate() {
         match item {
             UVItem::Curve(c) => {
                 if c.points.iter().any(|p| !p.is_finite()) {
                     return Err(RenderError::Uv("MISSING_UV"));
                 }
-                chart.curve(&mut panel, c)?;
+                chart.curve(index, &mut panel, c)?;
             }
             UVItem::Decal(d) => {
                 if (d.surface_id() != Some(host.id) && d.surface_id() != Some(host.support_id))
@@ -418,29 +430,29 @@ pub fn unwrap_items(
                     return Err(RenderError::Uv("MISSING_UV"));
                 }
                 if d.opacity > 0. {
-                    chart.draw(d, &mut panel);
+                    chart.draw(d, index, &mut panel);
                 }
             }
         }
     }
-    flatten_transmission(&mut panel);
-    Ok(panel)
+    Ok(flatten_transmission(panel))
 }
 
 // Chart slots temporarily encode transmission, not 3D mesh order.
 // Apply each foreground mask once to the composited selection.
-fn flatten_transmission(panel: &mut RenderedScene2D) {
+fn flatten_transmission(panel: Projection) -> RenderedScene2D {
     let mut groups = BTreeMap::<usize, Vec<Paint>>::new();
-    for mut item in panel.paint.drain(..) {
-        let slot = std::mem::take(&mut item.before);
+    for (slot, item) in panel.placed {
         groups.entry(slot).or_default().push(item);
     }
+    let mut out = RenderedScene2D::empty(panel.viewport_pt);
     for (slot, children) in groups {
         let opacity = f32::from_bits(slot as u32);
         if opacity == 1. {
-            panel.paint.extend(children);
+            out.layers[0].paint.extend(children);
         } else {
-            panel.paint.push(Paint { before: 0, opacity, ink: Ink::Group(children) });
+            out.layers[0].paint.push(Paint::group(opacity, PaintGroup::new(children)));
         }
     }
+    out
 }

@@ -472,6 +472,17 @@ sketchChecks =
       innerSq  = [(14.0, 14.0), (26.0, 14.0), (26.0, 26.0), (14.0, 26.0)]
       stHole   = (sketchExcalidraw 7) { skRoughness = 0.0, skHachureAngle = 0.0, skHachureGap = 2.0, skFillStyle = SketchFillHachure }
       hCmds    = hachureFillRings stHole 1 [outerSq, innerSq]
+      square a b = [(a,a), (b,a), (b,b), (a,b)]
+      zig = stHole { skFillStyle = SketchFillZigZag, skHachureGap = 4 }
+      joins = hachureFillRings zig 1 [square 0 12, square 4 8]
+      crossesHole (C.MoveTo (x,y) : C.LineTo (u,v) : rest) =
+        let ts = [0.01, 0.02 .. 0.99]
+            inside z = z > 4 && z < 8
+            hits t = inside (x + (u-x)*t) && inside (y + (v-y)*t)
+        in any hits ts || crossesHole rest
+      crossesHole (_ : rest) = crossesHole rest
+      crossesHole [] = False
+      dense = hachureFillRings (stHole { skHachureGap = 1 }) 1 [[(0,0), (10,0), (10,500), (0,500)]]
       midPts (C.MoveTo (x0, y0) : C.LineTo (x1, y1) : rest) = ((0.5 * (x0 + x1), 0.5 * (y0 + y1))) : midPts rest
       midPts (_ : rest) = midPts rest
       midPts [] = []
@@ -480,6 +491,18 @@ sketchChecks =
       ov = C.Overlay2DLayer Nothing C.FillNonZero 1.0
              [C.OverlayGroup (C.Overlay2DLayer Nothing C.FillNonZero 1.0 [C.OverlayPath rectItem])]
       ovSk = sketchOverlay st1 ov
+      closedPass cs = length [() | C.MoveTo _ <- cs] == 1 && last cs == C.ClosePath
+      roundArc = [C.MoveTo (0,0), C.ArcTo 10 10 0 False True (20,0)]
+      island = hachureFillRings stHole 1 [square 0 30, square 6 24, square 10 20]
+      disjoint = hachureFillRings zig 1 [square 0 12, square 20 32]
+      rotated = hachureFillRings (stHole {skFillStyle = SketchFillCrossHatch,
+                                          skHachureAngle = 45}) 1 [square 0 20]
+      along f g (C.MoveTo (x,y) : C.LineTo (u,v) : rest) =
+        (f (u-x) (v-y) && g (x,y) (u,v)) || along f g rest
+      along f g (_ : rest) = along f g rest
+      along _ _ [] = False
+      diagonal sign dx dy = abs (dx - sign * dy) < 1e-8
+      anyPair _ _ = True
       hasGroup (C.OverlayGroup _) = True
       hasGroup _ = False
   in [ check "sketchPathItem is bitwise deterministic per seed and varies across seeds"
@@ -489,6 +512,21 @@ sketchChecks =
          (sketchSegment stZero 1 (1.0, 2.0) (9.0, 5.0) == [[C.MoveTo (1.0, 2.0), C.LineTo (9.0, 5.0)]])
      , check "hachureFillRings excludes interior hole via even-odd scanlines"
          (not (null mids) && all outsideHole mids)
+     , check "ZigZag connecting strokes stay out of the square hole"
+         (not (null joins) && not (crossesHole joins))
+     , check "dense hatching reaches the last scanline"
+         ([y | C.MoveTo (_, y) <- dense] == [0.5, 1.5 .. 499.5])
+     , check "a closed path stays closed with a single pen start per pass"
+         (all closedPass (sketchPolygon st1 2 (square 0 12)))
+     , check "sketch arcs retain the elliptical sweep"
+         (all (any (\p -> case p of C.LineTo (_,y) -> abs y > 8; _ -> False))
+          (sketchPath st1 2 roundArc))
+     , check "a hole's island owns its own hatch"
+         ((15,15) `elem` midPts island && not ((15,9) `elem` midPts island))
+     , check "disjoint components cannot be joined across empty space"
+         (not (along anyPair (\(x,_) (u,_) -> min x u < 20 && max x u > 12) disjoint))
+     , check "cross-hatching follows both rotated directions"
+         (all (\s -> along (diagonal s) anyPair rotated) [-1,1])
      , check "sketchSegment generates exact multi-stroke pass count"
          (length (sketchSegment st1 3 (0.0, 0.0) (50.0, 0.0)) == 2)
      , check "sketchOverlay preserves nested OverlayGroup structure"
@@ -508,6 +546,7 @@ runRegressions socket = do
             , ioCheck "fit includes all scenes and retreats behind geometry" (framing (300,140) [(5,4,14),(-1,-2,0)])
             , ioCheck "ribbon filaments reach their endpoint" ribbon
             , ioCheck "clipped automatic labels produce visible geometry" nestedLabel
+            , ioCheck "sketchEuclid keeps the solid mapArrow head while hatching ordinary triangles" arrowMarker
             , ioCheck "invalid even-odd children produce a diagnostic" invalidBoundary
             ]
   where
@@ -517,21 +556,43 @@ runRegressions socket = do
       pure $ case result of
         Left (C.DrawError "LAB_EVEN_ODD" _) -> True
         _ -> False
-    nestedLabel = do
+    withDrawing action = do
       dir <- getTemporaryDirectory
       let open = do
-            (path,h) <- openBinaryTempFile dir "clipped-label.svg"
+            (path,h) <- openBinaryTempFile dir "euclid.svg"
             hClose h
             pure path
           render path items = do
             let content = [euClipCircleIn (0,0) 1 [euClipCircleIn (0,0) 0.9 items]]
-            result <- C.runMathDraw socket (drawing content >>= C.shipoutSvg path)
+            result <- C.runMathDraw socket (drawing content >>= C.shipoutSvg path C.defaultSvgSpec)
             either (fail . show) pure result
             BS.readFile path
-      bracket open removeFile $ \file -> do
-        blank <- render file []
-        label <- render file [euAutoLabel 1 inkBlack (0,0) "A"]
-        pure (BS.length label > BS.length blank)
+      bracket open removeFile (action . render)
+    nestedLabel = withDrawing $ \render -> do
+      blank <- render []
+      label <- render [euAutoLabel 1 inkBlack (0,0) "A"]
+      pure (BS.length label > BS.length blank)
+    arrowMarker = withDrawing $ \render -> do
+      let spec = (defaultMapArrow (-0.65, 0.25) (0.78, 0.05))
+                   { maBend = 0.26, maHeadSize = 0.20, maStrokeWidth = 1.15 }
+          arrow = mapArrow spec
+          (shaft, marker) = span isSegment arrow
+          isSegment EuSegment{} = True
+          isSegment _ = False
+          style mode = (sketchExcalidraw 88)
+            { skRoughness = 0.09, skBowing = 0.85, skStrokePasses = 2
+            , skFillStyle = mode, skHachureGap = 0.18, skHachureWidth = 0.65, skNoiseFreq = 2.6 }
+          sameHead mode = do
+            let sketch = sketchEuclid (style mode)
+            expected <- render (sketch shaft ++ marker)
+            actual <- render (sketch arrow)
+            pure (expected == actual)
+          triangle = euFillPolygon (maColor spec) [(0,0),(-0.2,0.084),(-0.2,-0.084)]
+          hatching = sketchEuclid ((style SketchFillHachure) {skHachureGap = 0.04}) [triangle]
+      blank <- render []
+      headOnly <- render marker
+      intact <- mapM sameHead [SketchFillHachure, SketchFillCrossHatch, SketchFillZigZag, SketchFillSolid]
+      pure (headOnly /= blank && not (null shaft) && and intact && not (null hatching) && all isSegment hatching)
     framing (width,height) centers = do
       let cam = (cameraFrom (0,0,10) (0,0,0) 35) {C.camOrthoHalfHeight=Just 5}
           vp = C.Viewport width height

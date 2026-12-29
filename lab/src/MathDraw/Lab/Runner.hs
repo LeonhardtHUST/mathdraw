@@ -64,7 +64,7 @@ exportFigure sockPath outPath fig =
     C.withScope C.ReleaseAll $ do
       box <- fig
       let name = map toLower outPath
-      if ".svg" `isSuffixOf` name then C.shipoutSvg outPath box
+      if ".svg" `isSuffixOf` name then C.shipoutSvg outPath C.defaultSvgSpec box
       else if ".pdf" `isSuffixOf` name then void (C.shipoutPdf outPath (C.PdfSpec C.PdfPreferEmbedded Nothing) box)
       else C.drawError (C.DrawError "LAB_FORMAT" "Expected a .pdf or .svg destination")
 
@@ -74,7 +74,7 @@ exportFigureBoth sockPath pdfPath svgPath fig =
     C.withScope C.ReleaseAll $ do
       box <- fig
       void (C.shipoutPdf pdfPath (C.PdfSpec C.PdfPreferEmbedded Nothing) box)
-      C.shipoutSvg svgPath box
+      C.shipoutSvg svgPath C.defaultSvgSpec box
 
 -- Wraps an existing .mdva file into a standalone offline HTML player via `mathdraw wrap-html`.
 wrapMdvaHtml :: FilePath -> FilePath -> Maybe String -> IO (Either C.DrawError ())

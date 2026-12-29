@@ -383,35 +383,20 @@ encScalarChannel (ChannelAutoPca ratio) = MpMap
 encScalarChannel ChannelLuminance = MpMap [("kind", MpStr "Luminance")]
 encScalarChannel ChannelHue       = MpMap [("kind", MpStr "Hue")]
 
-encTriVectorizeMode :: TriVectorizeMode -> MpVal
-encTriVectorizeMode TriKeepRaw = MpMap [("kind", MpStr "KeepRaw")]
-encTriVectorizeMode (TriIsoBands b) = MpMap
-  [ ("kind", MpStr "IsoBands")
-  , ("bands", MpUInt (fromIntegral (isoBands b)))
+encBandSpec :: IsoBandSpec -> MpVal
+encBandSpec b = MpMap
+  [ ("bands", MpInt (isoBands b))
   , ("gamma", MpFloat (isoGamma b))
   , ("channel", encScalarChannel (isoChannel b))
   , ("min_area_pt2", MpFloat (isoMinAreaPt2 b))
   , ("rdo", encRdoProfile (isoRdo b))
   ]
-encTriVectorizeMode (TriContourLines c) = MpMap
-  [ ("kind", MpStr "ContourLines")
-  , ("levels", MpUInt (fromIntegral (clLevels c)))
+encContourSpec :: ContourSpec -> MpVal
+encContourSpec c = MpMap
+  [ ("levels", MpInt (clLevels c))
   , ("gamma", MpFloat (clGamma c))
   , ("channel", encScalarChannel (clChannel c))
   , ("stroke", encStroke (clStroke c))
   , ("base_fill", maybe MpNil encColor (clBaseFill c))
   , ("rdo", maybe MpNil encRdoProfile (clRdo c))
-  ]
-
-encRasterPolicy :: RasterPolicy -> MpVal
-encRasterPolicy RasterKeep            = MpStr "Keep"
-encRasterPolicy RasterDropAll         = MpStr "DropAll"
-encRasterPolicy RasterDropWrappedOnly = MpStr "DropWrappedOnly"
-
-encBoxTransformSpec :: BoxTransformSpec -> MpVal
-encBoxTransformSpec s = MpMap
-  [ ("tri_mode", encTriVectorizeMode (btTriMode s))
-  , ("stroke_rdo", maybe MpNil encRdoProfile (btStrokeRdo s))
-  , ("poly_rdo", maybe MpNil encRdoProfile (btPolyRdo s))
-  , ("raster_policy", encRasterPolicy (btRasterPolicy s))
   ]

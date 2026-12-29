@@ -143,9 +143,11 @@ module MathDraw.Plain
   , rdoWash
   , rdoGrid
   , rdoRim
+  , transformLines
   , transformCompact
   , transformBalanced
   , transformContours
+  , animationSvgSpec
   , animSpecCompact
 
     -- * 2D box layout combinators
@@ -763,51 +765,34 @@ rdoGrid = RdoProfile 0.45 0.5 0.025
 rdoRim :: RdoProfile
 rdoRim = RdoProfile 0.25 0.25 0.01
 
-transformCompact :: BoxTransformSpec
-transformCompact = BoxTransformSpec
-  { btTriMode = TriIsoBands IsoBandSpec
-      { isoBands = 16
-      , isoGamma = 0.86
-      , isoChannel = ChannelAutoPca 0.96
-      , isoMinAreaPt2 = 2.0
-      , isoRdo = rdoWash
-      }
-  , btStrokeRdo = Just rdoRim
-  , btPolyRdo = Just rdoGrid
-  , btRasterPolicy = RasterKeep
-  }
+surfaces :: Selection
+surfaces = allOf [roles [SurfaceRole], formIs MeshForm]
 
-transformBalanced :: BoxTransformSpec
-transformBalanced = BoxTransformSpec
-  { btTriMode = TriIsoBands IsoBandSpec
-      { isoBands = 24
-      , isoGamma = 0.90
-      , isoChannel = ChannelAutoPca 0.96
-      , isoMinAreaPt2 = 1.0
-      , isoRdo = RdoProfile 0.40 0.25 0.015
-      }
-  , btStrokeRdo = Just rdoRim
-  , btPolyRdo = Just (RdoProfile 0.30 0.25 0.015)
-  , btRasterPolicy = RasterKeep
-  }
+transformLines :: RdoProfile -> RdoProfile -> BoxTransform
+transformLines grid rim =
+  simplifyPaths (allOf [roles [CurveRole, EdgeRole], formIs StrokeForm]) grid
+  <> simplifyPaths (allOf [roles [OutlineRole], formIs StrokeForm]) rim
 
-transformContours :: Int -> StrokeStyle -> BoxTransformSpec
-transformContours levels st = BoxTransformSpec
-  { btTriMode = TriContourLines ContourSpec
-      { clLevels = levels
-      , clGamma = 1.0
-      , clChannel = ChannelLuminance
-      , clStroke = st
-      , clBaseFill = Nothing
-      , clRdo = Just rdoGrid
-      }
-  , btStrokeRdo = Just rdoRim
-  , btPolyRdo = Just rdoGrid
-  , btRasterPolicy = RasterKeep
-  }
+transformCompact :: BoxTransform
+transformCompact =
+  makeBands surfaces (IsoBandSpec 16 0.86 (ChannelAutoPca 0.96) 2.0 rdoWash)
+  <> transformLines rdoGrid rdoRim
 
--- Compact MDVA preset (quantization step = 1 / mdvaCoordScale pt = 1/16 pt,
--- matching the daemon default).
+transformBalanced :: BoxTransform
+transformBalanced =
+  makeBands surfaces (IsoBandSpec 24 0.90 (ChannelAutoPca 0.96) 1.0 (RdoProfile 0.40 0.25 0.015))
+  <> transformLines (RdoProfile 0.30 0.25 0.015) rdoRim
+
+transformContours :: Int -> StrokeStyle -> BoxTransform
+transformContours levels st =
+  makeContours surfaces (ContourSpec levels 1.0 ChannelLuminance st Nothing (Just rdoGrid))
+  <> transformLines rdoGrid rdoRim
+
+-- Frame accuracy in pt and per-channel RGB8 levels.
+animationSvgSpec :: SvgSpec
+animationSvgSpec = SvgSpec 0.075 2
+
+-- Quantization step = 1 / mdvaCoordScale pt.
 animSpecCompact :: Int -> MdvaSpec
 animSpecCompact fps = MdvaSpec
   { mdvaFpsNum = fps

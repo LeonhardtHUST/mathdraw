@@ -131,7 +131,7 @@ renderFrames folder = withScope ReleaseAll $ do
         update (ident, part) = let (pose, mat) = partState time part
                               in NodeUpdate ident (Just pose) (Just mat)
     panel <- renderPreparedFrame prepared (frameView time) viewport (map update paired)
-    shipoutSvg (folder </> printf "frame-%04d.svg" i) panel
+    shipoutSvg (folder </> printf "frame-%04d.svg" i) animationSvgSpec panel
 
 runVideo :: (Draw () -> IO (Either DrawError ())) -> FilePath -> FilePath -> IO ()
 runVideo run output directory = do

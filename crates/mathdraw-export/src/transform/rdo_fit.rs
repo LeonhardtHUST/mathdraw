@@ -7,14 +7,7 @@ use mathdraw_core::tolerance::transform as tol;
 use mathdraw_core::PathCmd;
 use serde::{Deserialize, Serialize};
 
-use crate::display_list::DisplayPathCmd;
-use mathdraw_core::geometry::polyline::dp_simplify_idx;
-
-const CORNER_COS: f64 = 0.65;
-const CORNER_SPAN: f64 = 4.0;
-const DEDUP_DIST_SQ: f64 = 0.16;
-const TANGENT_SPAN: f64 = 3.0;
-const COORD_SCALE: f64 = 2.0;
+use mathdraw_core::geometry::polyline::simplify_with_knots;
 
 /// Perceptual layer profile (analogous to H.264 QP + RDO Lagrange multiplier).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,13 +27,19 @@ fn quant(v: V, qp: f64) -> V {
     V::new((v.x / qp).round() * qp, (v.y / qp).round() * qp)
 }
 
-fn ln(p: V, qp: f64) -> PathCmd {
-    let q = quant(p, qp);
-    PathCmd::LineTo { x: q.x, y: q.y }
+impl RdoProfile {
+    pub fn validate(self) -> super::Result<()> {
+        if [self.max_err_pt, self.qp_pt, self.lambda].iter().all(|x| x.is_finite() && *x >= 0.) {
+            return Ok(());
+        }
+        Err(super::Error::invalid("RDO error, quantum and weight must be finite and nonnegative"))
+    }
 }
 
-fn cubic(c1: V, c2: V, p3: V, qp: f64) -> PathCmd {
-    let (a, b, c) = (quant(c1, qp), quant(c2, qp), quant(p3, qp));
+fn ln(p: V) -> PathCmd {
+    PathCmd::LineTo { x: p.x, y: p.y }
+}
+fn cubic(a: V, b: V, c: V) -> PathCmd {
     PathCmd::CubicTo { x1: a.x, y1: a.y, x2: b.x, y2: b.y, x: c.x, y: c.y }
 }
 
@@ -59,22 +58,22 @@ fn eval_cubic_d2(p0: V, c1: V, c2: V, p3: V, t: f64) -> V {
     (c2 - c1 * 2.0 + p0) * (6.0 * s) + (p3 - c2 * 2.0 + c1) * (6.0 * t)
 }
 
-fn residual_bits(r: i32) -> f64 {
-    let zz = ((r << 1) ^ (r >> 31)) as u32;
-    1.5 + (32 - (zz + 1).leading_zeros()) as f64
+fn residual_bits(r: i64) -> f64 {
+    let zz = ((r << 1) ^ (r >> 63)) as u64;
+    1.5 + (64 - (zz + 1).leading_zeros()) as f64
 }
 
-fn to_q(v: V, qp: f64) -> (i32, i32) {
-    let q = quant(v, qp);
-    ((q.x * COORD_SCALE).round() as i32, (q.y * COORD_SCALE).round() as i32)
+fn to_q(v: V) -> (i64, i64) {
+    let q = |x: f64| i64::from((x * tol::RDO_COORDINATES_PER_PT).round() as i32);
+    (q(v.x), q(v.y))
 }
 
-fn estimate_line_bits(dp: &[V], qp: f64) -> f64 {
+fn estimate_line_bits(dp: &[V]) -> f64 {
     let mut bits = 0.0;
-    let (mut cx, mut cy) = to_q(dp[0], qp);
-    let (mut pdx, mut pdy) = (0i32, 0i32);
+    let (mut cx, mut cy) = to_q(dp[0]);
+    let (mut pdx, mut pdy) = (0i64, 0i64);
     for &p in &dp[1..] {
-        let (qx, qy) = to_q(p, qp);
+        let (qx, qy) = to_q(p);
         let (dx, dy) = (qx - cx, qy - cy);
         bits += 2.0 + residual_bits(dx - pdx) + residual_bits(dy - pdy);
         pdx = dx;
@@ -85,11 +84,11 @@ fn estimate_line_bits(dp: &[V], qp: f64) -> f64 {
     bits
 }
 
-fn estimate_cubic_bits(p0: V, c1: V, c2: V, p3: V, qp: f64) -> f64 {
-    let (q0x, q0y) = to_q(p0, qp);
-    let (q1x, q1y) = to_q(c1, qp);
-    let (q2x, q2y) = to_q(c2, qp);
-    let (q3x, q3y) = to_q(p3, qp);
+fn estimate_cubic_bits(p0: V, c1: V, c2: V, p3: V) -> f64 {
+    let (q0x, q0y) = to_q(p0);
+    let (q1x, q1y) = to_q(c1);
+    let (q2x, q2y) = to_q(c2);
+    let (q3x, q3y) = to_q(p3);
     let (c1x, c1y) = (q1x - q0x, q1y - q0y);
     let (c2x, c2y) = (q2x - q1x, q2y - q1y);
     let (c3x, c3y) = (q3x - q2x, q3y - q2y);
@@ -101,22 +100,30 @@ fn estimate_cubic_bits(p0: V, c1: V, c2: V, p3: V, qp: f64) -> f64 {
         + residual_bits(c3y - c2y)
 }
 
-fn polyline_distortion(pts: &[V], idxs: &[usize], qp: f64) -> f64 {
-    let mut sum_sq = 0.0;
-    let mut max_sq = 0.0f64;
-    for w in idxs.windows(2) {
-        let p0 = quant(pts[w[0]], qp);
-        let p1 = quant(pts[w[1]], qp);
-        let delta = p1 - p0;
-        let denom = delta.length_squared().max(f64::EPSILON);
-        for &p in &pts[w[0]..=w[1]] {
-            let v = p - p0;
-            let d = (v - delta * (v.dot(delta) / denom).clamp(0.0, 1.0)).length_squared();
-            sum_sq += d;
-            max_sq = max_sq.max(d);
+// The source lies in the convex capsule of each output chord. Continuous
+// projection covers that chord in the reverse direction too, up to the two
+// endpoint errors. Use the actual quantized coordinates in both tests.
+fn polyline_distortion(pts: &[V], idxs: &[usize], q: &[V], limit: f64) -> Option<f64> {
+    let mut sum = 0.;
+    let mut worst = 0f64;
+    for (ij, pair) in idxs.windows(2).zip(q.windows(2)) {
+        let (a, b) = (pair[0], pair[1]);
+        if pts[ij[0]].distance_squared(a) > limit || pts[ij[1]].distance_squared(b) > limit {
+            return None;
+        }
+        let delta = b - a;
+        let denom = delta.length_squared().max(f64::MIN_POSITIVE);
+        for &p in &pts[ij[0]..=ij[1]] {
+            let t = ((p - a).dot(delta) / denom).clamp(0., 1.);
+            let dist = p.distance_squared(a + t * delta);
+            if !dist.is_finite() || dist > limit {
+                return None;
+            }
+            worst = worst.max(dist);
+            sum += dist;
         }
     }
-    sum_sq / (pts.len().max(1) as f64) + 0.5 * max_sq
+    Some(sum / pts.len() as f64 + 0.5 * worst)
 }
 
 fn chord_params(pts: &[V]) -> Vec<f64> {
@@ -131,59 +138,31 @@ fn chord_params(pts: &[V]) -> Vec<f64> {
     for x in &mut u {
         *x *= inv;
     }
+    *u.last_mut().unwrap() = 1.;
     u
 }
 
-fn start_tangent(pts: &[V]) -> V {
-    let p0 = pts[0];
-    for &p in &pts[1..] {
-        let d = p - p0;
-        if d.length_squared() >= TANGENT_SPAN * TANGENT_SPAN {
-            return d.normalize();
-        }
-    }
-    (pts[pts.len() - 1] - p0).normalize_or_zero()
-}
-
-fn end_tangent(pts: &[V]) -> V {
-    let p3 = pts[pts.len() - 1];
-    for &p in pts[..pts.len() - 1].iter().rev() {
-        let d = p - p3;
-        if d.length_squared() >= TANGENT_SPAN * TANGENT_SPAN {
-            return d.normalize();
-        }
-    }
-    (pts[0] - p3).normalize_or_zero()
-}
-
-fn solve_cubic(pts: &[V], u: &[f64], t1: V, t2: V) -> (V, V) {
-    let (p0, p3) = (pts[0], pts[pts.len() - 1]);
-    let (mut c00, mut c01, mut c11, mut x0, mut x1) = (0.0, 0.0, 0.0, 0.0, 0.0);
+// The knot positions are fixed by the parent span. Solve both vector
+// controls in least squares with those *output* endpoints, not their
+// pre-quantization coordinates.
+fn solve_cubic(pts: &[V], u: &[f64], p0: V, p3: V) -> (V, V) {
+    let (mut a, mut b, mut c, mut x, mut y) = (0., 0., 0., V::ZERO, V::ZERO);
     for (&p, &t) in pts.iter().zip(u) {
-        let s = 1.0 - t;
-        let (b0, b1, b2, b3) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
-        let (a1, a2) = (t1 * b1, t2 * b2);
-        c00 += a1.dot(a1);
-        c01 += a1.dot(a2);
-        c11 += a2.dot(a2);
-        let rhs = p - (p0 * (b0 + b1) + p3 * (b2 + b3));
-        x0 += a1.dot(rhs);
-        x1 += a2.dot(rhs);
+        let s = 1. - t;
+        let (r, q) = (3. * s * s * t, 3. * s * t * t);
+        let v = p - p0 * s.powi(3) - p3 * t.powi(3);
+        a += r * r;
+        b += r * q;
+        c += q * q;
+        x += r * v;
+        y += q * v;
     }
-    let det = c00 * c11 - c01 * c01;
-    let fallback = p0.distance(p3) / 3.0;
-    let (a1, a2) = if det.abs() > tol::RDO_CHORD_LEN_SQ_MIN {
-        let s1 = (c11 * x0 - c01 * x1) / det;
-        let s2 = (c00 * x1 - c01 * x0) / det;
-        if s1 > tol::RDO_TANGENT_LEN_MIN && s2 > tol::RDO_TANGENT_LEN_MIN {
-            (s1, s2)
-        } else {
-            (fallback, fallback)
-        }
+    let det = a * c - b * b;
+    if det.abs() > tol::RDO_FIT_DET_MIN {
+        ((c * x - b * y) / det, (a * y - b * x) / det)
     } else {
-        (fallback, fallback)
-    };
-    (p0 + t1 * a1, p3 + t2 * a2)
+        (p0.lerp(p3, 1. / 3.), p0.lerp(p3, 2. / 3.))
+    }
 }
 
 fn reparameterize(pts: &[V], u: &mut [f64], p0: V, c1: V, c2: V, p3: V) {
@@ -194,7 +173,7 @@ fn reparameterize(pts: &[V], u: &mut [f64], p0: V, c1: V, c2: V, p3: V) {
         let q2 = eval_cubic_d2(p0, c1, c2, p3, t);
         let denom = q1.dot(q1) + q.dot(q2);
         if denom.abs() > tol::RDO_CHORD_LEN_SQ_MIN {
-            u[i] = (t - q.dot(q1) / denom).clamp(0.0, 1.0);
+            u[i] = (t - q.dot(q1) / denom).clamp(u[i - 1], u[i + 1]);
         }
     }
 }
@@ -214,129 +193,144 @@ fn cubic_error_stats(pts: &[V], u: &[f64], p0: V, c1: V, c2: V, p3: V) -> (f64, 
     (best, sum / (pts.len().max(1) as f64) + 0.5 * best, split)
 }
 
-fn fit_cubic_rdo(slice: &[V], err_sq: f64, qp: f64) -> Result<(V, V, f64), usize> {
+fn fit_cubic_rdo(slice: &[V], err_sq: f64, qp: f64, start: V, end: V) -> Result<(V, V, f64), usize> {
     let mut u = chord_params(slice);
-    let (t1, t2) = (start_tangent(slice), end_tangent(slice));
-    let (p0, p3) = (slice[0], slice[slice.len() - 1]);
-    let mut c = solve_cubic(slice, &u, t1, t2);
-    let (mut best, mut dist, mut split) = cubic_error_stats(slice, &u, p0, c.0, c.1, p3);
-    if best > err_sq && best < err_sq * 256.0 {
-        for _ in 0..6 {
-            reparameterize(slice, &mut u, p0, c.0, c.1, p3);
-            c = solve_cubic(slice, &u, t1, t2);
-            let next = cubic_error_stats(slice, &u, p0, c.0, c.1, p3);
-            best = next.0;
-            dist = next.1;
-            split = next.2;
-            if best <= err_sq {
-                break;
-            }
+    let mut split = slice.len() / 2;
+    let mut best = f64::INFINITY;
+    for _ in 0..tol::RDO_REFINEMENTS {
+        let (a, b) = solve_cubic(slice, &u, start, end);
+        let (first, second) = (quant(a, qp), quant(b, qp));
+        let (max, loss, worst) = cubic_error_stats(slice, &u, start, first, second, end);
+        if max <= err_sq && certified(slice, &u, [start, first, second, end], err_sq) {
+            return Ok((first, second, loss));
         }
-    }
-    if best <= err_sq {
-        let (qp0, qc1, qc2, qp3) = (quant(p0, qp), quant(c.0, qp), quant(c.1, qp), quant(p3, qp));
-        let (q_max, q_dist, _) = cubic_error_stats(slice, &u, qp0, qc1, qc2, qp3);
-        if q_max <= err_sq * 1.44 {
-            return Ok((c.0, c.1, q_dist.min(dist + 0.25 * qp * qp)));
+        if max < best {
+            best = max;
+            split = worst;
         }
+        if max > err_sq * tol::RDO_REPARAMETERIZE_RATIO_SQ {
+            break;
+        }
+        reparameterize(slice, &mut u, start, a, b, end);
     }
     Err(split)
 }
 
-fn emit_dp(out: &mut Vec<PathCmd>, dp_pts: &[V], qp: f64) {
-    for &p in &dp_pts[1..] {
-        out.push(ln(p, qp));
+// Restrict the cubic to each parameter interval and subtract the
+// degree-elevated input segment. The convex hull bounds their distance
+// for every parameter, in both directions, including between samples.
+fn certified(pts: &[V], u: &[f64], curve: [V; 4], limit: f64) -> bool {
+    if u.first() != Some(&0.) || u.last() != Some(&1.) {
+        return false;
+    }
+    let [p0, a, b, p3] = curve;
+    let v = |t| eval_cubic(p0, a, b, p3, t);
+    let d = |t| eval_cubic_d1(p0, a, b, p3, t);
+    pts.windows(2).zip(u.windows(2)).all(|(p, q)| {
+        let (s, t) = (q[0], q[1]);
+        if t < s {
+            return false;
+        }
+        let h = (t - s) / 3.;
+        let (start, end) = (v(s), v(t));
+        let control = [start, start + h * d(s), end - h * d(t), end];
+        control.iter().enumerate().all(|(k, c)| c.distance_squared(p[0].lerp(p[1], k as f64 / 3.)) <= limit)
+    })
+}
+
+// A shared boundary knot has one grid image. Pin it if snapping would
+// already exhaust the geometric allowance, even in a two-point span.
+fn knot(p: V, prof: RdoProfile) -> V {
+    let q = quant(p, prof.qp_pt);
+    if p.distance(q) <= prof.max_err_pt {
+        q
+    } else {
+        p
     }
 }
 
-fn fit_smooth_span(out: &mut Vec<PathCmd>, pts: &[V], prof: RdoProfile) {
-    let err_sq = prof.max_err_pt * prof.max_err_pt;
+/// Remove an interior knot only when the longer chord certifies against
+/// every original sample it replaces. A stack avoids rescanning the path.
+fn prune_chords(pts: &[V], err_sq: f64, q: impl Fn(usize) -> V) -> Vec<usize> {
+    let mut result = Vec::new();
+    for end in simplify_with_knots(pts, err_sq, &q) {
+        while result.len() > 1 {
+            let start = result[result.len() - 2];
+            if polyline_distortion(pts, &[start, end], &[q(start), q(end)], err_sq).is_none() {
+                break;
+            }
+            result.pop();
+        }
+        result.push(end);
+    }
+    result
+}
+
+fn fit_smooth_span(out: &mut Vec<PathCmd>, pts: &[V], prof: RdoProfile, boundary: bool) {
+    let err_sq = prof.max_err_pt.powi(2);
+    let project = |p| if boundary { knot(p, prof) } else { p };
     let mut stack = vec![(0usize, pts.len() - 1)];
     while let Some((a, b)) = stack.pop() {
         let slice = &pts[a..=b];
-        if slice.len() <= 2 {
-            out.push(ln(slice[slice.len() - 1], prof.qp_pt));
-            continue;
-        }
-        let dp_idx = dp_simplify_idx(slice, err_sq);
-        let dp_pts: Vec<V> = dp_idx.iter().map(|&i| slice[i]).collect();
-        if dp_pts.len() <= 3 {
-            emit_dp(out, &dp_pts, prof.qp_pt);
-            continue;
-        }
-        let j_line =
-            polyline_distortion(slice, &dp_idx, prof.qp_pt) + prof.lambda * estimate_line_bits(&dp_pts, prof.qp_pt);
-        match fit_cubic_rdo(slice, err_sq, prof.qp_pt) {
-            Ok((c1, c2, d_cubic)) => {
-                let r_cubic = estimate_cubic_bits(slice[0], c1, c2, slice[slice.len() - 1], prof.qp_pt);
-                if d_cubic + prof.lambda * r_cubic <= j_line {
-                    out.push(cubic(c1, c2, slice[slice.len() - 1], prof.qp_pt));
-                } else {
-                    emit_dp(out, &dp_pts, prof.qp_pt);
-                }
+        let (first, last) = (project(pts[a]), project(pts[b]));
+        if slice.len() == 2 {
+            if first != last {
+                out.push(ln(last));
             }
-            Err(_) if dp_pts.len() <= 5 => emit_dp(out, &dp_pts, prof.qp_pt),
-            Err(split) => stack.extend([(a + split, b), (a, a + split)]),
-        }
-    }
-}
-
-fn clean_points(pts: &[V], closed: bool) -> Vec<V> {
-    let mut out = Vec::with_capacity(pts.len());
-    for &v in pts {
-        if out.last().is_none_or(|&prev: &V| (v - prev).length_squared() >= DEDUP_DIST_SQ) {
-            out.push(v);
-        }
-    }
-    let end = pts[pts.len() - 1];
-    if closed {
-        if out.len() >= 2 && (*out.last().unwrap() - out[0]).length_squared() < DEDUP_DIST_SQ {
-            out.pop();
-        }
-        if !out.is_empty() {
-            out.push(out[0]);
-        }
-    } else if out.last().is_some_and(|&prev| (end - prev).length_squared() > f64::EPSILON) {
-        out.push(end);
-    }
-    out
-}
-
-fn chord_dir(pts: &[V], idx: usize, step: isize) -> V {
-    let p = pts[idx];
-    let mut j = idx as isize + step;
-    let mut last = p;
-    while j >= 0 && (j as usize) < pts.len() {
-        let q = pts[j as usize];
-        last = q;
-        let d = q - p;
-        if d.length_squared() >= CORNER_SPAN * CORNER_SPAN {
-            return d.normalize();
-        }
-        j += step;
-    }
-    (last - p).normalize_or_zero()
-}
-
-fn find_corners(pts: &[V]) -> Vec<usize> {
-    let mut corners = vec![0];
-    let mut last_corner = 0usize;
-    for i in 1..pts.len() - 1 {
-        if (pts[i] - pts[last_corner]).length_squared() < CORNER_SPAN * CORNER_SPAN {
             continue;
         }
-        let d_in = -chord_dir(pts, i, -1);
-        let d_out = chord_dir(pts, i, 1);
-        if d_in.dot(d_out) < CORNER_COS {
-            corners.push(i);
-            last_corner = i;
+        let q = |i| {
+            if i == 0 {
+                first
+            } else if i == b - a {
+                last
+            } else {
+                knot(slice[i], prof)
+            }
+        };
+        let idx = prune_chords(slice, err_sq, q);
+        let lines = idx.iter().copied().map(q).collect::<Vec<_>>();
+        let d = polyline_distortion(slice, &idx, &lines, err_sq).unwrap_or(f64::INFINITY);
+        let j = d + prof.lambda * estimate_line_bits(&lines);
+        if lines.len() > 3 {
+            match fit_cubic_rdo(slice, err_sq, prof.qp_pt, first, last) {
+                Ok((c1, c2, d)) if d + prof.lambda * estimate_cubic_bits(first, c1, c2, last) <= j => {
+                    out.push(cubic(c1, c2, last));
+                    continue;
+                }
+                Err(split) if lines.len() > 5 && split > 0 && split < slice.len() - 1 => {
+                    stack.extend([(a + split, b), (a, a + split)]);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.extend(lines.windows(2).filter(|w| w[0] != w[1]).map(|w| ln(w[1])));
+    }
+}
+
+fn corners(pts: &[V], allowance: f64) -> Vec<usize> {
+    // Paint boundaries can contain a staircase of sharp subpixel turns.
+    // Detect their corners at the requested scale, but always certify the
+    // resulting spans against every original point. Pen corners stay exact.
+    let support = if allowance > 0. {
+        simplify_with_knots(pts, allowance * allowance, |i| pts[i])
+    } else {
+        (0..pts.len()).collect()
+    };
+    let mut corners = vec![0];
+    for w in support.windows(3) {
+        let a = (pts[w[1]] - pts[w[0]]).normalize_or_zero();
+        let b = (pts[w[2]] - pts[w[1]]).normalize_or_zero();
+        if a.dot(b) < tol::RDO_CORNER_COS {
+            corners.push(w[1]);
         }
     }
     corners.push(pts.len() - 1);
     corners
 }
 
-/// Computes unsigned polygon area of a closed 2D ring (first == last or open).
+/// Computes oriented polygon area of a closed 2D ring (first == last or open).
 pub fn ring_area_2d(pts: &[V]) -> f64 {
     if pts.len() < 3 {
         return 0.0;
@@ -350,28 +344,48 @@ pub fn ring_area_2d(pts: &[V]) -> f64 {
     if (last - first).length_squared() > f64::EPSILON {
         sum += last.x * first.y - first.x * last.y;
     }
-    0.5 * sum.abs()
+    0.5 * sum
+}
+
+/// Detect corners on the input geometry. The fitter tests quantized
+/// candidate spans against that same geometry, including shared knots.
+pub fn append_boundary(out: &mut Vec<PathCmd>, ring: &[V], profile: RdoProfile) {
+    let offset = out.len();
+    fit_path(out, ring, true, profile, true);
+    let fit = out[offset..].iter().filter_map(super::paths::end_point).collect::<Vec<_>>();
+    if ring_area_2d(&fit) * ring_area_2d(ring) <= 0. {
+        out.truncate(offset);
+        super::paths::poly(out, ring, true);
+    }
 }
 
 /// Appends a 2D polyline or closed ring fitted with perceptual quantization + Lagrangian RDO.
 pub fn append_fitted_2d(path: &mut Vec<PathCmd>, pts: &[V], closed: bool, prof: RdoProfile) {
-    if pts.len() < 2 {
-        return;
-    }
-    let v = clean_points(pts, closed);
+    fit_path(path, pts, closed, prof, false);
+}
+
+fn fit_path(path: &mut Vec<PathCmd>, pts: &[V], closed: bool, prof: RdoProfile, boundary: bool) {
+    let mut v = pts.to_vec();
+    v.dedup();
     if v.len() < 2 {
         return;
     }
-    let corners = find_corners(&v);
-    let q0 = quant(v[0], prof.qp_pt);
+    let q0 = v[0];
+    if closed && v.last() != Some(&q0) {
+        v.push(q0);
+    }
+    let q0 = if boundary { knot(q0, prof) } else { q0 };
     path.push(PathCmd::MoveTo { x: q0.x, y: q0.y });
-    if closed && corners.len() == 2 && v.len() > 4 {
+    let corners = corners(&v, if boundary { prof.max_err_pt } else { 0. });
+    if prof.max_err_pt == 0. {
+        path.extend(v[1..].iter().copied().map(ln));
+    } else if closed && corners.len() == 2 && v.len() > 4 {
         let mid = v.len() / 2;
-        fit_smooth_span(path, &v[..=mid], prof);
-        fit_smooth_span(path, &v[mid..], prof);
+        fit_smooth_span(path, &v[..=mid], prof, boundary);
+        fit_smooth_span(path, &v[mid..], prof, boundary);
     } else {
         for w in corners.windows(2) {
-            fit_smooth_span(path, &v[w[0]..=w[1]], prof);
+            fit_smooth_span(path, &v[w[0]..=w[1]], prof, boundary);
         }
     }
     if closed {
@@ -383,52 +397,65 @@ pub fn append_fitted_2d(path: &mut Vec<PathCmd>, pts: &[V], closed: bool, prof: 
     }
 }
 
-/// Converts top-left display path commands back to bottom-left panel `PathCmd` with optional RDO fitting.
-pub fn convert_display_path(cmds: &[DisplayPathCmd], page_h: f64, rdo: Option<RdoProfile>) -> Vec<PathCmd> {
-    let Some(prof) = rdo else {
-        return cmds
-            .iter()
-            .map(|&c| match c {
-                DisplayPathCmd::MoveTo(x, y) => PathCmd::MoveTo { x, y: page_h - y },
-                DisplayPathCmd::LineTo(x, y) => PathCmd::LineTo { x, y: page_h - y },
-                DisplayPathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
-                    PathCmd::CubicTo { x1, y1: page_h - y1, x2, y2: page_h - y2, x, y: page_h - y }
-                }
-                DisplayPathCmd::Close => PathCmd::Close,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_staircase_inside_the_allowed_chord_does_not_force_every_step_to_be_a_corner() {
+        let mut ring = vec![V::ZERO];
+        for k in 1..=100 {
+            let x = f64::from(k);
+            ring.extend([V::new(x, x - 1.), V::new(x, x)]);
+        }
+        ring.push(V::Y * 100.);
+        let mut path = vec![];
+        append_boundary(&mut path, &ring, RdoProfile { max_err_pt: 0.9, qp_pt: 1., lambda: 0.045 });
+        assert!(path.len() <= 6, "{} commands on an admissible chord", path.len());
+        assert!(path.contains(&ln(V::splat(100.))));
+        assert!(path.contains(&ln(V::Y * 100.)));
+    }
+
+    #[test]
+    fn a_dense_smooth_boundary_does_not_turn_into_grid_corners() {
+        let ring: Vec<_> = (0..720)
+            .map(|i| {
+                let angle = f64::from(i) * std::f64::consts::TAU / 720.;
+                V::new(116.2, 110.3) + V::from_angle(angle) * 100.
             })
             .collect();
-    };
-    let mut out = Vec::new();
-    let mut cur: Vec<V> = Vec::new();
-    for &c in cmds {
-        match c {
-            DisplayPathCmd::MoveTo(x, y) => {
-                if cur.len() >= 2 {
-                    append_fitted_2d(&mut out, &cur, false, prof);
-                }
-                cur.clear();
-                cur.push(V::new(x, page_h - y));
-            }
-            DisplayPathCmd::LineTo(x, y) => cur.push(V::new(x, page_h - y)),
-            DisplayPathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
-                let p0 = cur.last().copied().unwrap_or(V::ZERO);
-                let c1 = V::new(x1, page_h - y1);
-                let c2 = V::new(x2, page_h - y2);
-                let p3 = V::new(x, page_h - y);
-                for k in 1..=8 {
-                    cur.push(eval_cubic(p0, c1, c2, p3, k as f64 / 8.0));
-                }
-            }
-            DisplayPathCmd::Close => {
-                if cur.len() >= 2 {
-                    append_fitted_2d(&mut out, &cur, true, prof);
-                }
-                cur.clear();
-            }
-        }
+        let mut fitted = Vec::new();
+        let profile = RdoProfile { max_err_pt: 0.9, qp_pt: 1., lambda: 0.045 };
+        append_boundary(&mut fitted, &ring, profile);
+        // A regular polygon at this radius needs at most ceil(pi/acos(1-e/r))
+        // chords. Allow two subdivisions for each and include Move and Close.
+        let chords = (std::f64::consts::PI / (1. - profile.max_err_pt / 100.).acos()).ceil() as usize;
+        assert!(fitted.len() <= 2 * chords + 2, "{} commands for a smooth circle", fitted.len());
     }
-    if cur.len() >= 2 {
-        append_fitted_2d(&mut out, &cur, false, prof);
+
+    #[test]
+    fn a_cubic_through_every_sample_still_has_to_obey_the_error_between_samples() {
+        let points = [V::ZERO, V::X];
+        let curve = [V::ZERO, V::Y, V::X + V::Y, V::X];
+        assert!(!certified(&points, &[0., 1.], curve, 0.01));
     }
-    out
+
+    #[test]
+    fn quantum_cannot_move_endpoints_or_consume_an_unrelated_error_budget() {
+        let mut out = vec![];
+        let points = [V::new(0.32, 0.), V::new(1., 0.4), V::new(2., 0.3)];
+        append_fitted_2d(&mut out, &points, false, RdoProfile { max_err_pt: 0.01, qp_pt: 1., lambda: 1. });
+        assert!(matches!(out[0], PathCmd::MoveTo { x: 0.32, y: 0. }));
+        assert!(matches!(out[1], PathCmd::LineTo { x: 1., y: 0.4 }));
+        assert!(matches!(out[2], PathCmd::LineTo { x: 2., y: 0.3 }));
+    }
+
+    #[test]
+    fn zero_distortion_preserves_subpixel_corners_and_orientation() {
+        let mut out = vec![];
+        let points = [V::new(1., 0.), V::new(0.95, 0.04), V::ZERO];
+        append_fitted_2d(&mut out, &points, false, RdoProfile { max_err_pt: 0., qp_pt: 0., lambda: 1. });
+        assert_eq!(out.len(), 3);
+        assert!(matches!(out[1], PathCmd::LineTo { x: 0.95, y: 0.04 }));
+    }
 }

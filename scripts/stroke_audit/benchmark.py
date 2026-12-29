@@ -9,7 +9,7 @@ from statistics import median
 from time import perf_counter
 
 from lifecycle import VIEW
-from session import COLOR, CORE_RPC_VERSION, daemon, overlay_layer, panel, stamp
+from session import SVG_SPEC, COLOR, CORE_RPC_VERSION, daemon, overlay_layer, panel, stamp
 
 
 def measure(fn):
@@ -58,7 +58,7 @@ def sample(rpc, out, task):
             "ExportPdf", path=str(out.resolve()), diagram=page, pdf_spec={"text_mode": "PdfPreferEmbedded"}
         )
     )
-    _, svg = measure(lambda: rpc("ExportSvg", path=str(out.with_suffix(".svg").resolve()), diagram=page))
+    _, svg = measure(lambda: rpc("ExportSvg",svg_spec=SVG_SPEC, path=str(out.with_suffix(".svg").resolve()), diagram=page))
     rpc("EndScope", transfer=[])
     return {"build": build, "layout": layout, "pdf": pdf, "svg": svg, "total": build + layout + pdf + svg}
 

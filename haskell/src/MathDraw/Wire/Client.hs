@@ -12,7 +12,7 @@ import System.Environment (lookupEnv)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.Word (Word32)
-import MathDraw.Wire.MsgPack (MpVal, decodeMp, encodeMp)
+import MathDraw.Wire.MsgPack (MpVal, decodeMp, encodeMp, frameLimit)
 import Network.Socket
   ( Family (AF_UNIX)
   , SockAddr (SockAddrUnix)
@@ -72,14 +72,14 @@ callRpc (EngineConn sock) req = do
       frame = BS.append (encodeLenBe32 (BS.length payload)) payload
   size <- evaluate (4 + BS.length payload)
   encoded <- getMonotonicTimeNSec
-  if size > 4 + 256 * 1024 * 1024
+  if fromIntegral (size - 4) > frameLimit
     then pure (Left "Request exceeds the 256 MiB frame budget")
     else do
       NSB.sendAll sock frame
       hdrRes <- recvExact sock 4
       case hdrRes of
         Left err -> pure (Left err)
-        Right hdr | decodeLenBe32 hdr > 256 * 1024 * 1024 -> pure (Left "Response exceeds 256 MiB")
+        Right hdr | fromIntegral (decodeLenBe32 hdr) > frameLimit -> pure (Left "Response exceeds 256 MiB")
         Right hdr -> do
           bodyRes <- recvExact sock (decodeLenBe32 hdr)
           case profile of

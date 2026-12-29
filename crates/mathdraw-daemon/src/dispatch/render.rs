@@ -1,7 +1,7 @@
 use crate::cache::{hash_serde, DaemonCache, OpCacheKey};
 use crate::protocol::{CameraRef, Diagram2DRef, Overlay2DLayerRef, RpcResponse, Scene3DRef, SceneMeshRef, ViewSpecRef};
 use glam::DVec3;
-use mathdraw_core::{GeomHandle, RenderedScene2D, TuningSpec};
+use mathdraw_core::{GeomHandle, RenderedScene2D};
 use std::collections::HashSet;
 
 use super::scene::{build_scene_from_ref, resolve_camera, resolve_overlay_layer, scene_inputs};
@@ -241,19 +241,8 @@ pub(super) fn render_2d_overlay(
         };
     }
     let layer = resolve_overlay_layer(layer_ref, cache);
-    let rendered = RenderedScene2D {
-        outlines: Vec::new(),
-        background: None,
-        viewport_pt: (viewport_pt[0], viewport_pt[1]),
-        meshes: Vec::new(),
-        curves: Vec::new(),
-        paint: Vec::new(),
-        wrapped_polys: Vec::new(),
-        wrapped_rasters: Vec::new(),
-        labels: Vec::new(),
-        overlays_2d: vec![layer],
-        tuning: TuningSpec::default(),
-    };
+    let mut rendered = RenderedScene2D::empty((viewport_pt[0], viewport_pt[1]));
+    rendered.push_overlay(layer);
     let h = hash_serde(&(viewport_pt, layer_ref));
     let panel_id = match cache.insert_panel(rendered, h, pins) {
         Ok(h) => h,
@@ -261,14 +250,6 @@ pub(super) fn render_2d_overlay(
     };
     RpcResponse::Diagram {
         diagram: Diagram2DRef::Panel { id: panel_id.0, width_pt: viewport_pt[0], height_pt: viewport_pt[1] },
-    }
-}
-
-struct ActiveJobGuard<'a>(&'a std::sync::atomic::AtomicUsize);
-
-impl Drop for ActiveJobGuard<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -325,63 +306,6 @@ pub(super) fn render_2d_concurrent(
     }
 }
 
-fn transform_diagram_concurrent_rec(
-    diagram: &Diagram2DRef,
-    spec: &mathdraw_export::BoxTransformSpec,
-    max_threads: usize,
-    cache: &std::sync::Mutex<DaemonCache>,
-    pins: &mut HashSet<GeomHandle>,
-) -> Result<Diagram2DRef, crate::protocol::EngineError> {
-    match diagram {
-        Diagram2DRef::Panel { id, width_pt, height_pt } => {
-            let scene = {
-                let mut guard = cache.lock().unwrap();
-                guard.touch(GeomHandle(*id));
-                guard.panel_arc(GeomHandle(*id)).ok_or_else(|| {
-                    crate::protocol::EngineError::new("INVALID_PANEL", format!("missing panel handle {id}"))
-                })?
-            };
-            let out = mathdraw_export::transform_scene_with_threads(&scene, spec, max_threads)
-                .map_err(|e| crate::protocol::EngineError::new("TRANSFORM_ERROR", e))?;
-            let h = hash_serde(&("transform_box", id, spec));
-            let new_id = cache.lock().unwrap().insert_panel(out, h, pins)?;
-            Ok(Diagram2DRef::Panel { id: new_id.0, width_pt: *width_pt, height_pt: *height_pt })
-        }
-        Diagram2DRef::HCat { items } => {
-            let mut out = Vec::with_capacity(items.len());
-            for c in items {
-                out.push(transform_diagram_concurrent_rec(c, spec, max_threads, cache, pins)?);
-            }
-            Ok(Diagram2DRef::HCat { items: out })
-        }
-        Diagram2DRef::VCat { items } => {
-            let mut out = Vec::with_capacity(items.len());
-            for c in items {
-                out.push(transform_diagram_concurrent_rec(c, spec, max_threads, cache, pins)?);
-            }
-            Ok(Diagram2DRef::VCat { items: out })
-        }
-        Diagram2DRef::StrutX { .. } | Diagram2DRef::StrutY { .. } => Ok(diagram.clone()),
-    }
-}
-
-pub(super) fn transform_box_concurrent(
-    diagram: &Diagram2DRef,
-    spec: &mathdraw_export::BoxTransformSpec,
-    active_jobs: &std::sync::atomic::AtomicUsize,
-    cache: &std::sync::Mutex<DaemonCache>,
-    pins: &mut HashSet<GeomHandle>,
-) -> RpcResponse {
-    let jobs = active_jobs.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-    let _guard = ActiveJobGuard(active_jobs);
-    let cores = mathdraw_export::transform::default_transform_threads();
-    let max_threads = (cores / jobs.max(1)).max(1);
-    match transform_diagram_concurrent_rec(diagram, spec, max_threads, cache, pins) {
-        Ok(diagram) => RpcResponse::Diagram { diagram },
-        Err(error) => RpcResponse::Err { error },
-    }
-}
-
 pub(super) fn stack_boxes_concurrent(
     diagrams: &[Diagram2DRef],
     cache: &std::sync::Mutex<DaemonCache>,
@@ -422,7 +346,7 @@ pub(super) fn stack_boxes_concurrent(
     };
     let (width_pt, height_pt) = stacked.viewport_pt;
     let h = hash_serde(&("stack_boxes", &ids));
-    match cache.lock().unwrap().insert_panel(stacked, h, pins) {
+    match cache.lock().unwrap().insert_scoped_panel(stacked.into(), h, pins) {
         Ok(panel_id) => RpcResponse::Diagram { diagram: Diagram2DRef::Panel { id: panel_id.0, width_pt, height_pt } },
         Err(error) => RpcResponse::Err { error },
     }
@@ -482,9 +406,9 @@ mod tests {
             panic!("expected panel");
         };
         let panel = cache.get_panel(GeomHandle(id)).expect("panel cached");
-        assert!(panel.wrapped_rasters.is_empty() && panel.paint.is_empty());
-        let mathdraw_core::StampContent::Raster(r) = &match &panel.overlays_2d[0].nodes[0] {
-            mathdraw_core::OverlayNode::Stamp(st) => st,
+        assert_eq!(panel.rasters().count(), 0);
+        let mathdraw_core::StampContent::Raster(r) = &match &panel.leaves().next().unwrap().ink {
+            mathdraw_core::Ink::Stamp(st) => st,
             _ => panic!("expected stamp"),
         }
         .content
@@ -601,20 +525,18 @@ mod tests {
             panic!("expected panel");
         };
         let panel = cache.get_panel(GeomHandle(id)).expect("panel cached");
-        assert!(panel.wrapped_rasters.is_empty());
+        assert_eq!(panel.rasters().count(), 0);
         assert!(
-            matches!(panel.overlays_2d[0].nodes[0], mathdraw_core::OverlayNode::Stamp(ref st) if matches!(st.content, mathdraw_core::StampContent::Raster(_)))
+            matches!(panel.leaves().next().unwrap().ink, mathdraw_core::Ink::Stamp(ref st) if matches!(st.content, mathdraw_core::StampContent::Raster(_)))
         );
-        assert_eq!(
-            panel.overlays_2d[0].clip_cmds.as_ref().unwrap().iter().filter(|cmd| matches!(cmd, PathCmd::Close)).count(),
-            3
-        );
+        let mathdraw_core::Ink::Group(group) = &panel.layers[0].paint[0].ink else { panic!() };
+        assert_eq!(group.clip.as_ref().unwrap().iter().filter(|cmd| matches!(cmd, PathCmd::Close)).count(), 3);
 
         let panels = [ViewportPanel { scene: panel, offset_x_pt: 0.0, offset_y_pt: 0.0 }];
         let pdf_bytes =
             write_vector_pdf(100.0, 100.0, &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         assert!(pdf_bytes.starts_with(b"%PDF-"));
-        let svg_text = write_vector_svg(100.0, 100.0, &panels).expect("SVG export");
+        let svg_text = write_vector_svg(100.0, 100.0, &panels, Default::default()).expect("SVG export");
         assert!(svg_text.contains("clip-rule=\"evenodd\""));
     }
 
@@ -665,15 +587,15 @@ mod tests {
             panic!("expected scene panel");
         };
         let panel = cache.get_panel(GeomHandle(id)).expect("scene panel cached");
-        assert!(panel.wrapped_rasters.is_empty());
+        assert_eq!(panel.rasters().count(), 0);
         assert!(
-            matches!(panel.overlays_2d[0].nodes[0], mathdraw_core::OverlayNode::Stamp(ref st) if matches!(st.content, mathdraw_core::StampContent::Raster(_)))
+            matches!(panel.leaves().next().unwrap().ink, mathdraw_core::Ink::Stamp(ref st) if matches!(st.content, mathdraw_core::StampContent::Raster(_)))
         );
         let panels = [ViewportPanel { scene: panel, offset_x_pt: 0.0, offset_y_pt: 0.0 }];
         let pdf =
             write_vector_pdf(100.0, 100.0, &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
-        let svg = write_vector_svg(100.0, 100.0, &panels).expect("SVG export");
+        let svg = write_vector_svg(100.0, 100.0, &panels, Default::default()).expect("SVG export");
         assert!(svg.contains("<image "));
 
         let empty_clip_layer = Overlay2DLayerRef {
@@ -688,7 +610,7 @@ mod tests {
         };
         let epanel = cache.get_panel(GeomHandle(eid)).expect("empty-clip panel cached");
         let empty = [ViewportPanel { scene: epanel, offset_x_pt: 0., offset_y_pt: 0. }];
-        assert!(!write_vector_svg(100., 100., &empty).expect("SVG export").contains("<image "));
+        assert!(!write_vector_svg(100., 100., &empty, Default::default()).expect("SVG export").contains("<image "));
         assert!(!String::from_utf8_lossy(
             &write_vector_pdf(100., 100., &empty, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0
         )

@@ -113,7 +113,7 @@ example = do
   lower <- row host ink 0.38
   let page = vcat [hcat [a, b, c], upper, lower]
   void (shipoutPdf "review/unwrap_visibility.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/unwrap_visibility.svg" page
+  shipoutSvg "review/unwrap_visibility.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

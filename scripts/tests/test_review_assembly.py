@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from assemble_review import merge
-from lib.animations import selected
+from lib.animations import check_mug_sizes, selected
 from lib.review_pdf import ReviewDocument
 from lib.review_sources import GROUPS, _build_source_maps, bookmark_title, entries
 
@@ -31,6 +31,34 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(haskell.full_args, ("full",))
         self.assertEqual({job.name for job in selected(SimpleNamespace(filter="Anim.hs"), False)},
                          {"sphere-eversion", "genus-morph", "mandelbrot-mdva-stress", "mandelbrot-ffmpeg-stress"})
+
+    def test_sample_size_reports_excess_and_enforces_each_file(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("haskell-mug", "rust-mug"):
+                (root / name).mkdir()
+            for ext in ("mdva", "html"):
+                (root / "rust-mug" / f"mug.{ext}").write_bytes(bytes(10000))
+                (root / "haskell-mug" / f"sample.{ext}").write_bytes(bytes(18000 + 11 * 1024))
+            with contextlib.redirect_stdout(io.StringIO()) as report:
+                check_mug_sizes(root)
+                for ext in ("mdva", "html"):
+                    path = root / "haskell-mug" / f"sample.{ext}"
+                    with path.open("ab") as out:
+                        out.write(b"x")
+                    with self.assertRaisesRegex(ValueError, ext):
+                        check_mug_sizes(root)
+                    path.write_bytes(bytes(1000))
+            self.assertIn("11264 B", report.getvalue())
+
+    def test_box_transform_stills_and_six_pages_share_their_sources(self):
+        job, = selected(SimpleNamespace(filter="box-transform"), False)
+        self.assertEqual(job.sample, (20, 10, 3, 3))
+        _, _, _, lab, _, animation = _build_source_maps()
+        self.assertEqual(animation[job.name], "anim.BoxTransformAnimation.hs")
+        self.assertEqual(sorted(name for name, module in lab.items() if module == "lab.BoxTransformShowcase.hs"),
+                         [f"29{i}_box_transform_{s}.pdf" for i, s in zip("abcdef", (
+                             "lines", "rdo", "wash", "sketch", "hatch", "animation"))])
 
     def test_stress_bookmarks_follow_registered_panels(self):
         maps = _build_source_maps()

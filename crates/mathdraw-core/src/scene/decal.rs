@@ -179,18 +179,14 @@ pub(crate) fn contours(region: order::Region) -> Vec<Vec<DVec2>> {
     region.into_iter().filter_map(|r| clean_ring(r.into_iter().map(DVec2::from_array).collect())).collect()
 }
 
-impl RenderedScene2D {
-    pub(crate) fn vectors(&mut self, before: usize, opacity: f32, polys: Vec<ProjectedPoly2D>) {
-        if polys.is_empty() || opacity <= 0. {
-            return;
+impl Projection {
+    pub(crate) fn vectors(&mut self, before: usize, source: Source, opacity: f32, polys: Vec<ProjectedPoly2D>) {
+        if !polys.is_empty() && opacity > 0. {
+            self.place(before, source, opacity, Ink::Polys(polys.into()));
         }
-        let start = self.wrapped_polys.len();
-        self.wrapped_polys.extend(polys);
-        self.paint.push(Paint { before, opacity, ink: Ink::Polys(start..self.wrapped_polys.len()) });
     }
-    pub(crate) fn image(&mut self, before: usize, opacity: f32, image: ProjectedRaster2D) {
-        self.paint.push(Paint { before, opacity, ink: Ink::Raster(self.wrapped_rasters.len()) });
-        self.wrapped_rasters.push(image);
+    pub(crate) fn image(&mut self, before: usize, source: Source, opacity: f32, image: ProjectedRaster2D) {
+        self.place(before, source, opacity, Ink::Raster(image.into()));
     }
 }
 
@@ -206,6 +202,7 @@ fn raster(tris: &[ScreenTriUv], image: &RasterImage2D, max_px: u32) -> Projected
 }
 
 struct Side<'a> {
+    index: usize,
     decal: &'a Decal,
     front: bool,
     opacity: f32,
@@ -213,7 +210,14 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    fn project(decal: &'a Decal, front: bool, opacity: f32, cam: &CameraSpec, vp: (f64, f64)) -> Option<Self> {
+    fn project(
+        index: usize,
+        decal: &'a Decal,
+        front: bool,
+        opacity: f32,
+        cam: &CameraSpec,
+        vp: (f64, f64),
+    ) -> Option<Self> {
         if opacity <= 0. {
             return None;
         }
@@ -227,17 +231,18 @@ impl<'a> Side<'a> {
                 paths.push((color, tris));
             }
         });
-        (!paths.is_empty()).then_some(Self { decal, front, opacity, paths })
+        (!paths.is_empty()).then_some(Self { index, decal, front, opacity, paths })
     }
 
     fn paint(
         &self,
-        panel: &mut RenderedScene2D,
+        panel: &mut Projection,
         cover: &order::Cover,
         max_px: u32,
         masks: &[order::Region],
         order: &mut Vec<std::cmp::Reverse<usize>>,
     ) {
+        let source = Source::new(SourceNode::Wrapped(self.index), PaintRole::Decal);
         let mut groups = BTreeMap::<_, Vec<ProjectedPoly2D>>::new();
         for (color, tris) in &self.paths {
             let parts = cover.partition(tris.iter(), self.decal, Some(self.front), false);
@@ -257,6 +262,7 @@ impl<'a> Side<'a> {
                         let base = rasterized.get_or_insert_with(|| raster(tris, &r.image, max_px));
                         panel.image(
                             before,
+                            source.clone(),
                             self.opacity,
                             ProjectedRaster2D { clip_rings: contours(rings), ..base.clone() },
                         );
@@ -267,25 +273,25 @@ impl<'a> Side<'a> {
             }
         }
         for ((slot, rank), polys) in groups {
-            panel.vectors(slot, self.opacity, polys);
+            panel.vectors(slot, source.clone(), self.opacity, polys);
             order.push(rank);
         }
     }
 }
 
 pub(super) fn render(
-    panel: &mut RenderedScene2D,
+    panel: &mut Projection,
     decals: &[Arc<Decal>],
     cover: &order::Cover,
     cam: &CameraSpec,
     max_px: u32,
 ) {
     let mut sides = vec![];
-    for d in decals {
+    for (index, d) in decals.iter().enumerate() {
         if let Some(k) = d.back {
-            sides.extend(Side::project(d, false, d.opacity * k, cam, panel.viewport_pt));
+            sides.extend(Side::project(index, d, false, d.opacity * k, cam, panel.viewport_pt));
         }
-        sides.extend(Side::project(d, true, d.opacity, cam, panel.viewport_pt));
+        sides.extend(Side::project(index, d, true, d.opacity, cam, panel.viewport_pt));
     }
     let indexes: Vec<_> = sides
         .iter()
@@ -316,9 +322,9 @@ pub(super) fn render(
         side.paint(panel, cover, max_px, &masks, &mut ranks);
     }
     if sides.len() > 1 {
-        let mut ordered: Vec<_> = ranks.into_iter().zip(panel.paint.drain(..)).collect();
-        ordered.sort_by_key(|(rank, p)| (p.before, *rank));
-        panel.paint.extend(ordered.into_iter().map(|(_, p)| p));
+        let mut ordered: Vec<_> = ranks.into_iter().zip(panel.placed.drain(..)).collect();
+        ordered.sort_by_key(|(rank, p)| (p.0, *rank));
+        panel.placed.extend(ordered.into_iter().map(|(_, p)| p));
     }
 }
 

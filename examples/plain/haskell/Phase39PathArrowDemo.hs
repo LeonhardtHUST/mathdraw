@@ -224,7 +224,7 @@ buildDemo = do
 
   let page = hcatSep 12.0 [pLeft, pRight]
   pdf "review/phase39_path_arrow_demo.pdf" page
-  shipoutSvg "review/phase39_path_arrow_demo.svg" page
+  shipoutSvg "review/phase39_path_arrow_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

@@ -50,7 +50,7 @@ makeCase figure args profiles output =
   Case figure args profiles [output fmt (intercalate "-" args <.> fmt) | fmt <- ["pdf", "svg"]]
 
 writePanel :: String -> FilePath -> Box2D -> Draw ()
-writePanel "svg" path box = shipoutSvg path box
+writePanel "svg" path box = shipoutSvg path defaultSvgSpec box
 writePanel _ path box = void (shipoutPdf path (PdfSpec PdfOutlines Nothing) box)
 
 runDraw :: Run -> Draw () -> IO ()

@@ -312,7 +312,7 @@ buildDemo specs = do
   panels <- mapM (\(cam, p, cols) -> renderChmutovPanel cam p cols) specs
   let page = hcatSep 36.0 panels
   pdf "review/chmutov_surface_demo.pdf" page
-  shipoutSvg "review/chmutov_surface_demo.svg" page
+  shipoutSvg "review/chmutov_surface_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

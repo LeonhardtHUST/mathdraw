@@ -1,8 +1,7 @@
 use super::drawing::{PathGrid, PdfPanelFrame};
 use super::{flush_opaque_run, OpaqueRun, OpaqueSheet, PdfRenderCtx};
 use mathdraw_core::{
-    flatten_cmd_to_pdf_ops, FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, ProjectedTri2D, StampContent,
-    StampedAsset2D,
+    flatten_cmd_to_pdf_ops, FillRule, Path2DItem, PathCmd, ProjectedTri2D, StampContent, StampedAsset2D,
 };
 use pdf_writer::{Content, Name};
 
@@ -39,7 +38,7 @@ fn set_alpha(content: &mut Content, ctx: &mut PdfRenderCtx, opacity: f32) {
     content.set_parameters(Name(name.as_bytes()));
 }
 
-fn apply_clip(content: &mut Content, cmds: &[PathCmd], rule: FillRule, ox: f32, oy: f32) {
+pub(super) fn apply_clip(content: &mut Content, cmds: &[PathCmd], rule: FillRule, ox: f32, oy: f32) {
     emit_pdf_path_cmds(content, cmds, ox, oy);
     match rule {
         FillRule::NonZero => content.clip_nonzero(),
@@ -48,61 +47,7 @@ fn apply_clip(content: &mut Content, cmds: &[PathCmd], rule: FillRule, ox: f32, 
     content.end_path();
 }
 
-pub(super) fn emit_layer(
-    content: &mut Content,
-    layer: &Overlay2DLayer,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    if layer.clip_cmds.as_deref().is_some_and(|c| c.is_empty()) || layer.opacity <= 0.0 {
-        return;
-    }
-    if layer.opacity < 1.0 {
-        super::composite(content, layer.opacity, ox, oy, vp, ctx, |group, ctx| {
-            emit_layer_body(group, layer, 0.0, 0.0, vp, ctx);
-        });
-        return;
-    }
-    emit_layer_body(content, layer, ox, oy, vp, ctx);
-}
-
-fn emit_layer_body(
-    content: &mut Content,
-    layer: &Overlay2DLayer,
-    ox: f32,
-    oy: f32,
-    vp: (f32, f32),
-    ctx: &mut PdfRenderCtx,
-) {
-    content.save_state();
-    if let Some(ref clip_cmds) = layer.clip_cmds {
-        if !clip_cmds.is_empty() {
-            apply_clip(content, clip_cmds, layer.clip_rule, ox, oy);
-        }
-    }
-    let frame = PdfPanelFrame { ox, oy, vp };
-    let mut run = OpaqueRun::default();
-    for node in &layer.nodes {
-        if !matches!(node, OverlayNode::TriBatch(_)) {
-            flush_opaque_run(&mut run, content, frame, ctx);
-        }
-        match node {
-            OverlayNode::Path(item) => emit_path_item(content, item, ox, oy, ctx),
-            OverlayNode::Stamp(stamp) => emit_stamp(content, stamp, layer.clip_cmds.as_deref(), ox, oy, ctx),
-            OverlayNode::TriBatch(tris) => emit_tri_batch(&mut run, content, tris, frame, ctx),
-            OverlayNode::Group(child) => emit_layer(content, child, ox, oy, vp, ctx),
-        }
-        if ctx.failure.is_some() {
-            break;
-        }
-    }
-    flush_opaque_run(&mut run, content, frame, ctx);
-    content.restore_state();
-}
-
-fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, oy: f32, ctx: &mut PdfRenderCtx) {
+pub(super) fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, oy: f32, ctx: &mut PdfRenderCtx) {
     if item.cmds.is_empty() {
         return;
     }
@@ -119,7 +64,11 @@ fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, oy: f32, ct
             content.set_dash_pattern(st.dash_pt.iter().copied(), st.dash_phase(f64::from(item.dash_offset_pt)));
         }
     }
-    emit_pdf_path_cmds(content, &item.cmds, ox, oy);
+    if let Some([x, y, w, h]) = item.rect() {
+        content.rect(ox + x as f32, oy + y as f32, w as f32, h as f32);
+    } else {
+        emit_pdf_path_cmds(content, &item.cmds, ox, oy);
+    }
     match (item.fill.is_some(), item.stroke.is_some(), item.fill_rule) {
         (true, true, FillRule::NonZero) => {
             content.fill_nonzero_and_stroke();
@@ -143,7 +92,7 @@ fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, oy: f32, ct
     content.restore_state();
 }
 
-fn emit_stamp(
+pub(super) fn emit_stamp(
     content: &mut Content,
     stamp: &StampedAsset2D,
     parent_clip: Option<&[PathCmd]>,
@@ -169,7 +118,7 @@ fn emit_stamp(
     }
 }
 
-fn emit_tri_batch<'a>(
+pub(super) fn emit_tri_batch<'a>(
     run: &mut OpaqueRun<'a>,
     content: &mut Content,
     tris: &'a [ProjectedTri2D],

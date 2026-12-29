@@ -172,12 +172,12 @@ fn mapping() {
         s.meshes.push(wall);
     }
     let p = s.render_2d(VP).unwrap();
-    let images = p.wrapped_rasters.iter().map(|im| im.rgb.as_ptr()).collect::<std::collections::HashSet<_>>();
+    let images = p.rasters().map(|im| im.rgb.as_ptr()).collect::<std::collections::HashSet<_>>();
     println!(
         "{} projected triangles, {} paint entries, {} image masks, {} RGB buffers",
-        p.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum::<usize>(),
-        p.paint.len(),
-        p.wrapped_rasters.len(),
+        p.meshes().map(|m| m.front_tris.len() + m.back_tris.len()).sum::<usize>(),
+        p.leaves().count(),
+        p.rasters().count(),
         images.len()
     );
     println!("glass + SVG + PNG {:.3} ms", timing(|| panel(&s)));
@@ -205,7 +205,7 @@ fn clipped_hlr() {
         std::hint::black_box(scene.render_2d(VP).unwrap());
     });
     println!("clip HLR hot {hot:.3} ms");
-    let curves = panel.outlines.iter().flat_map(|o| &o.paths);
+    let curves = panel.outlines().flat_map(|o| &o.paths);
     let mut lines = 0;
     let mut curved = 0;
     for c in curves {
@@ -219,6 +219,6 @@ fn clipped_hlr() {
     }
     println!(
         "clip HLR projected={} linear={lines} curved={curved}",
-        panel.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum::<usize>()
+        panel.meshes().map(|m| m.front_tris.len() + m.back_tris.len()).sum::<usize>()
     );
 }

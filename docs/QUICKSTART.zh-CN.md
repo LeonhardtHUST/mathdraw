@@ -10,7 +10,7 @@
 
 MathDraw 采用「**后台几何守护进程 + Haskell 绘图客户端**」架构：守护进程负责几何计算、消隐与矢量导出，Haskell 程序负责描述场景并向守护进程发送指令。
 
-本手册使用 **Core RPC v13**。只导入 `MathDraw.Plain` 即可使用下文的画笔助手和 Core 记录。
+本手册使用 **Core RPC v14**。只导入 `MathDraw.Plain` 即可使用下文的画笔助手和 Core 记录。
 
 ### 第 1 步：检查安装环境
 
@@ -57,7 +57,7 @@ example = do
       scene = meshNode ball mat defaultSilhouette
   page <- renderScene defaultView (Viewport 144.0 144.0) scene
   pdf "sphere.pdf" page
-  shipoutSvg "sphere.svg" page
+  shipoutSvg "sphere.svg" defaultSvgSpec page
   shipoutGlb "sphere.glb" scene
 
 main :: IO ()
@@ -181,7 +181,7 @@ drawPlot = do
         { viewTuning = Just (defaultTuning { tunPanelBorderWidthPt = 0.0 }) }
   panel <- renderScene view (Viewport 180 108) scene
   pdf "review/first_plot.pdf" panel
-  shipoutSvg "review/first_plot.svg" panel
+  shipoutSvg "review/first_plot.svg" defaultSvgSpec panel
 
 main :: IO ()
 main = do
@@ -365,7 +365,7 @@ bisectRoot f = go (50 :: Int)
 
   panel <- renderScene viewSpec vp scene
   pdf "review/quickstart_2d_demo.pdf" panel
-  shipoutSvg "review/quickstart_2d_demo.svg" panel
+  shipoutSvg "review/quickstart_2d_demo.svg" defaultSvgSpec panel
 ```
 
 这是同一文件的模块头和入口，中间是几何 helper 与 `buildDemo`。`main` 供 Cabal 可执行程序使用，导出的 `renderPreview` 也可作为 `ghcid --test=renderPreview` 的热重载入口。
@@ -480,7 +480,7 @@ buildDemo specs = do
   panels <- mapM (\(cam, p, cols) -> renderChmutovPanel cam p cols) specs
   let page = hcatSep 36.0 panels
   pdf "review/chmutov_surface_demo.pdf" page
-  shipoutSvg "review/chmutov_surface_demo.svg" page
+  shipoutSvg "review/chmutov_surface_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

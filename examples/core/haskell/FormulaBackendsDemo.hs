@@ -70,7 +70,7 @@ example = do
   right <- panel coral rightAsset rightTitle
   let page = hcat [left, right]
   void (shipoutPdf "review/formula_backends.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/formula_backends.svg" page
+  shipoutSvg "review/formula_backends.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

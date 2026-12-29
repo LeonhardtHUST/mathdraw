@@ -226,7 +226,7 @@ buildVillarceau = do
 
   diag <- renderScene view (Viewport 340.0 275.0) scene
   pdf "review/luadraw_villarceau.pdf" diag
-  shipoutSvg "review/luadraw_villarceau.svg" diag
+  shipoutSvg "review/luadraw_villarceau.svg" defaultSvgSpec diag
 
 renderPreview :: IO ()
 renderPreview = do

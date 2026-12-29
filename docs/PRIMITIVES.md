@@ -1,8 +1,8 @@
-# MathDraw Core Primitives Reference (Core / Protocol v13)
+# MathDraw Core Primitives Reference (Core / Protocol v14)
 
 > 中文版：[`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)
 
-`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v13).
+`MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v14).
 
 ## 1. Architecture & Module Surface
 
@@ -93,7 +93,7 @@ wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
 
-- `runMathDraw` connects to the Unix socket and performs the Protocol v13 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
+- `runMathDraw` connects to the Unix socket and performs the Protocol v14 handshake. On session exit it attempts `EndSession` and closes the connection. Connection failures can raise an I/O exception.
 - `withScope` brackets a lexical resource scope. `ReleaseAll` releases its references. `TransferToParent` selects references from the successful result and atomically transfers them one level outward. Invalid or expired references fail with `INVALID_HANDLE` even if the payload still resides in the LRU.
 - `boxResources` extracts panel references from a layout tree. For example, `withScope (TransferToParent boxResources) buildFigure` lets the caller export the resulting box. `meshResource`, `regionResource`, `assetResource`, `pdfDocResource`, `glyphRunResource` (Section 2.5), `wrappedResource`, and `preparedResource` are pure reference accessors.
 - `drawError`: Short-circuits `Draw` locally with a structured `DrawError`.
@@ -260,9 +260,9 @@ strutY :: Double -> Box2D
 renderScene   :: ViewSpec -> Viewport -> Scene3D -> Draw Box2D
 renderOverlay :: Viewport -> Overlay2DLayer -> Draw Box2D
 shipoutPdf    :: FilePath -> PdfSpec -> Box2D -> Draw PdfReport
-shipoutSvg    :: FilePath -> Box2D -> Draw ()
+shipoutSvg    :: FilePath -> SvgSpec -> Box2D -> Draw ()
 shipoutGlb    :: FilePath -> Scene3D -> Draw ()
-transformBox  :: BoxTransformSpec -> Box2D -> Draw Box2D
+transformBox  :: BoxTransform -> Box2D -> Draw Box2D
 stackBoxes    :: [Box2D] -> Draw Box2D
 beginAnim     :: FilePath -> MdvaSpec -> Int -> Draw Word64
 pushAnimFrame :: Word64 -> Int -> Box2D -> Draw ()
@@ -272,14 +272,71 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` places an `Asset2D` billboard anchored in 3D space: the asset's **bottom-left corner `(0, 0)`** is placed at `project(labelAnchor) + labelOffsetPt` in PostScript `pt` coordinates (`+X` right, `+Y` up). By contrast, `TexLabel` in `shipoutPdf` emits a `.pdf_tex` sidecar overlay for external LaTeX compilation.
-- `shipoutSvg` writes a standalone page. It reuses glyph outlines by font instance and glyph ID. Each Gouraud facet uses the mean RGB of its three vertices, including when partially occluded. Imported bitmaps remain images. See [SVG output and verification](SVG.md).
+- `shipoutSvg path defaultSvgSpec panel` uses 0.01 pt mesh coordinates, 0.0001 pt details and mean RGB8 colour per source triangle. `svgMeshErrorPt` bounds extra mesh displacement in pt (finite and nonnegative). `svgColorError` bounds each RGB8 component change (integer 0 to 255). Both default to zero. Invalid input raises `INVALID_SVG_SPEC`. Glyph outlines are reused and bitmaps remain images. See [SVG output](SVG.md).
 - `shipoutGlb` exports `sceneMeshes` only, applying `nodeTransform` to the exported mesh positions and normals (2D overlays, curves, and labels are not exported to `.glb`).
-- `transformBox` transforms panels within a layout tree. `TriKeepRaw` keeps triangle batches while stitching lines; `TriIsoBands` requires `isoBands >= 1`, `isoGamma > 0`, and `isoMinAreaPt2 >= 0`, and `TriContourLines` requires `clLevels >= 1` and `clGamma > 0` (invalid counts, gamma or minimum area fail with `INVALID_ARG`). `stackBoxes` accepts a nonempty list of single panels of equal size, in paint order. Bands and contours change the image. With positive `rdoQpPt`, bands share nearby scalar samples at coincident projected corners. Band fills and contour base fills close narrow gaps using an offset radius of `min(rdoQpPt, rdoMaxErrPt) / 8` pt. Setting `rdoQpPt = 0` disables sample sharing and gap closing. Explicit clip paths and group opacity are preserved.
+- `transformBox` preserves layout and paint order. `stackBoxes` stacks a nonempty list of equal-sized single panels in paint order.
 - Animation IDs are `Data.Word.Word64`. Finish or abort on the creating session. Workers can submit zero-based frames. Limit outstanding out-of-order frames. `mdvaGopSize > 1` selects group compression for multi-frame exports. `mdvaPredictivePaths` enables predictive path coding. See [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs).
 - `shipoutMdva path spec frameCount frameAt` streams a pure-vector MDVA v1.1 binary animation (`frameCount >= 1`, positive `mdvaFpsNum`/`mdvaFpsDen`). Each frame callback `frameAt k` (`0 <= k < frameCount`) runs inside an isolated `withScope ReleaseAll` so temporary frame panels are reclaimed immediately after `PushAnimFrame`. Publishing is atomic via a temporary file: any mid-stream error or disconnect triggers `AbortAnim` and preserves any pre-existing target file. Pair the `.mdva` output with `mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]` to package a self-contained HTML Canvas player.
 - With per-frame compression, `shipoutMdva` can select reference-frame deltas and indexed mesh edges while preserving the selected coordinate precision and draw order. The standalone HTML embeds the MDVA bytes in Base122. Compressed frames require a browser with native `DecompressionStream("deflate-raw")`. The player checks decompressed lengths and frame CRCs.
 - MDVA preserves distinct per-vertex colours for `Gouraud` as straight sRGB RGBA8. The HTML player interpolates these colours inside triangles. `meshPolyhedron` constructs face normals, so adjacent faces can still differ in brightness. For continuous lighting, supply smooth normals via `meshParamSurface`.
 
+
+### Selecting and editing projected content
+
+[Core/Transform.hs](../haskell/src/MathDraw/Core/Transform.hs) declares `transformBox`, `Selection`, `BoxTransform`, `PaintView`, `BandView`, `Edit` and the operations below. [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `SvgSpec`, `defaultSvgSpec`, `RdoProfile`, `IsoBandSpec`, `ContourSpec` and `ScalarChannel`. [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs) declares `shipoutSvg` and `stackBoxes`. Import these from `MathDraw.Core`.
+
+```haskell
+allOf, anyOf :: [Selection] -> Selection
+exceptFor :: Selection -> Selection
+atPanel, atStack, atChild :: [Int] -> Selection
+fromNode :: SourceNode -> Selection
+roles :: [PaintRole] -> Selection
+formIs :: PaintForm -> Selection
+visiblePen, hiddenPen, hiddenInScene, hiddenAboveFills :: Selection
+
+keepOnly :: Selection -> BoxTransform
+makeBands :: Selection -> IsoBandSpec -> BoxTransform
+makeContours :: Selection -> ContourSpec -> BoxTransform
+simplifyPaths :: Selection -> RdoProfile -> BoxTransform
+rewrite :: Selection -> (PaintView -> Either DrawError Edit) -> BoxTransform
+withTransformBudget :: Word64 -> BoxTransform -> BoxTransform
+
+viewSource :: PaintView -> SourceNode
+viewRole :: PaintView -> PaintRole
+viewForm :: PaintView -> PaintForm
+viewPen :: PaintView -> PenClass
+viewPanel, viewStack, viewChild, viewDerived :: PaintView -> [Int]
+viewStrokeId :: PaintView -> Word64
+viewArc :: PaintView -> (Double, Double)
+viewPhase :: PaintView -> Double
+viewStart, viewEnd :: PaintView -> Endpoint
+viewPath :: PaintView -> Maybe Path2DItem
+viewBand :: PaintView -> Maybe BandView
+bandLevel, bandLevels :: BandView -> Int
+bandRange :: BandView -> (Double, Double)
+bandColor :: BandView -> Color
+bandFillRule :: BandView -> FillRule
+bandRegions :: BandView -> [ProfileRegion]
+```
+
+Keep strokes and 3D arrows, simplifying only visible spans of the second curve. Removing an arrow leaves the interval it occluded empty.
+
+```haskell
+let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
+    ink = anyOf [linesOnly, roles [MarkerRole]]
+    detail = allOf [linesOnly, visiblePen, fromNode (CurveAt 1)]
+    program = keepOnly ink <> simplifyPaths detail (RdoProfile 0.25 0.25 0.01)
+result <- transformBox (withTransformBudget (64 * 1024 * 1024) program) panel
+shipoutSvg "ink.svg" defaultSvgSpec result
+```
+
+- `mempty` preserves the input. `p <> q` runs `p` first, then matches `q` against the result. Each step visits its initial matches once. `keepOnly` discards unmatched paint, with independent selection of fill and stroke.
+- `allOf []` matches everything, `anyOf []` matches nothing and `exceptFor` complements a selection. All indices start at zero. `atPanel` matches an exact layout path including strut positions. `atStack` matches the stack path from outside in, `atChild` the source's internal path. The root is `[]`. `fromNode` selects an input index within a category. Separate placements of a shared mesh have distinct `MeshAt` indices. Arrows on a curve retain its `CurveAt` source with `MarkerRole`.
+- `roles` tests origin, `formIs` tests current form and `hiddenPen` includes both hidden placements. `viewDerived` tracks successive output indices. `viewStrokeId` identifies a source chain. `viewArc` and `viewPhase` give projected arc interval and initial dash phase in pt.
+- `makeBands` and `makeContours` require `MeshForm` with constant opacity per facet. Levels must be positive integers, gamma positive and minimum area nonnegative in pt². All floating inputs must be finite. `ChannelAutoPca r` takes a fraction in [0,1] and reports `SCALAR_VARIANCE_TOO_LOW` if the leading direction explains too little variance. Constant fields produce one band. `bandLevel` starts at zero, `bandLevels` gives the requested count, `bandRange` uses the source scalar units and `bandRegions` contains disjoint components with holes within one coverage layer.
+- `simplifyPaths` requires `StrokeForm`. `RdoProfile` takes finite nonnegative values for maximum geometric error (pt), coordinate step (pt, zero disables quantization) and rate weight. Bands change shading. Positive error and quantum allow nearby samples to be shared and narrow gaps to close. The fitting bound applies to geometry before export, excluding colour and output quantization.
+- `rewrite` accepts paths or bands. `Right Keep` retains an item, `Right (Replace [])` removes it and `Replace paths` inserts paths in order at the same position under the parent clip and opacity. Clipped, occluded, arrow and join endpoints are protected. Unsafe expansion raises `UNSAFE_STROKE_EXPANSION`. `Left` aborts the operation and leaves the input usable.
+- `withTransformBudget` takes bytes. The smallest limit applies, including the daemon's `--max-transform-mb` (512 MiB by default). Zero allows no workspace. Exhaustion reports `TRANSFORM_BUDGET_EXCEEDED`. A separate visibility budget applies per view. `TransformBox` submits the program with `Start`, returns `Items` only for nonempty brush batches and accepts one `Resume` per batch. `Done` publishes the layout. Each message is limited to 256 MiB. See the [six examples](mathdraw-transform-box-refactor-plan.md).
 
 ### Text runs and PDF policy
 
@@ -345,7 +402,7 @@ For Gouraud export the writer selects batches from the visible geometry and keep
 
 - **Known boundary**: The only uncovered combination is interior continuous `colorFunction` shading on an **arbitrary holed `Region2`** under a strict **"zero `/Subtype /Image` objects in PDF" (mandatory Type 4)** constraint. In practice, `Region2` vector clipping paired with `assetPixels` (`pixelInterpolate = True`) preserves the outer and hole boundaries as vectors. The interior remains a raster image, and gradient quality depends on image resolution and viewer interpolation.
 
-## 3. Daemon Protocol v13 (`RpcRequest`)
+## 3. Daemon Protocol v14 (`RpcRequest`)
 
 - **Session & Scope**: `RequireProtocol` (`version: 13`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
 - **3D Mesh Construction**: `RegisterPrimitive` (`Cylinder` / `Sphere` / `Cone`), `RegisterParamSurface`, `RegisterPolyhedron`, `RegisterRevolve`, `RegisterLoft`, `RegisterRegion`, `RegisterExtrude`, `Sweep`, `ImportMesh3D`, `BuildInstancedMesh`, `MeshFromField3D`, `MeshFromImplicit`
@@ -476,9 +533,9 @@ The per-view visibility workspace defaults to 512 MiB. The wire field `max_visib
 
 #### Stroke geometry
 
-[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v13 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
+[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v14 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
 
-See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v13 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
+See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v14 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
 
 - For sharp corners and flat ends use `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20`. Core requires every field.
 - Width and dash lengths are finite, nonnegative pt values representable in single precision. An empty list gives a solid stroke. A nonempty list needs a finite positive period. Odd lists repeat twice per period. Zero width gives a native hairline and leaves no stroke ink in path assets.
@@ -651,22 +708,18 @@ data ContourSpec = ContourSpec
   , clRdo      :: Maybe RdoProfile
   }
 
-data TriVectorizeMode
-  = TriKeepRaw
-  | TriIsoBands IsoBandSpec
-  | TriContourLines ContourSpec
+data SvgSpec = SvgSpec { svgMeshErrorPt :: Double, svgColorError :: Int }
+defaultSvgSpec :: SvgSpec
+defaultSvgSpec = SvgSpec 0 0
 
-data RasterPolicy
-  = RasterKeep
-  | RasterDropAll
-  | RasterDropWrappedOnly
-
-data BoxTransformSpec = BoxTransformSpec
-  { btTriMode      :: TriVectorizeMode
-  , btStrokeRdo    :: Maybe RdoProfile
-  , btPolyRdo      :: Maybe RdoProfile
-  , btRasterPolicy :: RasterPolicy
-  }
+data SourceNode = MeshAt Int | CurveAt Int | WrappedAt Int | LabelAt Int
+                | MarkerAt Int | OverlayAt Int | PanelRoot
+data PaintRole = SurfaceRole | OutlineRole | EdgeRole | CurveRole | MarkerRole
+               | DecalRole | LabelRole | OverlayRole | BackgroundRole | FrameRole
+data PaintForm = MeshForm | StrokeForm | FillForm | BandForm | StampForm | RasterForm
+data PenClass = NoPen | VisiblePen | InScenePen | AboveFillsPen
+data Endpoint = NaturalEnd | ClosedEnd | ClippedEnd | OccludedEnd | ArrowEnd | JoinEnd
+data Edit = Keep | Replace [Path2DItem]
 
 data AnimReport = AnimReport
   { animWidthPt                   :: Double

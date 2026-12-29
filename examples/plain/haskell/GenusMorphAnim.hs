@@ -1,7 +1,7 @@
 -- Cross-genus continuous topological morphing animation:
 -- Genus 0 (Sphere) -> Genus 1 (Torus) -> Genus 2 (Double Torus) -> Genus 0
 -- Exercises: meshSignedField3D (SdfWindingNumber), sampleField3D, smin, blendField3D,
---            meshFromField3D (FieldOpen), transformBox (TriIsoBands RDO), stackBoxes,
+--            meshFromField3D (FieldOpen), transformBox (bands and RDO), stackBoxes,
 --            and runAnimHtmlParWith multicore parallel MDVA/HTML export.
 module Main (main) where
 
@@ -114,8 +114,11 @@ frameAt fields t = do
       widen = smoothstep 0.41 0.66 t - smoothstep 0.74 1.00 t
   rawBox    <- renderScene view vp body
   shadowBox <- renderOverlay vp (shadowLayer widen)
-  isoBox    <- transformBox (transformCompact { btTriMode = TriIsoBands (IsoBandSpec 16 0.88 ChannelLuminance 1.5 rdoWash) }) rawBox
-  stackBoxes [shadowBox, isoBox]
+  stackBoxes [shadowBox, rawBox] >>= transformBox (shadowWash (IsoBandSpec 16 0.88 ChannelLuminance 1.5 rdoWash))
+
+shadowWash :: IsoBandSpec -> BoxTransform
+shadowWash spec = keepOnly (exceptFor (roles [FrameRole]))
+  <> makeBands (roles [SurfaceRole]) spec <> transformLines rdoGrid rdoRim
 
 shadowLayerShowcase :: Double -> Overlay2DLayer
 shadowLayerShowcase widen = overlayFromPaths
@@ -152,8 +155,7 @@ frameAtShowcase fields t = do
       widen = smoothstep 0.41 0.66 t - smoothstep 0.74 1.00 t
   rawBox    <- renderScene view vp body
   shadowBox <- renderOverlay vp (shadowLayerShowcase widen)
-  isoBox    <- transformBox (transformCompact { btTriMode = TriIsoBands (IsoBandSpec 8 0.88 ChannelLuminance 1.6 rdoWash) }) rawBox
-  stackBoxes [shadowBox, isoBox]
+  stackBoxes [shadowBox, rawBox] >>= transformBox (shadowWash (IsoBandSpec 8 0.88 ChannelLuminance 1.6 rdoWash))
 
 runShowcase :: FilePath -> Int -> IO ()
 runShowcase dir count = do
@@ -164,7 +166,7 @@ runShowcase dir count = do
     mapM_ (\k -> withScope ReleaseAll $ do
       let tVal = fromIntegral k / fromIntegral count
       box <- frameAtShowcase flds tVal
-      shipoutSvg (dir ++ "/" ++ printf "frame-%03d.svg" k) box)
+      shipoutSvg (dir ++ "/" ++ printf "frame-%03d.svg" k) animationSvgSpec box)
       [0 .. count - 1]
   case res of
     Left err -> die ("showcase export failed: " ++ show err)
@@ -199,7 +201,7 @@ mainMdva args = do
     mapM_ (\(tag, tVal) -> do
       box <- frameAt flds tVal
       _ <- shipoutPdf (dir ++ "/" ++ name ++ "_" ++ tag ++ ".pdf") defaultPdfSpec box
-      shipoutSvg (dir ++ "/" ++ name ++ "_" ++ tag ++ ".svg") box)
+      shipoutSvg (dir ++ "/" ++ name ++ "_" ++ tag ++ ".svg") defaultSvgSpec box)
       [("g0", 0.0), ("g1", 0.37), ("g2", 0.70)]
   case resStatic of
     Left err -> die ("static keyframe export failed: " ++ show err)

@@ -402,7 +402,7 @@ fn wrap_region_onto_curved_host_handles_empty_multi_island_and_island_in_hole() 
 
     // 3. Round-trip unwrap_items succeeds cleanly on the wrapped Region2 decal.
     let chart = unwrap_items(&host, &[UVItem::Decal(decal.into())], (200.0, 120.0), None).unwrap();
-    assert_eq!(chart.wrapped_polys.len(), 3);
+    assert_eq!(chart.polygons().count(), 3);
 }
 
 #[test]
@@ -604,7 +604,7 @@ fn intra_mesh_overlap_sort_paints_occluding_cap_after_closer_centroid_wall() {
     let proj = scene.render_2d((220.0, 220.0)).unwrap();
     // A single source may occupy multiple paint slots. Check every pair in
     // actual paint order, including a wall and cap emitted in different slots.
-    let tris: Vec<_> = proj.meshes.iter().flat_map(|m| &m.front_tris).collect();
+    let tris: Vec<_> = proj.meshes().flat_map(|m| &m.front_tris).collect();
     let mut checked_overlaps = 0usize;
     for i in 0..tris.len() {
         for j in (i + 1)..tris.len() {
@@ -642,7 +642,7 @@ fn hidden_vertical_crease_behind_top_cap_does_not_leak_visible_stub() {
     front_corners.retain(|p| (p[1] - min_y).abs() < 1e-3);
     assert!(!front_corners.is_empty());
 
-    let strokes: Vec<_> = proj.outlines.iter().flat_map(|o| &o.paths).collect();
+    let strokes: Vec<_> = proj.outlines().flat_map(|o| &o.paths).collect();
     assert!(!strokes.is_empty(), "visible outlines must not disappear");
     let mut leaked = 0usize;
     for [cx, cy] in front_corners {

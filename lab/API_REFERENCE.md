@@ -9,7 +9,7 @@ import MathDraw.Lab
 import qualified MathDraw.Core as C
 ```
 
-包共公开 17 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 14 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation` 和 `DiffusionCurves`。公式会话和批量导出分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
+包共公开 19 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 16 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`、`DiffusionCurves`、`Manifold` 和 `Sketch`。公式会话和批量导出分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
 
 ---
 
@@ -118,6 +118,7 @@ drawing = do
 
 ### 主题化作图原语与自动标签避让
 - **场景构建与渲染**：`euclidScene th bounds viewport items` 将一组 `EuclidItem` 组成 `EuclidScene`，由 `renderEuclid` 输出。
+- **实心标记**　`EuPolygonMark [Pt2] Color` 使用世界坐标表示具有固定实心填充的多边形标注。用于需要随图定位、又须在排线时保持实心的符号。普通区域使用 `euFillPolygon`。
 - **图形原语**：`euSegment`、`euDashed`、`euPolygon`、`euFillPolygon`、`euFillEvenOdd`、`euCircle`、`euFillCircle`、`euSemicircle`、`euLineInCircle`、`euPoincarePoly`。
 - **圆内外裁切**：`euClipCircleIn`、`euClipCircleOut`（基于 `OverlayGroup` 精确裁切子图元）。
 - **记号与点**：`euPoint`、`euHollowPoint`、`euRightAngle`、`euSegmentMark`。
@@ -299,7 +300,7 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
 | 用途 | 接口及说明 |
 | --- | --- |
 | 光滑流形轮廓 | `LocalDent`、`BlobSpec`、`defaultBlobSpec` 定义有限阶傅里叶径向基与局部高斯凹陷，半径做正下界钳位保证简单闭曲线不自交。`evalBlob`、`evalBlobDual`、`blobPoints`、`blobAnchor`、`blobContains`、`blobMaxCurvature` 提供求值、锚点、内外判定与最大曲率估计；`smoothBlob`、`blobOverlapItems` 与 `intersectConvexPolys` 直接生成填充/描边与凸交集图元。 |
-| 映射箭头 | `MapArrowSpec`、`defaultMapArrow`、`mapArrow` 绘制带弯曲度、起止缩进、均匀弧长虚线与 TeX 公式标签的映射箭头。 |
+| 映射箭头 | `MapArrowSpec`、`defaultMapArrow`、`mapArrow` 绘制带弯曲度、起止缩进、均匀弧长虚线与 TeX 公式标签的映射箭头。尖端用 `EuPolygonMark`，尺寸 `maHeadSize` 与端点使用相同的世界坐标单位。 |
 | 道路同伦族 | `HomotopySpec`、`defaultHomotopySpec`、`evalHomotopy`、`homotopyFamily` 生成固定或自由端点的连续同伦曲线族 $H(t,s)$ 与见证点标注。 |
 | 管状邻域 | `TubularSpec`、`TubularCheck`、`checkTubular`、`tubularNeighborhood` 基于 `Dual` 自动微分计算单位法向与最大曲率 $\kappa_{\max}$，同时校验局部无折叠（$\epsilon < 1/\kappa_{\max}$）与离散全局无自交；`tubularDomainStrip` 绘制对应平直矩形域 $(-\epsilon,\epsilon)\times[a,b]$。 |
 | 纤维丛示意图 | `FiberShape`、`FiberBundleSpec`、`fiberBundleDiagram` 沿基空间曲线按弧长均匀挂载纤维，并用 Catmull-Rom 样条连接截面曲线与可选局部对称箭头。 |
@@ -315,6 +316,20 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
 | --- | --- |
 | 风格配置与预设 | `SketchFillStyle`（`SketchFillSolid`、`SketchFillHachure`、`SketchFillCrossHatch`、`SketchFillZigZag`）、`GlyphSketchMode`（`GlyphWobble`、`GlyphHatch`、`GlyphOutlineOnly`）、`SketchStyle` 及预设 `defaultSketchStyle`、`sketchExcalidraw`、`sketchPencil`、`sketchGlyph`、`sketchTitleHatch`。 |
 | 底层路径手绘化 | `sketchSegment`、`sketchPolyline`、`sketchPolygon`、`sketchCircle`、`sketchPath`、`sketchPathItem` 与通用带洞奇偶扫描线排线填充 `hachureFillRings`。 |
-| 正交图层与场景转换 | `sketchOverlay` 递归手绘化 `Overlay2DLayer` 中的路径与分组；`sketchEuclid` 将现有 `EuclidItem`（含 `Manifold` 图元）直接转为手绘风格。 |
+| 正交图层与场景转换 | `sketchOverlay` 递归手绘化 `Overlay2DLayer` 中的路径与分组；`sketchEuclid` 将现有 `EuclidItem`（含 `Manifold` 图元）直接转为手绘风格。映射箭头的箭杆参与手绘，实心标记和标签保留原形。 |
 | 任意字体与公式轮廓 | `sketchGlyphOutlines`、`sketchText`（基于 `Core.Text.glyphRunOutlines`）与 `sketchFormula`（基于 `Lab.Formula.formulaToPaths`）对任意字体和 LaTeX/Typst 公式施加可控手绘微扰或排线填充。 |
-| 轻量 3D 曲线扰动 | `sketchCurve3D` 在 Lab 侧对 3D 参数曲线采样点施加低频确定性手绘扰动。 |
+| 投影描边 | `sketchPen` 读取源笔链、弧长和端点，按 `SketchStyle` 生成可复现的笔画。 |
+| 投影排线 | `hatchShadow` 读取可见色带的外环与孔洞。暗部交叉排线，中间调单向排线，亮部留白。 |
+
+[Sketch.hs](src/MathDraw/Lab/Sketch.hs) 中两支笔均交给 `MathDraw.Core.rewrite`。`sketchPen` 选择 `StrokeForm`，`hatchShadow` 在 `makeBands` 之后选择 `BandForm`。色带按编号除以级数分档，阈值为 0.25、0.5。常量场取实际亮度。排线间距和笔宽按 pt 指定，须为有限正数。
+
+两者的签名均为 `SketchStyle -> C.PaintView -> Either C.DrawError C.Edit`。
+
+```haskell
+drawRims :: C.Box2D -> C.Draw C.Box2D
+drawRims panel =
+  let rims = C.allOf [C.roles [C.OutlineRole], C.formIs C.StrokeForm, C.visiblePen]
+  in C.transformBox (C.rewrite rims (sketchPen (sketchPencil 11))) panel
+```
+
+`C` 表示 `MathDraw.Core`。裁剪、父组透明度、虚线相位和原画序由内核保持。完整案例见 [BoxTransformShowcase](demos/BoxTransformShowcase.hs)。

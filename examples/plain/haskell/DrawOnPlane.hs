@@ -214,7 +214,7 @@ drawing font = do
       view = defaultView { viewTuning = Just (defaultTuning { tunPanelBorderWidthPt = 0 }) }
   panel <- renderScene view (Viewport 532.5 525) scene
   pdf "review/draw-on-plane.pdf" panel
-  shipoutSvg "review/draw-on-plane.svg" panel
+  shipoutSvg "review/draw-on-plane.svg" defaultSvgSpec panel
 
 mathFont :: IO FilePath
 mathFont = do

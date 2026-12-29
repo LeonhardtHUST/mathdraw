@@ -225,7 +225,7 @@ fn build_rotating_scene(angle_rad: f64, transparency: TransparencyMode, with_ove
     };
 
     let mut rendered = scene.render_2d((200.0, 200.0)).expect("render_2d");
-    rendered.background = Some(ColorRgba::rgb(0.98, 0.99, 1.0));
+    rendered.set_background(ColorRgba::rgb(0.98, 0.99, 1.0));
     rendered
 }
 
@@ -436,7 +436,7 @@ fn phase_b_wire_contract_random_access_and_policies() {
 
     // 3. VectorOnly rejects visible raster; PreserveAssets embeds PNG and records in AnimReport
     let mut raster_scene = RenderedScene2D::empty((100.0, 100.0));
-    raster_scene.overlays_2d.push(Overlay2DLayer {
+    raster_scene.push_overlay(Overlay2DLayer {
         nodes: vec![OverlayNode::Stamp(StampedAsset2D {
             rect: [10.0, 10.0, 40.0, 40.0],
             content: StampContent::Raster(Box::new(ProjectedRaster2D {
@@ -494,17 +494,14 @@ fn phase_b_large_tri_batch_auto_split_in_group() {
     // Render a minimal WholeObjectGroup sphere, then replicate its ProjectedTri2D 22,500 times
     // at distinct coordinates (= 67,500 unique vertices > u16::MAX) to verify seamless chunk splitting
     // inside a single PushGroup..PopGroup pair.
-    let mut rendered = build_rotating_scene(0.2, TransparencyMode::WholeObjectGroup, false);
-    let group_idx = rendered
-        .meshes
-        .iter()
-        .position(|m| m.material.transparency == TransparencyMode::WholeObjectGroup)
-        .expect("WholeObjectGroup mesh");
-    let template = rendered.meshes[group_idx].front_tris[0].clone();
-    rendered.meshes[group_idx].back_tris.clear();
-    rendered.meshes[group_idx].front_tris.clear();
+    let source = build_rotating_scene(0.2, TransparencyMode::WholeObjectGroup, false);
+    let mut mesh =
+        source.meshes().find(|m| m.material.transparency == TransparencyMode::WholeObjectGroup).unwrap().clone();
+    let template = mesh.front_tris[0].clone();
+    mesh.back_tris.clear();
+    mesh.front_tris.clear();
     let tri_count = 22_500usize;
-    rendered.meshes[group_idx].front_tris.reserve(tri_count);
+    mesh.front_tris.reserve(tri_count);
     for i in 0..tri_count {
         let col = (i % 150) as f64;
         let row = (i / 150) as f64;
@@ -512,8 +509,9 @@ fn phase_b_large_tri_batch_auto_split_in_group() {
         let y = 5.0 + row * 1.25;
         let mut t = template.clone();
         t.p = [glam::DVec2::new(x, y), glam::DVec2::new(x + 0.9, y), glam::DVec2::new(x + 0.45, y + 0.9)];
-        rendered.meshes[group_idx].front_tris.push(t);
+        mesh.front_tris.push(t);
     }
+    let rendered = RenderedScene2D::from_meshes(source.viewport_pt, vec![mesh], Default::default());
 
     let panels = [ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &rendered }];
     let page =
@@ -802,13 +800,12 @@ fn phase_b_cross_language_js_decoder_and_html_wrapper() {
 
 fn square_scene() -> RenderedScene2D {
     use glam::DVec2 as V;
-    let mut scene = RenderedScene2D::empty((16., 16.));
-    scene.tuning.panel_border_width_pt = 0.;
+    let tuning = mathdraw_core::TuningSpec { panel_border_width_pt: 0., ..Default::default() };
     let mut mesh = build_rotating_scene(0., TransparencyMode::PerFacet, false)
-        .meshes
-        .into_iter()
+        .meshes()
         .find(|m| !m.front_tris.is_empty())
-        .unwrap();
+        .unwrap()
+        .clone();
     mesh.front_clip_contours.clear();
     mesh.back_tris.clear();
     mesh.material.base_color.a = 1.;
@@ -824,8 +821,7 @@ fn square_scene() -> RenderedScene2D {
     // The blue corner is shared. The green and red corners coincide but must not merge.
     second.vertex_colors = [blue, red, green];
     mesh.front_tris = vec![first, second];
-    scene.meshes.push(mesh);
-    scene
+    RenderedScene2D::from_meshes((16., 16.), vec![mesh], tuning)
 }
 
 fn shaded_square(mode: CoordMode) -> Vec<u8> {
@@ -870,19 +866,23 @@ fn gouraud_corner_colours_roundtrip_and_shared_edges_cover_once() {
 fn animated_grid(mode: CoordMode, compress_frames: bool) -> Vec<u8> {
     use mathdraw_core::scene::ProjectedEdge2D;
 
-    let mut scene = square_scene();
-    let mesh = &mut scene.meshes[0];
+    let mut mesh = square_scene().meshes().next().unwrap().clone();
     mesh.material.mesh_edge = Some(MeshEdge::ParameterGrid(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
     let [a, b, c] = mesh.front_tris[0].p;
-    mesh.front_mesh_edges =
-        [(a, b), (b, c), (c, a)].map(|(a, b)| ProjectedEdge2D { source_face: 0, a, b, depth_key: [0.; 2] }).to_vec();
+    mesh.front_mesh_edges = [(a, b), (b, c), (c, a)]
+        .map(|(a, b)| ProjectedEdge2D { trace: Default::default(), source_face: 0, a, b, depth_key: [0.; 2] })
+        .to_vec();
     let spec = MdvaSpec { coord_mode: mode, compress_frames, expected_frames: 17, gop_size: 1, ..Default::default() };
     let mut writer = MdvaWriter::new(Cursor::new(vec![]), spec).unwrap();
     for i in 0..17 {
-        let mesh = &mut scene.meshes[0];
         // A clipped endpoint on frame 2 requires explicit coordinates for the whole batch.
         mesh.front_mesh_edges[0].a.x = if i == 2 { 0.5 } else { 0. };
         mesh.front_tris[0].vertex_colors[0].r = (255 - i) as f32 / 255.;
+        let scene = RenderedScene2D::from_meshes(
+            (16., 16.),
+            vec![mesh.clone()],
+            mathdraw_core::TuningSpec { panel_border_width_pt: 0., ..Default::default() },
+        );
         let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];
         let page =
             ResolvedPage { width_pt: 16., height_pt: 16., background: ColorRgba::rgb(1., 1., 1.), panels: &panels };

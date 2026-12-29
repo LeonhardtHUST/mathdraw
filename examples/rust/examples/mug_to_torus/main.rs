@@ -29,9 +29,12 @@ fn frame(s: &surface::Surface, t: f64) -> RenderedScene2D {
         })
         .collect();
     let view = drawing::View::new(s, points);
-    let mut scene = RenderedScene2D::empty((960., 720.));
-    scene.tuning.panel_border_width_pt = 0.;
-    scene.overlays_2d.push(Overlay2DLayer::from_nodes(view.draw(s).into_iter().map(OverlayNode::Path).collect()));
+    let mut scene = RenderedScene2D::new(
+        (960., 720.),
+        mathdraw_core::TuningSpec { panel_border_width_pt: 0., ..Default::default() },
+        None,
+    );
+    scene.push_overlay(Overlay2DLayer::from_nodes(view.draw(s).into_iter().map(OverlayNode::Path).collect()));
     scene
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -72,7 +75,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let panels = [ViewportPanel { scene: &scene, offset_x_pt: 0., offset_y_pt: 0. }];
             let page = ResolvedPage { width_pt: 960., height_pt: 720., background: BG, panels: &panels };
             if f % fps == 0 && matches!(f / fps, 0 | 5 | 6 | 7 | 10 | 15) {
-                fs::write(dir.join(format!("{}.svg", f / fps)), write_vector_svg(960., 720., &panels)?)?;
+                fs::write(
+                    dir.join(format!("{}.svg", f / fps)),
+                    write_vector_svg(960., 720., &panels, Default::default())?,
+                )?;
             }
             w.push_frame(f, &page)?;
         }

@@ -49,7 +49,7 @@ example = do
   right <- panel coral rightAsset rightTitle
   let page = hcat [left, right]
   pdf "review/formula_backends.pdf" page
-  shipoutSvg "review/formula_backends.svg" page
+  shipoutSvg "review/formula_backends.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

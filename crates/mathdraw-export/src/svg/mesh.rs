@@ -1,9 +1,10 @@
 //! SVG fills use the original mean colour of each facet, even when only
 //! one corner remains visible. Stroke and fill share the same path.
 use super::path::{grid_divisor, Path, Paths, MESH_GRID};
+use super::precision::Precision;
 use super::{rgb, Rgb, SvgViewport};
 use glam::I64Vec2 as Point;
-use mathdraw_core::{scene::opaque_paint_ranks, ProjectedTri2D, RenderError};
+use mathdraw_core::{scene::paint_ranks, ProjectedTri2D, RenderError};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -16,18 +17,15 @@ struct Facet {
     first: usize,
 }
 
-fn area(a: Point, b: Point, c: Point) -> i128 {
+pub(super) fn area(a: Point, b: Point, c: Point) -> i128 {
     let (u, v) = (b - a, c - a);
     i128::from(u.x) * i128::from(v.y) - i128::from(u.y) * i128::from(v.x)
 }
 
 impl Facet {
-    fn new(t: &ProjectedTri2D, vp: SvgViewport) -> Self {
-        let p = t.p.map(|v| vp.mesh(v));
-        let [a, b, c] = t.vertex_colors;
-        let color =
-            mathdraw_core::ColorRgba::rgb((a.r + b.r + c.r) / 3., (a.g + b.g + c.g) / 3., (a.b + b.b + c.b) / 3.)
-                .rgb8();
+    fn new(t: &ProjectedTri2D, vp: SvgViewport, precision: &Precision) -> Self {
+        let p = t.p.map(|v| precision.position(vp.mesh(v)));
+        let color = precision.rgb(t.color.rgb8());
         Self { p, color, rank: 0, first: 0 }
     }
 
@@ -38,9 +36,9 @@ impl Facet {
 
 // Use the projection's actual paint order. Within a disjoint set, the
 // first occurrence of each ink fixes deterministic compound path order.
-fn arrange(faces: &mut Vec<Facet>, vp: SvgViewport) -> Result<(), RenderError> {
+fn arrange(faces: &mut Vec<Facet>, vp: SvgViewport, opaque: bool) -> Result<(), RenderError> {
     let points = faces.iter().map(|f| f.p.map(|q| q.as_dvec2() / MESH_GRID as f64));
-    let mut ranks = opaque_paint_ranks(points, vp.budget)?.into_iter().enumerate();
+    let mut ranks = paint_ranks(points, opaque, vp.budget)?.into_iter().enumerate();
     let mut first = HashMap::new();
     faces.retain_mut(|face| {
         let (i, rank) = ranks.next().unwrap();
@@ -87,13 +85,13 @@ fn uninterrupted(a: Point, b: Point, c: Point) -> bool {
     area(a, b, c) == 0 && b.cmpge(a.min(c)).all() && b.cmple(a.max(c)).all()
 }
 
-fn add_ring(path: &mut Path, ring: &[Point], divisor: i64) {
+fn add_ring(path: &mut Path, ring: &[Point]) {
     let n = ring.len();
     let corners = (0..n).filter(|&i| !uninterrupted(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]));
-    path.ring(corners.map(|i| ring[i] / divisor));
+    path.ring(corners.map(|i| ring[i]));
 }
 
-fn boundary(path: &mut Path, faces: &[Facet], divisor: i64) {
+fn boundary(path: &mut Path, faces: &[Facet]) {
     let paired = twins(faces);
     let mut seen = vec![false; paired.len()];
     let mut ring = Vec::new();
@@ -111,19 +109,19 @@ fn boundary(path: &mut Path, faces: &[Facet], divisor: i64) {
                 e = next(twin);
             }
         }
-        add_ring(path, &ring, divisor);
+        add_ring(path, &ring);
     }
 }
 
 fn write_facets(out: &mut String, faces: &[Facet], divisor: i64, bevel: f32, opaque: bool) {
     let paint = if bevel > 0. { "color" } else { "fill" };
     let mut paths = Paths::default();
-    for group in faces.chunk_by(|a, b| opaque && a.color == b.color) {
-        let mut path = Path::new(1);
+    for group in faces.chunk_by(|a, b| a.color == b.color && (opaque || a.rank == b.rank)) {
+        let mut path = Path::new(divisor);
         if group.len() == 1 {
-            path.ring(group[0].p.map(|p| p / divisor).into_iter());
+            path.ring(group[0].p.into_iter());
         } else {
-            boundary(&mut path, group, divisor);
+            boundary(&mut path, group);
         }
         paths.push(out, path.data, format!(r#"{paint}="{}""#, rgb(group[0].color)));
     }
@@ -137,22 +135,21 @@ fn write_stroke(out: &mut String, bevel: f32, units: i64) {
     }
 }
 
-fn paint(out: &mut String, faces: &[Facet], bevel: f32, alpha: f32, id: &str, clipped: bool) {
+fn paint(out: &mut String, faces: &[Facet], bevel: f32, alpha: f32, id: &str, step: i64) {
     let Some(first) = faces.first() else { return };
-    let divisor = grid_divisor(faces.iter().flat_map(|f| f.p), MESH_GRID);
+    let divisor = grid_divisor(faces.iter().flat_map(|f| f.p), MESH_GRID).max(step);
     let units = MESH_GRID / divisor;
     let opaque = alpha >= 1.;
     let backing = opaque && faces.iter().any(|f| f.color != first.color);
-    let clip = backing && !clipped;
-    if clip {
+    if backing {
         // The same half-edge sum, independent of ink, is the nonzero
         // silhouette of the whole patch. Clip both passes as one image.
-        let mut outline = Path::new(1);
-        boundary(&mut outline, faces, divisor);
+        let mut outline = Path::new(divisor);
+        boundary(&mut outline, faces);
         let _ = write!(out, r#"<clipPath id="c{id}"><path d="{}"/></clipPath>"#, outline.data);
     }
     let _ = write!(out, r#"<g transform="scale({})""#, 1. / units as f64);
-    if clip {
+    if backing {
         let _ = write!(out, r#" clip-path="url(#c{id})" style="isolation:isolate""#);
     }
     if !opaque {
@@ -178,52 +175,59 @@ fn paint(out: &mut String, faces: &[Facet], bevel: f32, alpha: f32, id: &str, cl
     out.push_str("</g>\n");
 }
 
-/// Keep opaque faces together up to the next operation with distinct compositing.
-pub(super) struct Batch {
+/// A paint run ends at a change in compositing, clipping or bevel.
+pub(super) struct Batch<'a> {
+    precision: &'a Precision,
     faces: Vec<Facet>,
     vp: SvgViewport,
     bevel: f32,
+    alpha: f32,
     prefix: String,
     number: usize,
 }
 
-impl Batch {
-    pub fn new(vp: SvgViewport, bevel: f32, prefix: String) -> Self {
-        Self { faces: Vec::new(), vp, bevel, prefix, number: 0 }
+impl<'a> Batch<'a> {
+    pub fn new(vp: SvgViewport, bevel: f32, prefix: String, precision: &'a Precision) -> Self {
+        Self { precision, faces: Vec::new(), vp, bevel, alpha: 1., prefix, number: 0 }
     }
 
-    pub fn push(&mut self, out: &mut String, tris: &[ProjectedTri2D], alpha: f32) -> Result<(), RenderError> {
-        if alpha < 1. {
-            self.flush(out, false)?;
+    pub fn push(
+        &mut self,
+        out: &mut String,
+        tris: &[ProjectedTri2D],
+        alpha: f32,
+        bevel: f32,
+    ) -> Result<(), RenderError> {
+        let bevel = if alpha < 1. { 0. } else { bevel };
+        if self.alpha != alpha || self.bevel != bevel {
+            self.flush(out)?;
         }
+        self.bevel = bevel;
+        self.alpha = alpha;
         for t in tris {
-            let mut face = Facet::new(t, self.vp);
+            let mut face = Facet::new(t, self.vp, self.precision);
             let area = face.area();
             if area == 0 {
                 continue;
             }
-            if area < 0 && alpha >= 1. {
+            if area < 0 {
                 face.p.swap(1, 2);
             }
             self.faces.push(face);
         }
-        if alpha < 1. {
-            paint(out, &self.faces, 0., alpha, "", false);
-            self.faces.clear();
-        }
         Ok(())
     }
 
-    pub fn flush(&mut self, out: &mut String, clipped: bool) -> Result<(), RenderError> {
+    pub fn flush(&mut self, out: &mut String) -> Result<(), RenderError> {
         if self.faces.is_empty() {
             return Ok(());
         }
         if self.faces.len() > 1 {
-            arrange(&mut self.faces, self.vp)?;
+            arrange(&mut self.faces, self.vp, self.alpha >= 1.)?;
         }
         let id = format!("{}_{}", self.prefix, self.number);
         self.number += 1;
-        paint(out, &self.faces, self.bevel, 1., &id, clipped);
+        paint(out, &self.faces, self.bevel, self.alpha, &id, self.precision.step);
         self.faces.clear();
         Ok(())
     }

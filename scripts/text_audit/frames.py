@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import re
 
-from session import CORE_RPC_VERSION, daemon, panel, stamp
+from session import SVG_SPEC, CORE_RPC_VERSION, daemon, panel, stamp
 from lifecycle import DEST, asset, shape
 
 
@@ -16,7 +16,7 @@ def stress(binary, changing):
             rpc("BeginScope")
             ink = asset(rpc,shape(rpc,f"Frame {n if changing else 0:04}"))
             page = panel(rpc,[stamp(ink,5.,5.)],120.,35.)
-            rpc("ExportSvg",path=str((DEST/(name+".svg")).resolve()),diagram=page)
+            rpc("ExportSvg",svg_spec=SVG_SPEC,path=str((DEST/(name+".svg")).resolve()),diagram=page)
             rpc("EndScope",transfer=[])
             rss = Path(f"/proc/{rpc.pid}/status").read_text()
             samples.append(int(re.search(r"VmRSS:\s+(\d+)",rss)[1]))

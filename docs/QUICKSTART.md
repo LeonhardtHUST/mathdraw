@@ -10,7 +10,7 @@ Start with a complete sphere program, then work through 2D overlays and 3D surfa
 
 MathDraw runs as a **background geometry daemon + Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.
 
-This guide uses **Core RPC v13**. Importing `MathDraw.Plain` brings both the pen helpers and Core records into scope.
+This guide uses **Core RPC v14**. Importing `MathDraw.Plain` brings both the pen helpers and Core records into scope.
 
 ### Step 1: Verify your installation
 
@@ -57,7 +57,7 @@ example = do
       scene = meshNode ball mat defaultSilhouette
   page <- renderScene defaultView (Viewport 144.0 144.0) scene
   pdf "sphere.pdf" page
-  shipoutSvg "sphere.svg" page
+  shipoutSvg "sphere.svg" defaultSvgSpec page
   shipoutGlb "sphere.glb" scene
 
 main :: IO ()
@@ -181,7 +181,7 @@ drawPlot = do
         { viewTuning = Just (defaultTuning { tunPanelBorderWidthPt = 0.0 }) }
   panel <- renderScene view (Viewport 180 108) scene
   pdf "review/first_plot.pdf" panel
-  shipoutSvg "review/first_plot.svg" panel
+  shipoutSvg "review/first_plot.svg" defaultSvgSpec panel
 
 main :: IO ()
 main = do
@@ -365,7 +365,7 @@ These are the final lines of `buildDemo`. `baseLayer` draws the grid and axes. T
 
   panel <- renderScene viewSpec vp scene
   pdf "review/quickstart_2d_demo.pdf" panel
-  shipoutSvg "review/quickstart_2d_demo.svg" panel
+  shipoutSvg "review/quickstart_2d_demo.svg" defaultSvgSpec panel
 ```
 
 Here are the module header and entry points from the same file. The geometry helpers and `buildDemo` go between them. Cabal calls `main`. The exported `renderPreview` also gives `ghcid --test=renderPreview` an entry point for live reloading.
@@ -479,7 +479,7 @@ buildDemo specs = do
   panels <- mapM (\(cam, p, cols) -> renderChmutovPanel cam p cols) specs
   let page = hcatSep 36.0 panels
   pdf "review/chmutov_surface_demo.pdf" page
-  shipoutSvg "review/chmutov_surface_demo.svg" page
+  shipoutSvg "review/chmutov_surface_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

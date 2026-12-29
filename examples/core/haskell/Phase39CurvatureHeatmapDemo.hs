@@ -325,7 +325,7 @@ buildDemo = do
         , hcat [p3, strutX 10.0, p4]
         ]
   void (shipoutPdf "review/phase39_curvature_heatmap_demo.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/phase39_curvature_heatmap_demo.svg" page
+  shipoutSvg "review/phase39_curvature_heatmap_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

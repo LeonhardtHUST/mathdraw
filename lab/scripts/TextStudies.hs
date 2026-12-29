@@ -22,7 +22,7 @@ main = do
                 ]
   resProof <- C.runMathDraw socket $ C.withScope C.ReleaseAll $ do
     box <- PositionedProof.figure
-    C.shipoutSvg (dir ++ "/positioned.svg") box
+    C.shipoutSvg (dir ++ "/positioned.svg") C.defaultSvgSpec box
     _ <- C.shipoutPdf (dir ++ "/positioned-outlines.pdf") (C.PdfSpec C.PdfOutlines Nothing) box
     C.shipoutPdf (dir ++ "/positioned.pdf") (C.PdfSpec C.PdfRequireEmbedded Nothing) box
   either (die . show) (writeFile (dir ++ "/positioned.txt") . show) resProof
@@ -32,6 +32,6 @@ main = do
     res <- C.runMathDraw socket $ C.withScope C.ReleaseAll $ do
       (box,measurement) <- study
       report <- C.shipoutPdf (path ++ ".pdf") (C.PdfSpec C.PdfRequireEmbedded Nothing) box
-      C.shipoutSvg (path ++ ".svg") box
+      C.shipoutSvg (path ++ ".svg") C.defaultSvgSpec box
       pure (measurement,report)
     either (die . show) (writeFile (path ++ ".txt") . show) res

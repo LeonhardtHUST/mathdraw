@@ -40,8 +40,8 @@ fn mathdraw_cli_wrap_html_publishes_self_contained_html() {
             dash_offset_pt: 0.0,
         };
         let mut scene = RenderedScene2D::empty((80.0, 60.0));
-        scene.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
-        scene.overlays_2d.push(Overlay2DLayer::from_nodes(vec![OverlayNode::Path(item)]));
+        scene.set_background(ColorRgba::rgb(1.0, 1.0, 1.0));
+        scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::Path(item)]));
         let vp = ViewportPanel { offset_x_pt: 0.0, offset_y_pt: 0.0, scene: &scene };
         let page =
             ResolvedPage { width_pt: 80.0, height_pt: 60.0, background: ColorRgba::rgb(1.0, 1.0, 1.0), panels: &[vp] };

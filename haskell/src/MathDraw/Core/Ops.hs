@@ -53,8 +53,8 @@ import MathDraw.Core.Encode
 import MathDraw.Core.Layout (Viewport (..))
 import MathDraw.Core.Session (rpcDraw)
 import MathDraw.Core.Types
-import MathDraw.Core.Wire (decodeBranches, decodePoint2, decodePoint3, decodePointList, decodeSingularities, decodeSsiBackend, decodeSsiCompleteness, expectArr)
-import MathDraw.Wire.MsgPack (MpVal (..), expectDouble, expectMap, expectUInt, lookupKey)
+import MathDraw.Core.Wire (decodeBranches, decodeProfileRegion, decodePoint3, decodePointList, decodeSingularities, decodeSsiBackend, decodeSsiCompleteness, expectArr)
+import MathDraw.Wire.MsgPack (MpVal (..), expectDouble, expectUInt, lookupKey)
 
 parseMeshHandle :: [(String, MpVal)] -> Either String Mesh3D
 parseMeshHandle kvs = fmap Mesh3D (lookupKey "handle" kvs >>= expectUInt)
@@ -254,15 +254,6 @@ regionBool op (Region2 ha) (Region2 hb) =
         , ("b", MpUInt hb)
         ]
   in rpcDraw req parseRegionHandle
-
-decodeProfileRegion :: MpVal -> Either String ProfileRegion
-decodeProfileRegion val = do
-  kvs <- expectMap val
-  rawOuter <- lookupKey "outer" kvs >>= expectArr
-  outer <- mapM decodePoint2 rawOuter
-  rawHoles <- lookupKey "holes" kvs >>= expectArr
-  holes <- mapM (\hv -> expectArr hv >>= mapM decodePoint2) rawHoles
-  Right (ProfileRegion outer holes)
 
 regionComponents :: Region2 -> Draw [ProfileRegion]
 regionComponents (Region2 h) =

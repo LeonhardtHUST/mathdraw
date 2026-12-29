@@ -1,14 +1,10 @@
-//! High-precision, renderer-agnostic 2D display event lowering for `RenderedScene2D`.
-//!
-//! Preserves the exact draw order, clipping, transparency grouping, cubic Bezier silhouettes,
-//! dashed stroke phases, hairline semantics, overlays, and text outlines of the SVG reference
-//! backend (`crate::svg`), without modifying existing static PDF or SVG exporters.
+//! Lower ordered panel ink to a page-space display sink.
 
 use mathdraw_core::clip_contour::ClipContour2D;
-use mathdraw_core::scene::{ProjectedMesh2D, ProjectedPoly2D, ProjectedTri2D};
+use mathdraw_core::scene::{ProjectedPoly2D, ProjectedTri2D};
 use mathdraw_core::{
-    flatten_cmd_to_pdf_ops, ColorRgba, FillRule, Ink, LineCap, LineJoin, Overlay2DLayer, OverlayNode, Paint, PathCmd,
-    ProjectedRaster2D, StampContent, StrokeStyle, TransparencyMode, VectorShape2D,
+    flatten_cmd_to_pdf_ops, ColorRgba, FillRule, Ink, LineCap, LineJoin, Paint, PathCmd, ProjectedRaster2D,
+    StampContent, StrokeStyle, VectorShape2D,
 };
 
 use crate::ViewportPanel;
@@ -314,159 +310,30 @@ fn lower_panel<S: DisplaySink>(panel: &ViewportPanel<'_>, page_h: f64, sink: &mu
     let y_top = page_h - (xf.oy + vp_h);
     let vp_rect = rect_path(xf.ox, y_top, vp_w, vp_h);
 
-    // 1. Panel background & border (outside viewport clip, matching svg/mod.rs::panel_background)
-    if let Some(bg) = panel.scene.background {
-        sink.path_fill(DisplayFillRule::NonZero, bg, &vp_rect)?;
-    }
-    let border_w = panel.scene.tuning.panel_border_width_pt;
-    if border_w > 0.0 {
-        let border_style = DisplayStroke {
-            color: ColorRgba { r: 214.0 / 255.0, g: 219.0 / 255.0, b: 227.0 / 255.0, a: 1.0 },
-            width_pt: border_w,
-            hairline: false,
-            line_cap: LineCap::Butt,
-            line_join: LineJoin::Miter,
-            miter_limit: 4.0,
-            dash_pt: Vec::new(),
-        };
-        sink.path_stroke(&border_style, 0.0, &vp_rect)?;
-    }
-
-    // 2. Panel viewport clip
-    sink.push_clip(DisplayFillRule::NonZero, &vp_rect)?;
-
-    // 3. Interleaved meshes & paint slots
-    for (mi, mesh) in panel.scene.meshes.iter().enumerate() {
-        lower_panel_mesh(panel, mi, mesh, xf, sink)?;
-    }
-
-    // 4. Final foreground paint slot, 3D labels, and 2D overlay layers
-    lower_paint_slot(panel, xf, panel.scene.meshes.len() * 2, sink)?;
-    lower_wrapped_polys(&panel.scene.labels, true, xf, sink)?;
-    for layer in &panel.scene.overlays_2d {
-        lower_overlay_layer(layer, xf, sink)?;
-    }
-
-    sink.pop_clip()?;
-    Ok(())
-}
-
-fn lower_panel_mesh<S: DisplaySink>(
-    panel: &ViewportPanel<'_>,
-    mi: usize,
-    mesh: &ProjectedMesh2D,
-    xf: PanelTransform,
-    sink: &mut S,
-) -> Result<(), S::Error> {
-    let whole_obj =
-        mesh.material.transparency == TransparencyMode::WholeObjectGroup && mesh.material.base_color.a < 1.0;
-
-    lower_paint_slot(panel, xf, 2 * mi, sink)?;
-
-    if !whole_obj {
-        let per_sheet = mesh.material.transparency == TransparencyMode::PerSheetGroup;
-        lower_sheet_tris(
-            &mesh.back_tris,
-            &mesh.back_clip_contours,
-            mesh.material.base_color.a,
-            per_sheet,
-            mesh.material.mesh_edge.as_ref(),
-            &mesh.back_mesh_edges,
-            xf,
-            sink,
-        )?;
-    }
-
-    lower_paint_slot(panel, xf, 2 * mi + 1, sink)?;
-
-    if whole_obj {
-        sink.push_group(mesh.material.base_color.a)?;
-        lower_sheet_tris(
-            &mesh.back_tris,
-            &mesh.back_clip_contours,
-            1.0,
-            false,
-            mesh.material.mesh_edge.as_ref(),
-            &mesh.back_mesh_edges,
-            xf,
-            sink,
-        )?;
-        lower_sheet_tris(
-            &mesh.front_tris,
-            &mesh.front_clip_contours,
-            1.0,
-            false,
-            mesh.material.mesh_edge.as_ref(),
-            &mesh.front_mesh_edges,
-            xf,
-            sink,
-        )?;
-        sink.pop_group()?;
-    } else {
-        let per_sheet = mesh.material.transparency == TransparencyMode::PerSheetGroup;
-        lower_sheet_tris(
-            &mesh.front_tris,
-            &mesh.front_clip_contours,
-            mesh.material.base_color.a,
-            per_sheet,
-            mesh.material.mesh_edge.as_ref(),
-            &mesh.front_mesh_edges,
-            xf,
-            sink,
-        )?;
-    }
-
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn lower_sheet_tris<S: DisplaySink>(
-    tris: &[ProjectedTri2D],
-    clip_contours: &[ClipContour2D],
-    alpha: f32,
-    per_sheet: bool,
-    mesh_edge: Option<&mathdraw_core::MeshEdge>,
-    edges: &[mathdraw_core::scene::ProjectedEdge2D],
-    xf: PanelTransform,
-    sink: &mut S,
-) -> Result<(), S::Error> {
-    if tris.is_empty() {
-        return Ok(());
-    }
-    // A sheet already fills its own projected domain. Only boundary
-    // strokes can paint outside it. Explicit overlay clips are separate.
-    let edge_ink = mesh_edge.filter(|_| !edges.is_empty());
-    let has_clip = edge_ink.is_some() && !clip_contours.is_empty();
-    let grouped = per_sheet && alpha < 1.0;
-
-    if has_clip {
-        sink.push_clip(DisplayFillRule::EvenOdd, &clip_contours_to_path(clip_contours, xf))?;
-    }
-    if grouped {
-        sink.push_group(alpha)?;
-    }
-
-    let tri_alpha = if grouped { 1.0 } else { alpha };
-    let mut batch = Vec::with_capacity(tris.len());
-    for tri in tris {
-        batch.push(DisplayTri {
-            p: [xf.pt(tri.p[0].x, tri.p[0].y), xf.pt(tri.p[1].x, tri.p[1].y), xf.pt(tri.p[2].x, tri.p[2].y)],
-            colors: tri.vertex_colors.map(|color| ColorRgba { a: tri_alpha, ..color }),
-        });
-    }
-    sink.tri_batch(&batch)?;
-
-    if let Some(edge) = edge_ink {
-        let st = DisplayStroke::from_style(edge.style());
-        let lines: Vec<Vec<[f64; 2]>> = edges.iter().map(|e| vec![xf.pt(e.a.x, e.a.y), xf.pt(e.b.x, e.b.y)]).collect();
-        sink.polyline_batch(&st, 0.0, &lines)?;
-    }
-
-    if grouped {
-        sink.pop_group()?;
-    }
-    if has_clip {
+    for layer in &panel.scene.layers {
+        lower_items(&layer.surround, None, xf, sink)?;
+        sink.push_clip(DisplayFillRule::NonZero, &vp_rect)?;
+        lower_items(&layer.paint, None, xf, sink)?;
         sink.pop_clip()?;
+    }
+    Ok(())
+}
+
+fn lower_triangles<S: DisplaySink>(
+    tris: &[ProjectedTri2D],
+    alpha: Option<f32>,
+    xf: PanelTransform,
+    sink: &mut S,
+) -> Result<(), S::Error> {
+    let batch: Vec<_> = tris
+        .iter()
+        .map(|tri| DisplayTri {
+            p: tri.p.map(|p| xf.pt(p.x, p.y)),
+            colors: tri.vertex_colors.map(|color| ColorRgba { a: alpha.unwrap_or(color.a), ..color }),
+        })
+        .collect();
+    if !batch.is_empty() {
+        sink.tri_batch(&batch)?;
     }
     Ok(())
 }
@@ -494,55 +361,6 @@ fn lower_chained_beziers<S: DisplaySink>(
     if !cmds.is_empty() {
         let st = DisplayStroke::from_style(style);
         sink.path_stroke(&st, 0.0, &cmds)?;
-    }
-    Ok(())
-}
-
-fn lower_paint_slot<S: DisplaySink>(
-    panel: &ViewportPanel<'_>,
-    xf: PanelTransform,
-    slot: usize,
-    sink: &mut S,
-) -> Result<(), S::Error> {
-    lower_paint_layers(panel, xf, panel.scene.paint_at(slot), sink)
-}
-
-fn lower_paint_layers<S: DisplaySink>(
-    panel: &ViewportPanel<'_>,
-    xf: PanelTransform,
-    layers: &[Paint],
-    sink: &mut S,
-) -> Result<(), S::Error> {
-    let scene = panel.scene;
-    for layer in layers {
-        let grouped = layer.opacity < 1.0;
-        if grouped {
-            sink.push_group(layer.opacity)?;
-        }
-        match &layer.ink {
-            Ink::Polys(range) => {
-                let ps = &scene.wrapped_polys[range.clone()];
-                if !ps.is_empty() {
-                    lower_wrapped_polys(ps, ps[0].front_facing, xf, sink)?;
-                }
-            }
-            Ink::Raster(i) => {
-                lower_wrapped_raster(&scene.wrapped_rasters[*i], xf, sink)?;
-            }
-            Ink::Group(children) => {
-                lower_paint_layers(panel, xf, children, sink)?;
-            }
-            Ink::Outline(i) => {
-                let outline = &scene.outlines[*i];
-                lower_chained_beziers(&outline.paths, &outline.stroke, xf, sink)?;
-            }
-            Ink::Curve(i) => {
-                lower_curve(&scene.curves[*i], xf, sink)?;
-            }
-        }
-        if grouped {
-            sink.pop_group()?;
-        }
     }
     Ok(())
 }
@@ -658,84 +476,83 @@ fn map_fill_rule(rule: FillRule) -> DisplayFillRule {
     }
 }
 
-fn lower_overlay_layer<S: DisplaySink>(
-    layer: &Overlay2DLayer,
+fn lower_items<S: DisplaySink>(
+    items: &[Paint],
+    clip: Option<&[DisplayPathCmd]>,
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    // Distinguish None (no clip) vs Some([]) (empty clip -> skip entire layer)
-    if layer.clip_cmds.as_deref().is_some_and(|c| c.is_empty()) || layer.opacity <= 0.0 {
-        return Ok(());
-    }
-    let grouped = layer.opacity < 1.0;
-    if grouped {
-        sink.push_group(layer.opacity)?;
-    }
-    let clip_path = layer.clip_cmds.as_deref().map(|cmds| path_cmds_flipped(cmds, xf));
-    let has_clip = clip_path.as_ref().is_some_and(|p| !p.is_empty());
-    if let Some(ref cp) = clip_path {
-        if !cp.is_empty() {
-            sink.push_clip(map_fill_rule(layer.clip_rule), cp)?;
+    for p in items.iter().filter(|p| p.visible()) {
+        if p.opacity < 1. {
+            sink.push_group(p.opacity)?;
         }
-    }
-
-    for node in &layer.nodes {
-        lower_overlay_node(node, clip_path.as_deref(), xf, sink)?;
-    }
-
-    if has_clip {
-        sink.pop_clip()?;
-    }
-    if grouped {
-        sink.pop_group()?;
+        lower_ink(&p.ink, clip, xf, sink)?;
+        if p.opacity < 1. {
+            sink.pop_group()?;
+        }
     }
     Ok(())
 }
 
-fn lower_overlay_node<S: DisplaySink>(
-    node: &OverlayNode,
+fn lower_ink<S: DisplaySink>(
+    node: &Ink,
     clip_path: Option<&[DisplayPathCmd]>,
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
     match node {
-        OverlayNode::Path(item) => {
-            if item.cmds.is_empty() {
-                return Ok(());
+        Ink::Group(group) => {
+            let clip = group.clip.as_deref().map(|path| path_cmds_flipped(path, xf));
+            if let Some(cmds) = &clip {
+                sink.push_clip(map_fill_rule(group.rule), cmds)?;
             }
-            let cmds = path_cmds_flipped(&item.cmds, xf);
-            if cmds.is_empty() {
-                return Ok(());
-            }
-            if let Some(fill) = item.fill {
-                sink.path_fill(map_fill_rule(item.fill_rule), fill, &cmds)?;
-            }
-            if let Some(ref stroke) = item.stroke {
-                let st = DisplayStroke::from_style(stroke);
-                sink.path_stroke(&st, item.dash_offset_pt, &cmds)?;
+            lower_items(&group.items, clip.as_deref(), xf, sink)?;
+            if clip.is_some() {
+                sink.pop_clip()?;
             }
             Ok(())
         }
-        OverlayNode::Stamp(stamp) => match &stamp.content {
+        Ink::Surface(sheet) => lower_triangles(sheet.triangles(), Some(sheet.alpha()), xf, sink),
+        Ink::Edges(sheet) => {
+            let Some(edge) = &sheet.mesh.material.mesh_edge else { return Ok(()) };
+            let lines: Vec<_> = sheet.edges().iter().map(|e| vec![xf.pt(e.a.x, e.a.y), xf.pt(e.b.x, e.b.y)]).collect();
+            sink.polyline_batch(&DisplayStroke::from_style(edge.style()), 0., &lines)
+        }
+        Ink::Polys(ps) => lower_wrapped_polys(ps, ps[0].front_facing, xf, sink),
+        Ink::Raster(r) => lower_wrapped_raster(r, xf, sink),
+        Ink::Curve(c) => lower_curve(c, xf, sink),
+        Ink::Outline(o) => lower_chained_beziers(&o.paths, &o.stroke, xf, sink),
+        Ink::Triangles(tris) => lower_triangles(tris, None, xf, sink),
+        Ink::Path(item) => lower_path(item, xf, sink),
+        Ink::Bands(bands) => bands.iter().try_for_each(|b| lower_path(&b.path, xf, sink)),
+        Ink::Stamp(stamp) => match &stamp.content {
             StampContent::Vector(shapes) => lower_vector_shapes(stamp.rect, shapes, xf, sink),
             StampContent::Text(text) => lower_text_asset(stamp.rect, text, xf, sink),
             StampContent::Raster(r) => lower_overlay_raster(stamp.rect, r, clip_path, xf, sink),
         },
-        OverlayNode::TriBatch(tris) => {
-            if tris.is_empty() {
-                return Ok(());
-            }
-            let batch: Vec<DisplayTri> = tris
-                .iter()
-                .map(|tri| DisplayTri {
-                    p: [xf.pt(tri.p[0].x, tri.p[0].y), xf.pt(tri.p[1].x, tri.p[1].y), xf.pt(tri.p[2].x, tri.p[2].y)],
-                    colors: tri.vertex_colors,
-                })
-                .collect();
-            sink.tri_batch(&batch)
-        }
-        OverlayNode::Group(child) => lower_overlay_layer(child, xf, sink),
     }
+}
+
+fn lower_path<S: DisplaySink>(
+    item: &mathdraw_core::Path2DItem,
+    xf: PanelTransform,
+    sink: &mut S,
+) -> Result<(), S::Error> {
+    if item.cmds.is_empty() {
+        return Ok(());
+    }
+    let cmds = path_cmds_flipped(&item.cmds, xf);
+    if cmds.is_empty() {
+        return Ok(());
+    }
+    if let Some(fill) = item.fill {
+        sink.path_fill(map_fill_rule(item.fill_rule), fill, &cmds)?;
+    }
+    if let Some(ref stroke) = item.stroke {
+        let st = DisplayStroke::from_style(stroke);
+        sink.path_stroke(&st, item.dash_offset_pt, &cmds)?;
+    }
+    Ok(())
 }
 
 fn lower_overlay_raster<S: DisplaySink>(
@@ -823,7 +640,3 @@ fn lower_vector_shapes<S: DisplaySink>(
     }
     Ok(())
 }
-
-// Keep reference to ProjectedMesh2D import clean.
-#[allow(dead_code)]
-fn _mesh_marker(_: &ProjectedMesh2D) {}

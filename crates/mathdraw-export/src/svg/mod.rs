@@ -1,6 +1,8 @@
 mod mesh;
 mod overlay;
 mod path;
+mod precision;
+pub use precision::SvgSpec;
 
 use mathdraw_core::RenderError;
 use path::{Path, Paths, MESH_GRID, PATH_GRID};
@@ -13,8 +15,8 @@ use mathdraw_core::ProjectedRaster2D;
 use std::fmt::Write as FmtWrite;
 
 use mathdraw_core::clip_contour::ClipContour2D;
-use mathdraw_core::scene::{ProjectedMesh2D, ProjectedPoly2D, ProjectedTri2D};
-use mathdraw_core::{ColorRgba, StrokeStyle, TransparencyMode};
+use mathdraw_core::scene::ProjectedPoly2D;
+use mathdraw_core::{ColorRgba, Ink, StrokeStyle};
 
 use crate::ViewportPanel;
 
@@ -185,12 +187,11 @@ fn curve_attrs(style: &StrokeStyle, offset: f64) -> String {
 fn emit_svg_curve(
     out: &mut String,
     paths: &mut Paths,
-    idx: usize,
-    panel: &ViewportPanel<'_>,
+    idx: &str,
     vp: SvgViewport,
     ci: usize,
+    curve: &mathdraw_core::ProjectedCurve2D,
 ) {
-    let curve = &panel.scene.curves[ci];
     let style = &curve.visible_stroke;
     let clipped = !curve.visible_clip.is_empty();
     if clipped {
@@ -214,7 +215,7 @@ fn emit_svg_curve(
     }
 }
 
-fn raster_source(rasters: &[ProjectedRaster2D], index: usize) -> usize {
+fn raster_source(rasters: &[&ProjectedRaster2D], index: usize) -> usize {
     let wr = &rasters[index];
     rasters[..index]
         .iter()
@@ -226,7 +227,7 @@ fn raster_source(rasters: &[ProjectedRaster2D], index: usize) -> usize {
         .unwrap_or(index)
 }
 
-fn define_raster(out: &mut String, panel_idx: usize, rasters: &[ProjectedRaster2D], index: usize) {
+fn define_raster(out: &mut String, panel_idx: usize, rasters: &[&ProjectedRaster2D], index: usize) {
     let wr = &rasters[index];
     let first = raster_source(rasters, index);
     let id = format!("img_{panel_idx}_{first}");
@@ -256,7 +257,7 @@ fn define_image(out: &mut String, wr: &ProjectedRaster2D, id: &str) {
 fn emit_svg_wrapped_rasters(
     out: &mut String,
     panel_idx: usize,
-    rasters: &[ProjectedRaster2D],
+    rasters: &[&ProjectedRaster2D],
     index: usize,
     vp: SvgViewport,
 ) {
@@ -279,189 +280,36 @@ fn emit_svg_wrapped_rasters(
     );
 }
 
-fn panel_border(out: &mut String, panel: &ViewportPanel<'_>, page_h_pt: f32) {
-    let (ox, oy) = (panel.offset_x_pt, panel.offset_y_pt);
-    let vp_w = panel.scene.viewport_pt.0 as f32;
-    let vp_h = panel.scene.viewport_pt.1 as f32;
-    let y_top = page_h_pt - (oy + vp_h);
-
-    let border_w = panel.scene.tuning.panel_border_width_pt;
-    if border_w > 0.0 {
-        let _ = writeln!(
-            out,
-            "<rect x=\"{:.4}\" y=\"{:.4}\" width=\"{:.4}\" height=\"{:.4}\" fill=\"none\" stroke=\"#d6dbe3\" stroke-width=\"{:.3}\"/>",
-            ox, y_top, vp_w, vp_h, border_w
-        );
-    }
-}
-fn paint_layers(
-    out: &mut String,
-    idx: usize,
-    panel: &ViewportPanel<'_>,
-    vp: SvgViewport,
-    layers: &[mathdraw_core::Paint],
-) {
-    use mathdraw_core::Ink;
-    let scene = panel.scene;
-    let mut paths = Paths::default();
-    for layer in layers {
-        if layer.opacity < 1. || !matches!(layer.ink, Ink::Curve(_) | Ink::Outline(_)) {
-            paths.flush(out);
-        }
-        if layer.opacity < 1. {
-            let _ = writeln!(out, r#"<g opacity="{}">"#, layer.opacity);
-        }
-        match &layer.ink {
-            Ink::Polys(r) => {
-                let ps = &scene.wrapped_polys[r.clone()];
-                emit_svg_wrapped_polys(out, ps, ps[0].front_facing, vp, scene.tuning.anti_seam_bevel_pt);
-            }
-            Ink::Raster(i) => emit_svg_wrapped_rasters(out, idx, &scene.wrapped_rasters, *i, vp),
-            Ink::Group(children) => paint_layers(out, idx, panel, vp, children),
-            Ink::Outline(i) => {
-                let outline = &scene.outlines[*i];
-                emit_svg_chained_beziers(out, &mut paths, &outline.paths, &outline.stroke, vp);
-            }
-            Ink::Curve(i) => emit_svg_curve(out, &mut paths, idx, panel, vp, *i),
-        }
-        if layer.opacity < 1. {
-            paths.flush(out);
-            out.push_str("</g>");
-        }
-    }
-    paths.flush(out);
-}
-
-fn panel_background(out: &mut String, idx: usize, panel: &ViewportPanel<'_>, page_h_pt: f32) {
-    let ox = panel.offset_x_pt;
-    let oy = panel.offset_y_pt;
-    if let Some(bg) = panel.scene.background {
-        let (w, h) = panel.scene.viewport_pt;
-        let _ = writeln!(
-            out,
-            r#"<rect x="{ox}" y="{}" width="{w}" height="{h}" fill="{}" fill-opacity="{}"/>"#,
-            page_h_pt - oy - h as f32,
-            fmt_rgb(bg),
-            bg.a
-        );
-    }
-    panel_border(out, panel, page_h_pt);
-    for i in 0..panel.scene.wrapped_rasters.len() {
-        define_raster(out, idx, &panel.scene.wrapped_rasters, i);
-    }
-}
-
-struct Sheet<'a> {
-    faces: &'a [ProjectedTri2D],
-    clips: &'a [ClipContour2D],
-    edges: &'a [mathdraw_core::scene::ProjectedEdge2D],
-}
-
-impl<'a> Sheet<'a> {
-    fn sides(mesh: &'a ProjectedMesh2D) -> [Self; 2] {
-        [
-            Self { faces: &mesh.back_tris, clips: &mesh.back_clip_contours, edges: &mesh.back_mesh_edges },
-            Self { faces: &mesh.front_tris, clips: &mesh.front_clip_contours, edges: &mesh.front_mesh_edges },
-        ]
-    }
-}
-
-struct Panel<'b> {
-    out: &'b mut String,
-    vp: SvgViewport,
-    fills: mesh::Batch,
-}
-
-impl Panel<'_> {
-    fn flush(&mut self) -> Result<(), RenderError> {
-        self.fills.flush(self.out, false)
-    }
-
-    fn side(&mut self, side: Sheet<'_>, mesh: &ProjectedMesh2D, id: &str) -> Result<(), RenderError> {
-        let material = &mesh.material;
-        let alpha = material.base_color.a;
-        let grouped = material.transparency == TransparencyMode::PerSheetGroup && alpha < 1.;
-        let strokes = material.mesh_edge.as_ref();
-        let has_edges = strokes.is_some() && !side.edges.is_empty();
-        if side.faces.is_empty() && !has_edges {
-            return Ok(());
-        }
-        let mut clip = false;
-        if grouped {
-            self.flush()?;
-            clip = emit_svg_clip_contours(self.out, id, side.clips, self.vp);
-            let _ = write!(self.out, r#"<g opacity="{alpha}""#);
-            if clip {
-                let _ = write!(self.out, r#" clip-path="url(#{id})""#);
-            }
-            self.out.push('>');
-        }
-        let a = if material.transparency == TransparencyMode::PerFacet { alpha } else { 1. };
-        self.fills.push(self.out, side.faces, a)?;
-        if grouped || has_edges {
-            self.fills.flush(self.out, clip)?;
-        }
-        emit_svg_mesh_edges(self.out, strokes, side.edges, self.vp);
-        if grouped {
-            self.out.push_str("</g>\n");
-        }
-        Ok(())
-    }
-
-    fn paint(&mut self, idx: usize, panel: &ViewportPanel<'_>, slot: usize) -> Result<(), RenderError> {
-        let layers = panel.scene.paint_at(slot);
-        if !layers.is_empty() {
-            self.flush()?;
-            paint_layers(self.out, idx, panel, self.vp, layers);
-        }
-        Ok(())
-    }
-}
-
 fn emit_svg_panel(
     out: &mut String,
     idx: usize,
     panel: &ViewportPanel<'_>,
     page_h: f32,
     glyphs: &mut overlay::Glyphs,
+    spec: SvgSpec,
 ) -> Result<(), RenderError> {
-    panel_background(out, idx, panel, page_h);
-    let scene = panel.scene;
-    let bevel = scene.tuning.anti_seam_bevel_pt.max(0.);
-    let vp = SvgViewport {
-        ox: panel.offset_x_pt,
-        oy: panel.offset_y_pt,
-        page_h,
-        budget: scene.tuning.max_visibility_memory_bytes,
-    };
-    let _ = writeln!(out, r#"<g clip-path="url(#vp_{idx})">"#);
-    let mut drawing = Panel { out, vp, fills: mesh::Batch::new(vp, bevel, format!("m{idx}")) };
-    for (mi, mesh) in scene.meshes.iter().enumerate() {
-        let [back, front] = Sheet::sides(mesh);
-        let whole = mesh.material.transparency == TransparencyMode::WholeObjectGroup && mesh.material.base_color.a < 1.;
-        drawing.paint(idx, panel, 2 * mi)?;
-        if whole {
-            drawing.paint(idx, panel, 2 * mi + 1)?;
-            drawing.flush()?;
-            let _ = writeln!(drawing.out, r#"<g opacity="{}">"#, mesh.material.base_color.a);
-        }
-        drawing.side(back, mesh, &format!("mc_{idx}_{mi}_b"))?;
-        if !whole {
-            drawing.paint(idx, panel, 2 * mi + 1)?;
-        }
-        drawing.side(front, mesh, &format!("mc_{idx}_{mi}_f"))?;
-        if whole {
-            drawing.flush()?;
-            drawing.out.push_str("</g>\n");
-        }
+    let rasters: Vec<_> = panel
+        .scene
+        .leaves()
+        .filter_map(|p| match &p.ink {
+            Ink::Raster(r) => Some(r.as_ref()),
+            _ => None,
+        })
+        .collect();
+    for i in 0..rasters.len() {
+        define_raster(out, idx, &rasters, i);
     }
-    drawing.flush()?;
-    drawing.paint(idx, panel, scene.meshes.len() * 2)?;
-    emit_svg_wrapped_polys(out, &scene.labels, true, vp, bevel);
-    for (li, layer) in scene.overlays_2d.iter().enumerate() {
-        overlay::emit_layer(out, &format!("{idx}_{li}"), layer, vp, glyphs)?;
+    let vp = SvgViewport { ox: panel.offset_x_pt, oy: panel.offset_y_pt, page_h, budget: 0 };
+    let mut drawing = overlay::Drawing { out, vp, bevel: 0., glyphs, panel: idx, rasters, next_raster: 0 };
+    for (i, layer) in panel.scene.layers.iter().enumerate() {
+        drawing.bevel = layer.tuning.anti_seam_bevel_pt.max(0.);
+        drawing.vp.budget = layer.tuning.max_visibility_memory_bytes;
+        let precision = precision::Precision::new(spec, &mut drawing.vp, layer)?;
+        drawing.paint(&format!("f{idx}_{i}"), &layer.surround, None, &precision)?;
+        let _ = writeln!(drawing.out, r#"<g clip-path="url(#vp_{idx})">"#);
+        drawing.paint(&format!("{idx}_{i}"), &layer.paint, None, &precision)?;
+        drawing.out.push_str("</g>\n");
     }
-    out.push_str("</g>\n");
     Ok(())
 }
 
@@ -486,7 +334,12 @@ fn emit_hairline_css(out: &mut String) {
 }
 
 /// Exports physical-pt viewport panels as SVG, with text converted to paths.
-pub fn write_vector_svg(page_w_pt: f32, page_h_pt: f32, panels: &[ViewportPanel<'_>]) -> Result<String, RenderError> {
+pub fn write_vector_svg(
+    page_w_pt: f32,
+    page_h_pt: f32,
+    panels: &[ViewportPanel<'_>],
+    spec: SvgSpec,
+) -> Result<String, RenderError> {
     let mut out = String::with_capacity(16384);
     let _ = writeln!(
         out,
@@ -524,10 +377,10 @@ pub fn write_vector_svg(page_w_pt: f32, page_h_pt: f32, panels: &[ViewportPanel<
             }
             Some(_) => {
                 let _ = writeln!(out, r#"<g id="panel_{idx}">"#);
-                emit_svg_panel(&mut out, idx, panel, page_h_pt, &mut glyphs)?;
+                emit_svg_panel(&mut out, idx, panel, page_h_pt, &mut glyphs, spec)?;
                 out.push_str("</g>\n");
             }
-            None => emit_svg_panel(&mut out, idx, panel, page_h_pt, &mut glyphs)?,
+            None => emit_svg_panel(&mut out, idx, panel, page_h_pt, &mut glyphs, spec)?,
         }
     }
     emit_hairline_css(&mut out);

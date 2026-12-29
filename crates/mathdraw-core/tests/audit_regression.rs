@@ -103,7 +103,7 @@ fn mesh_uv_concave_lightcut_sweep_and_panics() {
     let unwrapped =
         unwrap_items(cut1.negative.primary_chart().unwrap(), &[UVItem::Curve(removed_curve)], (200.0, 200.0), None)
             .unwrap();
-    assert_eq!(unwrapped.curves.len(), 0);
+    assert_eq!(unwrapped.curves().count(), 0);
 
     // 5. Forced-closed sweep of 4 distinct square corners must keep all 4 rings & 0 seam gap
     let spine = [P::ZERO, P::X, P::X + P::Y, P::Y];
@@ -192,5 +192,9 @@ fn ssi_bbox_clamp_and_interior_wrapped_occlusion() {
         tuning: TuningSpec::default(),
     };
     let r = scene.render_2d((200.0, 200.0)).unwrap();
-    assert!(r.wrapped_polys[0].contours.len() >= 2, "expected exterior + hole, got {:?}", r.wrapped_polys[0].contours);
+    assert!(
+        r.polygons().next().unwrap().contours.len() >= 2,
+        "expected exterior + hole, got {:?}",
+        r.polygons().next().unwrap().contours
+    );
 }

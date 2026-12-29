@@ -13,9 +13,10 @@ import qualified MathDraw.Lab.Internal.LabelPlacer as LP
 import MathDraw.Lab.Internal.Diagnostic
 import MathDraw.Lab.Internal.Mat4
 import MathDraw.Lab.Internal.Plot2D
-import MathDraw.Lab.Runner (daemonSocketFromEnv, defaultMdvaSpec, exportAnimMdva, exportAnimMdvaPar, exportFigure)
+import MathDraw.Lab.Runner (daemonSocketFromEnv, defaultMdvaSpec, exportAnimMdva, exportAnimMdvaPar, exportFigure, wrapMdvaHtml)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.Exit (exitFailure)
+import System.Environment (lookupEnv)
 import System.IO (hClose, hPutStrLn, openTempFile, stderr)
 
 assertEq :: (Eq a, Show a) => String -> a -> a -> IO ()
@@ -127,6 +128,7 @@ runLiveDaemonTests sock = do
   bracket reserve removeDirectoryRecursive $ \dir -> do
     runScopeTests sock dir
     runRigTests sock dir
+    runInkTests sock dir
     runMeshAndFrameTests sock dir
     runFieldTests sock
 
@@ -227,6 +229,69 @@ runRigTests sock dir = do
     Right _ -> hPutStrLn stderr "  [FAIL] mid-stream abort unexpectedly succeeded" >> exitFailure
 
 
+-- A linear field with a hole, a dark island and a separate white patch.
+-- The orthographic camera maps one world unit to one physical point.
+inkFixture :: C.Draw C.Box2D
+inkFixture = do
+  let rect x y u v = [(x,y),(u,y),(u,v),(x,v)]
+      strips = [rect 8 32 14 96, rect 14 32 24 56, rect 14 76 24 96, rect 24 32 88 96,
+                rect 104 40 120 88, rect 132 40 152 88]
+      pts = concat strips
+      vertices = [(x-80,y-56,0) | (x,y) <- pts]
+      faces = [[i,i+1,i+2,i+3] | i <- [0,4 .. length pts - 4]]
+      gray x | x >= 132 = 1
+             | x >= 104 = 0
+             | otherwise = (x-8)/80
+      palette = [(g,g,g) | (x,_) <- pts, let g = gray x]
+      material = (matteMaterial (rgba 1 1 1 0.5)) {C.matSpecular=0, C.matTransparency=C.WholeObjectGroup}
+      camera = C.CameraSpec (0,0,6) (0,0,0) 35 (Just 56) Nothing Nothing
+      view = C.ViewSpec camera (C.LightingSpec (0,0,1) 1 0) defaultRender Nothing
+      stampSpec = C.TextSpec (C.FontSpec C.BundledFont 0 []) (C.ShapingSpec [] Nothing Nothing Nothing) 12
+      pen = dashedStroke (rgb 0.05 0.22 0.8) 1.4 [8,4]
+      line = C.Path2DItem [C.MoveTo (6,14),C.LineTo (48,19),C.LineTo (105,14)] Nothing C.FillNonZero (Just pen)
+      layer stamp = C.Overlay2DLayer Nothing C.FillNonZero 1 [C.OverlayPath line, C.OverlayStamp stamp]
+  grid <- C.meshPolyhedron vertices faces >>= C.meshUpdateVertices vertices (Just palette)
+  asset <- C.shapeText stampSpec "Ink" >>= C.assetGlyphRun inkBlack
+  let (w,h) = C.assetSizePt asset
+      stamp = C.StampedAsset2D 124 9 w h asset (Just inkBlack)
+      node = C.MeshNode grid matIdentity material (C.SilhouetteSpec Nothing Nothing)
+  C.renderScene view (C.Viewport 160 112) mempty {C.sceneMeshes=[node], C.sceneOverlays2d=[layer stamp]}
+
+inkProgram :: Int -> C.BoxTransform
+inkProgram seed =
+  C.makeBands (C.roles [C.SurfaceRole]) (C.IsoBandSpec 4 1 C.ChannelLuminance 0 (C.RdoProfile 0 0 0))
+  <> C.rewrite (C.formIs C.BandForm) (hatchShadow style)
+  <> C.rewrite (C.allOf [C.roles [C.OverlayRole], C.formIs C.StrokeForm]) (sketchPen style)
+  <> C.rewrite (C.allOf [C.roles [C.SurfaceRole,C.OverlayRole],C.formIs C.StrokeForm]) verify
+  where
+    style = (sketchPencil seed) {skHachureGap=4,skHachureWidth=1.25,skHachureAngle=0,skRoughness=1.2}
+    verify v | C.viewRole v == C.SurfaceRole, C.viewDerived v == [0] = Right C.Keep
+             | C.viewRole v == C.OverlayRole, C.viewDerived v `elem` [[0],[1]],
+               Just p <- C.viewPath v, Just pen <- C.pathStroke p, C.strokeDash pen == [8,4] = Right C.Keep
+             | otherwise = Left (C.DrawError "BAD_INK" (show v))
+
+runInkTests :: FilePath -> FilePath -> IO ()
+runInkTests sock tmp = do
+  out <- lookupEnv "MATHDRAW_LAB_ARTIFACTS"
+  let prefix = maybe tmp (++ "/") out ++ "ink"
+      ext s = prefix ++ "." ++ s
+      spec = (defaultMdvaSpec 10) {C.mdvaGopSize=4, C.mdvaPredictivePaths=True}
+  result <- C.runMathDraw sock $ C.withScope C.ReleaseAll $ do
+    raw <- inkFixture
+    frames <- mapM (\k -> C.transformBox (inkProgram k) raw) [11,12,13,11]
+    let ship (k,box) = C.shipoutSvg (prefix ++ show k ++ ".svg") C.defaultSvgSpec box
+    mapM_ ship (zip [0 :: Int ..] frames)
+    void (C.shipoutPdf (ext "pdf") (C.PdfSpec C.PdfPreferEmbedded Nothing) (head frames))
+    C.shipoutMdva (ext "mdva") spec 4 (\k -> pure (frames !! k))
+  report <- either (fail . show) pure result
+  assertEq "projected ink frame count" 4 (C.animFrameCount report)
+  wrapped <- wrapMdvaHtml (ext "mdva") (ext "html") (Just "Projected ink")
+  assertEq "projected ink standalone HTML" (Right ()) wrapped
+  svgs <- mapM (\k -> BS.readFile (prefix ++ show k ++ ".svg")) [0 :: Int .. 3]
+  assertTrue "stroke seed changes selected ink only and repeats exactly"
+    (head svgs == last svgs && head svgs /= svgs !! 1 && svgs !! 1 /= svgs !! 2)
+
+
 runMeshAndFrameTests :: FilePath -> FilePath -> IO ()
 runMeshAndFrameTests sock dir = do
   -- transformBox (IsoBands + ContourLines) + stackBoxes + 3-backend PDF/SVG/MDVA parity
@@ -234,12 +299,11 @@ runMeshAndFrameTests sock dir = do
       tbSvg = dir ++ "lab_transform_box_test.svg"
       tbMdva = dir ++ "lab_transform_box_test.mdva"
       rdoP = C.RdoProfile 0.5 0.5 0.025
-      isoSpec = C.BoxTransformSpec
-        (C.TriIsoBands (C.IsoBandSpec 12 0.9 (C.ChannelAutoPca 0.95) 1.5 rdoP))
-        (Just rdoP) (Just rdoP) C.RasterKeep
-      clSpec = C.BoxTransformSpec
-        (C.TriContourLines (C.ContourSpec 6 1.0 C.ChannelLuminance (C.StrokeStyle (C.Color 0.1 0.1 0.2 1.0) 0.7 [] C.JoinRound C.CapRound 4.0) Nothing (Just rdoP)))
-        Nothing Nothing C.RasterKeep
+      surfaces = C.roles [C.SurfaceRole]
+      isoSpec = C.makeBands surfaces (C.IsoBandSpec 12 0.9 (C.ChannelAutoPca 0.95) 1.5 rdoP)
+        <> C.simplifyPaths (C.formIs C.StrokeForm) rdoP
+      ink = C.StrokeStyle (C.Color 0.1 0.1 0.2 1.0) 0.7 [] C.JoinRound C.CapRound 4.0
+      clSpec = C.makeContours surfaces (C.ContourSpec 6 1.0 C.ChannelLuminance ink Nothing (Just rdoP))
       mdvaCompact = (defaultMdvaSpec 30) { C.mdvaGopSize = 4, C.mdvaPredictivePaths = True }
   resTb <- C.runMathDraw sock $
     C.withScope C.ReleaseAll $ do
@@ -249,7 +313,7 @@ runMeshAndFrameTests sock dir = do
       clBox  <- C.transformBox clSpec rawBox
       stacked <- C.stackBoxes [isoBox, clBox]
       _ <- C.shipoutPdf tbPdf (C.PdfSpec C.PdfPreferEmbedded Nothing) stacked
-      C.shipoutSvg tbSvg stacked
+      C.shipoutSvg tbSvg C.defaultSvgSpec stacked
       C.shipoutMdva tbMdva mdvaCompact 4 (\_ -> pure stacked)
   case resTb of
     Right rep -> do

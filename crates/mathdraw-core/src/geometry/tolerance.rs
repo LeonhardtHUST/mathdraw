@@ -209,7 +209,7 @@ impl ScreenTolerancePt {
     /// Decimal grids for SVG mesh vertices and precision drawing paths.
     pub const SVG_MESH_GRID_PER_PT: i64 = 100;
     pub const SVG_PATH_GRID_PER_PT: i64 = 10_000;
-    pub(crate) const CONTOUR_SNAP_PT: f64 = 1e-5;
+    pub const CONTOUR_SNAP_PT: f64 = 1e-5;
     pub(crate) const SPIKE_PRUNE_PT: f64 = 1e-4;
     pub(crate) const OVERLAP_AREA_PT2: f64 = 1e-10;
     pub(crate) const SIMPLIFY_KEEP_END_PT: f64 = 1e-3;
@@ -262,8 +262,14 @@ pub mod transform {
     pub const ISO_BOUNDARY_EPS: f64 = 1e-6;
     pub const VIEWPORT_MATCH_EPS: f64 = 1e-4;
     pub const RDO_CHORD_LEN_SQ_MIN: f64 = 1e-12;
-    pub const RDO_TANGENT_LEN_MIN: f64 = 1e-6;
     pub const RDO_FIT_DET_MIN: f64 = 1e-12;
+    pub const RDO_CORNER_COS: f64 = 0.65;
+    pub const RDO_REPARAMETERIZE_RATIO_SQ: f64 = 256.;
+    pub const RDO_COORDINATES_PER_PT: f64 = 2.;
+    pub const RDO_FLATTEN_FRACTION: f64 = 0.25;
+    pub const RDO_REFINEMENTS: usize = 6;
+    pub const RDO_ARC_LENGTH_PT: f64 = 1e-5;
+    pub const ISO_COLOR_KERNEL_MIN: f64 = 0.04;
     /// Maximum spread at a shared corner, relative to the narrowest scalar band.
     pub const ISO_SAMPLE_SPREAD: f64 = 0.5;
     /// Use at most one eighth of a quantization step for each offset.

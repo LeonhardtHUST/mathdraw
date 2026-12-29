@@ -15,7 +15,7 @@ source = "\\frac{x_i^2}{\\sqrt{1+x}}"
 paper :: FilePath -> Figure -> C.Draw C.PdfReport
 paper path action = do
   page <- C.withScope (C.TransferToParent C.boxResources) action
-  C.shipoutSvg (path ++ ".svg") page
+  C.shipoutSvg (path ++ ".svg") C.defaultSvgSpec page
   outlines <- C.shipoutPdf (path ++ "-outlines.pdf") (C.PdfSpec C.PdfOutlines Nothing) page
   unless (null (C.pdfFonts outlines)) (labError "LAB_PDF" "Unexpected outline font")
   C.shipoutPdf (path ++ ".pdf") (C.PdfSpec C.PdfRequireEmbedded Nothing) page

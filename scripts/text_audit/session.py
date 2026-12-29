@@ -10,8 +10,9 @@ import subprocess
 
 import msgpack
 
-CORE_RPC_VERSION = 13
+CORE_RPC_VERSION = 14
 CAS_PROTOCOL_VERSION = 2
+SVG_SPEC = {"mesh_error_pt": 0.0, "color_error": 0}
 
 
 class Session:

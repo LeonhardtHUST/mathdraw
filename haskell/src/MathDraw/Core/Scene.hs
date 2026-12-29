@@ -7,7 +7,6 @@ module MathDraw.Core.Scene
   , measurePreparedFrame
   , preparedMeshNodes
   , renderOverlay
-  , transformBox
   , stackBoxes
   , shipoutPdf
   , shipoutSvg
@@ -144,59 +143,6 @@ renderOverlay (Viewport vw vh) ov = panelRequest
   , ("layer", encOverlay2D ov)
   ]
 
-parseDiagram :: MpVal -> Either String Box2D
-parseDiagram val = do
-  d <- expectMap val
-  kind <- lookupKey "kind" d >>= expectStr
-  case kind of
-    "Panel" -> Panel2D <$> (lookupKey "id" d >>= expectUInt)
-                       <*> (lookupKey "width_pt" d >>= expectDouble)
-                       <*> (lookupKey "height_pt" d >>= expectDouble)
-    "HCat"  -> HCat2D <$> (lookupKey "items" d >>= expectArr >>= mapM parseDiagram)
-    "VCat"  -> VCat2D <$> (lookupKey "items" d >>= expectArr >>= mapM parseDiagram)
-    "StrutX" -> StrutX2D <$> (lookupKey "width_pt" d >>= expectDouble)
-    "StrutY" -> StrutY2D <$> (lookupKey "height_pt" d >>= expectDouble)
-    _ -> Left ("Unexpected diagram kind: " ++ kind)
-
-validateChannel :: ScalarChannel -> Maybe String
-validateChannel (ChannelAutoPca r)
-  | isNaN r || isInfinite r || r < 0 || r > 1 =
-      Just ("invalid AutoPca min_variance_ratio " ++ show r ++ ": must be in [0, 1]")
-validateChannel _ = Nothing
-
-validateBoxTransformSpec :: BoxTransformSpec -> Maybe String
-validateBoxTransformSpec spec = case btTriMode spec of
-  TriKeepRaw -> Nothing
-  TriIsoBands iso
-    | isoBands iso <= 0 ->
-        Just ("TriIsoBands requires bands >= 1 (got " ++ show (isoBands iso) ++ ")")
-    | isoBands iso > 512 ->
-        Just ("TriIsoBands bands " ++ show (isoBands iso) ++ " exceeds max 512")
-    | isNaN (isoGamma iso) || isInfinite (isoGamma iso) || isoGamma iso <= 0 ->
-        Just ("TriIsoBands gamma " ++ show (isoGamma iso) ++ " must be finite and > 0")
-    | isNaN (isoMinAreaPt2 iso) || isInfinite (isoMinAreaPt2 iso) || isoMinAreaPt2 iso < 0 ->
-        Just ("TriIsoBands min_area_pt2 " ++ show (isoMinAreaPt2 iso) ++ " must be finite and >= 0")
-    | otherwise -> validateChannel (isoChannel iso)
-  TriContourLines cl
-    | clLevels cl <= 0 ->
-        Just ("TriContourLines requires levels >= 1 (got " ++ show (clLevels cl) ++ ")")
-    | clLevels cl > 512 ->
-        Just ("TriContourLines levels " ++ show (clLevels cl) ++ " exceeds max 512")
-    | isNaN (clGamma cl) || isInfinite (clGamma cl) || clGamma cl <= 0 ->
-        Just ("TriContourLines gamma " ++ show (clGamma cl) ++ " must be finite and > 0")
-    | otherwise -> validateChannel (clChannel cl)
-
-transformBox :: BoxTransformSpec -> Box2D -> Draw Box2D
-transformBox spec box = case validateBoxTransformSpec spec of
-  Just msg -> drawError (DrawError "INVALID_TRANSFORM_SPEC" msg)
-  Nothing -> rpcDraw req (\kvs -> lookupKey "diagram" kvs >>= parseDiagram)
-  where
-    req = MpMap
-      [ ("op", MpStr "TransformBox")
-      , ("diagram", encBox2D box)
-      , ("spec", encBoxTransformSpec spec)
-      ]
-
 stackBoxes :: [Box2D] -> Draw Box2D
 stackBoxes boxes = panelRequest
   [ ("op", MpStr "StackBoxes")
@@ -244,15 +190,19 @@ shipoutPdf path (PdfSpec mode labels) box = Draw $ \conn -> do
         ]
   unDraw (rpcDraw req parsePdfReport) conn
 
-shipoutSvg :: FilePath -> Box2D -> Draw ()
-shipoutSvg path box = Draw $ \conn -> do
-  absPath <- makeAbsolute path
-  let req = MpMap
-        [ ("op", MpStr "ExportSvg")
-        , ("path", MpStr absPath)
-        , ("diagram", encBox2D box)
-        ]
-  unDraw (rpcDraw req (\_ -> Right ())) conn
+shipoutSvg :: FilePath -> SvgSpec -> Box2D -> Draw ()
+shipoutSvg path (SvgSpec err rgb) box
+  | isNaN err || isInfinite err || err < 0 || rgb < 0 || rgb > 255 =
+      drawError (DrawError "INVALID_SVG_SPEC" "Expected a finite nonnegative mesh error and RGB error in [0,255]")
+  | otherwise = Draw $ \conn -> do
+      absPath <- makeAbsolute path
+      let req = MpMap
+            [ ("op", MpStr "ExportSvg")
+            , ("path", MpStr absPath)
+            , ("diagram", encBox2D box)
+            , ("svg_spec", MpMap [("mesh_error_pt",MpFloat err), ("color_error",MpInt rgb)])
+            ]
+      unDraw (rpcDraw req (\_ -> Right ())) conn
 
 shipoutGlb :: FilePath -> Scene3D -> Draw ()
 shipoutGlb path scene

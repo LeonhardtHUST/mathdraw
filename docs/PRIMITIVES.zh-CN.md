@@ -1,8 +1,8 @@
-# MathDraw 核心原语参考（Core / Protocol v13）
+# MathDraw 核心原语参考（Core / Protocol v14）
 
 > English version: [`PRIMITIVES.md`](PRIMITIVES.md)
 
-`MathDraw.Core` 是一个类 TeX 风格的不可约纯矢量三维数学绘图微核，通过 Unix Domain Socket 上的 MessagePack RPC（Protocol v13）与 `mathdraw-daemon` 通信。
+`MathDraw.Core` 是一个类 TeX 风格的不可约纯矢量三维数学绘图微核，通过 Unix Domain Socket 上的 MessagePack RPC（Protocol v14）与 `mathdraw-daemon` 通信。
 
 ## 1. 架构与模块接口
 
@@ -93,7 +93,7 @@ wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
 
-- `runMathDraw` 连接 Unix 套接字并执行 Protocol v13 握手。会话退出时尝试发送 `EndSession` 并关闭连接。连接失败等 I/O 异常可以由调用方捕获。
+- `runMathDraw` 连接 Unix 套接字并执行 Protocol v14 握手。会话退出时尝试发送 `EndSession` 并关闭连接。连接失败等 I/O 异常可以由调用方捕获。
 - `withScope` 创建词法资源作用域。`ReleaseAll` 释放本层引用。`TransferToParent` 从成功结果中选取资源引用，原子交接给直接父作用域。无效或过期引用返回 `INVALID_HANDLE`，对应数据即使仍在 LRU 中也一样。
 - `boxResources` 从排版树提取面板引用。例如 `withScope (TransferToParent boxResources) buildFigure` 将排版盒交给外层导出。`meshResource`、`regionResource`、`assetResource`、`pdfDocResource`、`glyphRunResource`（见 2.5 节）、`wrappedResource` 和 `preparedResource` 是纯引用访问器。
 - `drawError`：在本地以结构化 `DrawError` 短路终止 `Draw` 计算。
@@ -259,9 +259,9 @@ strutY :: Double -> Box2D
 renderScene   :: ViewSpec -> Viewport -> Scene3D -> Draw Box2D
 renderOverlay :: Viewport -> Overlay2DLayer -> Draw Box2D
 shipoutPdf    :: FilePath -> PdfSpec -> Box2D -> Draw PdfReport
-shipoutSvg    :: FilePath -> Box2D -> Draw ()
+shipoutSvg    :: FilePath -> SvgSpec -> Box2D -> Draw ()
 shipoutGlb    :: FilePath -> Scene3D -> Draw ()
-transformBox  :: BoxTransformSpec -> Box2D -> Draw Box2D
+transformBox  :: BoxTransform -> Box2D -> Draw Box2D
 stackBoxes    :: [Box2D] -> Draw Box2D
 beginAnim     :: FilePath -> MdvaSpec -> Int -> Draw Word64
 pushAnimFrame :: Word64 -> Int -> Box2D -> Draw ()
@@ -271,14 +271,71 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` 将 `Asset2D` 公告牌锚定在三维空间中：资源的**左下角 `(0, 0)`** 对齐至 `project(labelAnchor) + labelOffsetPt`，偏移采用 PostScript `pt` 坐标系（`+X` 向右、`+Y` 向上）。相比之下，`shipoutPdf` 中的 `TexLabel` 会输出配套的 `.pdf_tex` 叠层文件供外部 LaTeX 编译。
-- `shipoutSvg` 生成独立矢量页面。字形按字体实例和字形编号复用轮廓。Gouraud 面片取三个顶点的 RGB 均值，局部可见的面保留源面颜色。导入的位图保留为图像。[SVG 输出细节与复验](SVG.md)
+- `shipoutSvg path defaultSvgSpec panel` 使用 0.01 pt 网格、0.0001 pt 细节和源三角形的 RGB8 均色。`SvgSpec` 的 `svgMeshErrorPt` 是网格附加位移上限（有限、非负，pt），`svgColorError` 是 RGB8 单通道变化上限（整数 0 到 255）。默认均为 0。参数非法报 `INVALID_SVG_SPEC`。字形轮廓复用，位图保持为图像。见 [SVG 输出](SVG.md)。
 - `shipoutGlb` 仅导出 `sceneMeshes`，并将 `nodeTransform` 应用到导出的网格顶点和法向（二维叠层、曲线与标注不导出至 `.glb`）。
-- `transformBox` 逐面板转换布局树。`TriKeepRaw` 保留三角形批次，线条仍可能重新拼接；`TriIsoBands` 要求 `isoBands >= 1`、`isoGamma > 0`、`isoMinAreaPt2 >= 0`，`TriContourLines` 要求 `clLevels >= 1`、`clGamma > 0`（级数、指数或最小面积不符合约束时报 `INVALID_ARG`）。`stackBoxes` 只接受非空的同尺寸单面板列表，按列表顺序叠放。色带和等值线会改变画面。`rdoQpPt > 0` 时，色带在投影坐标相同的角点处合并相近的标量采样。色带和等值线的底色以 `min(rdoQpPt, rdoMaxErrPt) / 8` pt 为偏移半径闭合细缝。设 `rdoQpPt = 0` 可关闭这两项处理。保留显式裁剪路径与分组透明度。
+- `transformBox` 保持原盒的布局和画序。`stackBoxes` 按绘制顺序叠合非空的同尺寸单面板列表。
 - 动画 ID 为 `Data.Word.Word64`。在创建会话中结束或取消，工作会话可按从 0 开始的帧号提交。乱序提交需限制在途帧数。`mdvaGopSize > 1` 对多帧使用分组压缩，`mdvaPredictivePaths` 控制路径预测编码。定义见 [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs)。
 - `shipoutMdva path spec frameCount frameAt` 流式写出纯矢量 MDVA v1.1 二进制动画（要求 `frameCount >= 1` 且 `mdvaFpsNum` / `mdvaFpsDen` 为正）。每帧回调 `frameAt k`（`0 <= k < frameCount`）运行在独立的 `withScope ReleaseAll` 作用域内，推送完成后即时回收该帧临时面板；目标文件经临时文件原子发布，若流式生成中途出错或断连则自动触发 `AbortAnim` 并保留原有文件。生成的 `.mdva` 可配合 `mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]` 封装为自包含 HTML Canvas 播放器。
 - 逐帧压缩时可自动选择参考帧差分，网格线也可复用顶点索引。两项优化都保留当前坐标精度和绘制顺序。独立 HTML 以 Base122 内嵌 MDVA 字节。压缩帧要求浏览器原生支持 `DecompressionStream("deflate-raw")`。播放器校验解压长度和帧 CRC。
 - MDVA 以 sRGB RGBA8 保留 `Gouraud` 的逐顶点颜色，HTML 播放器在三角形内部插值。`meshPolyhedron` 按面生成法向，相邻面仍可能存在明暗差异。需要连续光照时，可用 `meshParamSurface` 提供平滑法向。
 
+
+### 选择和改写投影内容
+
+[Core/Transform.hs](../haskell/src/MathDraw/Core/Transform.hs) 定义 `transformBox`、`Selection`、`BoxTransform`、`PaintView`、`BandView`、`Edit` 及以下操作和访问器。[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 定义 `SvgSpec`、`defaultSvgSpec`、`RdoProfile`、`IsoBandSpec`、`ContourSpec` 和 `ScalarChannel`。[Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs) 提供 `shipoutSvg` 和 `stackBoxes`。均从 `MathDraw.Core` 导入。
+
+```haskell
+allOf, anyOf :: [Selection] -> Selection
+exceptFor :: Selection -> Selection
+atPanel, atStack, atChild :: [Int] -> Selection
+fromNode :: SourceNode -> Selection
+roles :: [PaintRole] -> Selection
+formIs :: PaintForm -> Selection
+visiblePen, hiddenPen, hiddenInScene, hiddenAboveFills :: Selection
+
+keepOnly :: Selection -> BoxTransform
+makeBands :: Selection -> IsoBandSpec -> BoxTransform
+makeContours :: Selection -> ContourSpec -> BoxTransform
+simplifyPaths :: Selection -> RdoProfile -> BoxTransform
+rewrite :: Selection -> (PaintView -> Either DrawError Edit) -> BoxTransform
+withTransformBudget :: Word64 -> BoxTransform -> BoxTransform
+
+viewSource :: PaintView -> SourceNode
+viewRole :: PaintView -> PaintRole
+viewForm :: PaintView -> PaintForm
+viewPen :: PaintView -> PenClass
+viewPanel, viewStack, viewChild, viewDerived :: PaintView -> [Int]
+viewStrokeId :: PaintView -> Word64
+viewArc :: PaintView -> (Double, Double)
+viewPhase :: PaintView -> Double
+viewStart, viewEnd :: PaintView -> Endpoint
+viewPath :: PaintView -> Maybe Path2DItem
+viewBand :: PaintView -> Maybe BandView
+bandLevel, bandLevels :: BandView -> Int
+bandRange :: BandView -> (Double, Double)
+bandColor :: BandView -> Color
+bandFillRule :: BandView -> FillRule
+bandRegions :: BandView -> [ProfileRegion]
+```
+
+下例保留线条和三维箭头，只简化第二条曲线的可见段。删除标记不会恢复已被箭头遮住的线段。
+
+```haskell
+let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
+    ink = anyOf [linesOnly, roles [MarkerRole]]
+    detail = allOf [linesOnly, visiblePen, fromNode (CurveAt 1)]
+    program = keepOnly ink <> simplifyPaths detail (RdoProfile 0.25 0.25 0.01)
+result <- transformBox (withTransformBudget (64 * 1024 * 1024) program) panel
+shipoutSvg "ink.svg" defaultSvgSpec result
+```
+
+- `mempty` 保留全部内容。`p <> q` 先执行 `p`，再让 `q` 匹配当前结果。一次操作只处理进入该步时的命中项。`keepOnly` 删除未命中的绘制内容，填色和描边可独立保留。
+- `allOf []` 全选，`anyOf []` 不选，`exceptFor` 取补集。索引从 0 开始。`atPanel` 精确匹配横排和竖排子项路径，空白盒也占位置。`atStack` 匹配从外到内的叠放路径，`atChild` 匹配源对象内部路径。根路径为 `[]`。`fromNode` 匹配场景内相应类别的输入序号。两个共用网格的实例由 `MeshAt` 分开，曲线箭头保留 `CurveAt` 来源并使用 `MarkerRole`。
+- `roles` 匹配来源用途，`formIs` 匹配当前形式。`hiddenPen` 选中两种隐藏笔。`viewDerived` 记录派生序号，`viewStrokeId` 标识源笔链，`viewArc` 和 `viewPhase` 分别给出投影弧长区间与起笔虚线相位，单位均为 pt。
+- `makeBands` 和 `makeContours` 只接收 `MeshForm`。每片透明度应恒定。级数至少为 1，指数为正，最小面积为非负 pt²，浮点数须有限。`ChannelAutoPca r` 要求 `r` 在 [0,1]，主方向解释的方差比例不足时报 `SCALAR_VARIANCE_TOO_LOW`。常量场只产生一层色带。`bandLevel` 从 0 开始，`bandLevels` 为请求级数，`bandRange` 用标量原单位，`bandRegions` 给出同层互斥的外环及孔洞。
+- `simplifyPaths` 只接受 `StrokeForm`。`RdoProfile` 依次为最大几何误差（pt）、坐标步长（pt，0 关闭量化）和编码代价权重，均为有限非负数。色带会改变着色，非零量化与误差预算还会合并相近采样、闭合细缝。几何误差只约束拟合路径，不约束颜色或后端量化。
+- `rewrite` 只接收路径或色带。`Right Keep` 保留输入，`Right (Replace [])` 删除，`Replace paths` 按列表顺序原位放回，保留父级裁剪和透明度。裁剪、遮挡、箭头和接续端点受保护。不可证明安全的扩张会报 `UNSAFE_STROKE_EXPANSION`。`Left` 使整个操作失败，原盒仍可使用。
+- `withTransformBudget` 以字节计。多处限制和 daemon 的 `--max-transform-mb`（默认 512 MiB）取最小值。0 表示不给工作区。超限报 `TRANSFORM_BUDGET_EXCEEDED`。投影视图另受可见性预算约束。`TransformBox` 用 `Start` 提交全部操作。仅命中回调时返回 `Items`，客户端用 `Resume` 整批回写，`Done` 才发布新布局。单条消息上限 256 MiB。示例见[六组变换对照](mathdraw-transform-box-refactor-plan.md)。
 
 ### 单段文字与 PDF 策略
 
@@ -326,7 +383,7 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 - `Region2` 为守护进程托管的不透明正则化二维点集句柄（数学 Y-up：外环 CCW、孔洞 CW，支持空集、多孤岛、孔中岛），自动纳入 `withScope` 词法释放与内容哈希缓存。
 - `regionFromPath` 为 Core 唯一路径构造入口，支持曲线自适应展平、未闭合子路径隐式闭合与 `FillNonZero`/`FillEvenOdd` 正则化；`regionFromAsset` 将矢量资产提取为 `Region2`；`regionFromField` 从行主序小端 `f64` 标量场提取 `f(x, y) <= level` 子水平集；`regionBool` 执行并/交/差/异或；`regionComponents`、`regionSign` 与 `regionSignedDistance` 提供分量读取、批量点内外/边界符号分类与基于 2D BVH 的精确带符号欧氏距离查询。
 
-## 3. 守护进程 Protocol v13（`RpcRequest`）
+## 3. 守护进程 Protocol v14（`RpcRequest`）
 
 - **会话与作用域**：`RequireProtocol`（`version: 13`）、`BeginScope`、`EndScope`（`transfer`）、`EndSession`
 - **三维网格构造**：`RegisterPrimitive`（`Cylinder` / `Sphere` / `Cone`）、`RegisterParamSurface`、`RegisterPolyhedron`、`RegisterRevolve`、`RegisterLoft`、`RegisterRegion`、`RegisterExtrude`、`Sweep`、`ImportMesh3D`、`BuildInstancedMesh`、`MeshFromField3D`、`MeshFromImplicit`
@@ -457,9 +514,9 @@ data TuningSpec = TuningSpec
 
 #### 描边几何
 
-[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v13 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
+[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v14 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
 
-声明见 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v13 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
+声明见 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v14 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
 
 - `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20` 选择尖角和平帽。Core 构造器要求写齐所有字段。
 - 线宽与虚线以 pt 计，须有限、非负且能用后端单精度表示。空列表为实线，非空周期必须为正且有限。奇数项按两遍循环。直接绘制时零宽为发丝线，路径资产的零宽描边不产生墨迹。
@@ -632,22 +689,18 @@ data ContourSpec = ContourSpec
   , clRdo      :: Maybe RdoProfile
   }
 
-data TriVectorizeMode
-  = TriKeepRaw
-  | TriIsoBands IsoBandSpec
-  | TriContourLines ContourSpec
+data SvgSpec = SvgSpec { svgMeshErrorPt :: Double, svgColorError :: Int }
+defaultSvgSpec :: SvgSpec
+defaultSvgSpec = SvgSpec 0 0
 
-data RasterPolicy
-  = RasterKeep
-  | RasterDropAll
-  | RasterDropWrappedOnly
-
-data BoxTransformSpec = BoxTransformSpec
-  { btTriMode      :: TriVectorizeMode
-  , btStrokeRdo    :: Maybe RdoProfile
-  , btPolyRdo      :: Maybe RdoProfile
-  , btRasterPolicy :: RasterPolicy
-  }
+data SourceNode = MeshAt Int | CurveAt Int | WrappedAt Int | LabelAt Int
+                | MarkerAt Int | OverlayAt Int | PanelRoot
+data PaintRole = SurfaceRole | OutlineRole | EdgeRole | CurveRole | MarkerRole
+               | DecalRole | LabelRole | OverlayRole | BackgroundRole | FrameRole
+data PaintForm = MeshForm | StrokeForm | FillForm | BandForm | StampForm | RasterForm
+data PenClass = NoPen | VisiblePen | InScenePen | AboveFillsPen
+data Endpoint = NaturalEnd | ClosedEnd | ClippedEnd | OccludedEnd | ArrowEnd | JoinEnd
+data Edit = Keep | Replace [Path2DItem]
 
 data AnimReport = AnimReport
   { animWidthPt                   :: Double

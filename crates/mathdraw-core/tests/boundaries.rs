@@ -96,9 +96,9 @@ fn both_solvers_keep_colors_and_clip_uv_geometry() {
             None,
         )
         .unwrap();
-        assert!(uv.wrapped_polys.is_empty());
-        assert_eq!(uv.curves.len(), 1);
-        assert!((uv.curves[0].segments[0].points[1].y - 100.).abs() < 1e-8);
+        assert!(uv.polygons().next().is_none());
+        assert_eq!(uv.curves().count(), 1);
+        assert!((uv.curves().next().unwrap().segments[0].points[1].y - 100.).abs() < 1e-8);
     }
 }
 #[test]

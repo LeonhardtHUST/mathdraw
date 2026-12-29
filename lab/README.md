@@ -43,6 +43,16 @@ Useful watch options:
 - `--on-render /path/to/hook` — invoked once per successful publish without shell expansion
 - `ghcid` remains supported as an external watcher driving single-shot `mathdraw-lab`.
 
+## Drawing on a projected scene
+
+[BoxTransformShowcase](demos/BoxTransformShowcase.hs) applies Core selections and the pure [Sketch](src/MathDraw/Lab/Sketch.hs) brushes `sketchPen` and `hatchShadow` to an ordered box. The six pages cover line extraction, path fitting, selective strokes over shading, sketch order, hatching with holes and a moving view. [BoxTransformAnimation](demos/BoxTransformAnimation.hs) uses the same frame function.
+
+```sh
+python3 -B scripts/render_lab.py --filter BoxTransformShowcase
+python3 -B scripts/assemble_review.py --only lab --filter box_transform --strict -o review/transform_box_six.pdf
+python3 -B scripts/render_animations.py --profile sample --filter box-transform --verify-player
+```
+
 ## Verification Suite
 
 Run from the repository root:
@@ -75,7 +85,7 @@ Geometric constructions and sampled fields return explicit errors for invalid in
 - `lab/evidence/watch.md` — `--watch` cold/hot compile & save-to-PDF benchmarks
 - `lab/evidence/animation.md` — 300-frame single-session long run, out-of-order SHA & memory profiling
 - `lab/evidence/api.tsv` — symbol-level usage & classification table
-- [API reference](API_REFERENCE.md) — the `MathDraw.Lab` entry point, its 14 re-exports and the separate `Runner` and `Formula` modules
+- [API reference](API_REFERENCE.md) — the `MathDraw.Lab` entry point, its 16 re-exports and the separate `Runner` and `Formula` modules
 - `lab/evidence/decisions.md` — final Group 6 architectural decisions, 6 deletion experiments, and 3 `MathDraw.Plain` comparisons
 
 ## Publication Themes & Synthetic Euclidean Geometry

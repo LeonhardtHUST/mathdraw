@@ -8,15 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/mathdraw-transform-box-refactor-plan.md)
+- Core RPC v14 runs a transform as one transaction with bounded workspace. The daemon publishes the result after all edits succeed. The CLI, Haskell client and daemon use the same protocol version.
+- `shipoutSvg` takes an `SvgSpec`. Static exports keep their coordinate precision and RGB8 source colours. Animation frames can opt into bounded coordinate and colour errors. The 21-frame sphere eversion SVG occupies 2,078,946 bytes.
 - MathDraw Lab uses `Constraint` for construction, local assumptions, numerical tests and proof goals. Proof results expose explicit premises, remaining nonzero conditions and the number of exceptional cases checked. [Lab geometry API](lab/API_REFERENCE.md#数值解候选命题和证明)
-- SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Consecutive translucent paths inherit ink while retaining their individual paint operations. [Measurements and references](docs/SVG.md)
+- SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Equal-colour facets at the same depth layer can share a path when their interiors are disjoint. Overlaps retain each application of opacity. [Measurements and references](docs/SVG.md)
 - Rust `write_vector_svg` returns `Result<String, RenderError>`. SVG, PDF and contour extraction apply the scene's visibility workspace budget before allocating the coverage index.
 - Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
 - Refine the mesh used for edge sampling where neighbouring outlines or steep colour changes require it. Write coincident sampling and surface triangles once and omit shading resources for clips that collapse on the output grid.
-- The reviewed compendium contains 132 pages and 101 bookmarks and occupies 41,812,395 bytes, 13.76% less than the previous 132-page build. With the same contents as the 119-page release compendium, it is 39.60% smaller. [Architecture and performance record](docs/ARCHITECTURE.md#性能基线)
+- The 146-page compendium occupies 42,578,348 bytes. Its 137 matched pages decreased from 43,860,324 to 41,767,258 bytes. [Measurements and rendering conditions](docs/ARCHITECTURE.md#性能基线)
 
 ### Fixed
 
+- `sketchEuclid` preserves the solid tip of `mapArrow` as an annotation. The shaft follows the selected pen and ordinary filled triangles still receive the chosen hatch pattern.
+- Path edits respect occlusion boundaries and preserve dash phase. Hatching handles holes, nested islands and the full height of the selected region.
 - Check exact signs and re-evaluate the original equations where a polynomial multiplier vanishes. Euler and Simson now pass under the noncollinearity assumption, including right triangles. Fixed numerical inputs retain their supplied values.
 - Keep dense SVG meshes opaque at reduced zoom and clip each multicolour surface to its outline. Preserve subpath origins and local references when packing SMIL animation frames.
 - Preserve narrow rings that still cover an area after PDF coordinate quantization. Regression checks cover empty clips, thin rings, edge colours, and overlapping translucent surfaces.
@@ -37,7 +42,7 @@ Initial public open-source release under **GNU General Public License v3.0 or la
 ### 3D Geometry, Visibility & Vector Export
 
 * **Surfaces, SSI & CSG**: parametric surfaces, 3D scalar-field isosurfaces (`meshFromField3D`), first-order automatic differentiation, surface-surface intersection (SSI) with optional Giac singularity hints, Manifold-backed 3D boolean operations, and watertight `meshSplit` (`PlaneCutter`, `MeshCutter`, `ImplicitCutter`).
-* **Exact HLR & Shading**: analytical/mesh hidden-line removal, silhouette & crease extraction with configurable tuning (`TuningSpec`), `TriIsoBands` vector contour bands, and PDF `/ShadingType 4` Gouraud shading with vector contour clipping.
+* **Exact HLR & Shading**: analytical/mesh hidden-line removal, silhouette & crease extraction with configurable tuning (`TuningSpec`), vector contour bands, and PDF `/ShadingType 4` Gouraud shading with vector contour clipping.
 * **2D Regions & Strokes**: `Region2` boolean operations, scalar-field sublevel sets (`regionFromField`), exact cubic Bézier curves, configurable joins/caps/miter limits, and UV decals (`wrapOnto`) onto 3D surfaces.
 * **Multi-format Output**: pure-vector PDF 1.7 (with subsetted OpenType fonts via Rustybuzz + `subsetter`, supporting LTR/RTL bidirectional text), SVG, and interactive 3D GLB export.
 * **Formula Integration**: optional LaTeX (`dvisvgm`) and Typst formula backends with graceful degradation when external tools are absent.

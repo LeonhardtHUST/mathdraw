@@ -10,7 +10,7 @@ example = do
       scene = meshNode ball mat defaultSilhouette
   page <- renderScene defaultView (Viewport 144.0 144.0) scene
   pdf "sphere.pdf" page
-  shipoutSvg "sphere.svg" page
+  shipoutSvg "sphere.svg" defaultSvgSpec page
   shipoutGlb "sphere.glb" scene
 
 main :: IO ()

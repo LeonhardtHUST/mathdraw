@@ -253,7 +253,7 @@ buildTuningDemo outPdf outSvg = do
   p4 <- buildCreaseBoolPanel
   let page = grid2D 12.0 12.0 [[p1, p2], [p3, p4]]
   pdf outPdf page
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

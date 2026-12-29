@@ -556,6 +556,14 @@ data UVView = UVView
   , uvScene    :: Scene3D
   } deriving (Show, Eq)
 
+data SvgSpec = SvgSpec
+  { svgMeshErrorPt :: Double
+  , svgColorError :: Int
+  } deriving (Show, Eq)
+
+defaultSvgSpec :: SvgSpec
+defaultSvgSpec = SvgSpec 0 0
+
 data PdfTextMode = PdfOutlines | PdfPreferEmbedded | PdfRequireEmbedded deriving (Show, Eq)
 
 data PdfSpec = PdfSpec
@@ -657,25 +665,6 @@ data ContourSpec = ContourSpec
   , clStroke   :: StrokeStyle
   , clBaseFill :: Maybe Color
   , clRdo      :: Maybe RdoProfile
-  } deriving (Show, Eq)
-
-data TriVectorizeMode
-  = TriKeepRaw
-  | TriIsoBands IsoBandSpec
-  | TriContourLines ContourSpec
-  deriving (Show, Eq)
-
-data RasterPolicy
-  = RasterKeep
-  | RasterDropAll
-  | RasterDropWrappedOnly
-  deriving (Show, Eq)
-
-data BoxTransformSpec = BoxTransformSpec
-  { btTriMode      :: TriVectorizeMode
-  , btStrokeRdo    :: Maybe RdoProfile
-  , btPolyRdo      :: Maybe RdoProfile
-  , btRasterPolicy :: RasterPolicy
   } deriving (Show, Eq)
 
 data AnimReport = AnimReport

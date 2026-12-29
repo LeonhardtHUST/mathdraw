@@ -105,7 +105,7 @@ buildSurfaceSplitDemo outPdf outSvg = do
 
   let page = hcat [pPlane, strutX 12.0, pMesh, strutX 12.0, pImplicit]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

@@ -219,8 +219,18 @@ impl ProjectedEdge2D {
         a + t * (b - a)
     }
 
-    fn span(&self, lo: f64, hi: f64) -> Self {
+    fn span(&self, lo: f64, hi: f64, cut: Endpoint) -> Self {
+        let mut trace = self.trace.clone();
+        let [a, b] = trace.span.arc;
+        trace.span.arc = [a + lo * (b - a), a + hi * (b - a)];
+        if lo > parametric::T_DEDUP_EPS {
+            trace.span.start = cut;
+        }
+        if hi < 1. - parametric::T_DEDUP_EPS {
+            trace.span.end = cut;
+        }
         Self {
+            trace,
             a: self.a.lerp(self.b, lo),
             b: self.a.lerp(self.b, hi),
             depth_key: [self.key_at(lo), self.key_at(hi)],
@@ -258,7 +268,7 @@ fn edge_spans(
         }
     }
     spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    let emit = |a, b| e.span(a / length, b / length);
+    let emit = |a, b| e.span(a / length, b / length, Endpoint::Join);
     let mut current = None;
     for &(a, b) in &spans {
         match current {
@@ -301,15 +311,26 @@ fn fragment_edges(
     Ok(out)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Coverage {
+    // Keep only the part not covered by a nearer face.
+    Visible,
+    // Count all nearer faces locally when splitting a transparent surface.
+    Layers,
+    // Whole transparent facets only need the partial order of their overlaps.
+    Order,
+}
+
 // Group nearer triangles into masks with disjoint interiors. Counting the
 // masks covering a point is then equivalent to counting individual facets.
 fn overlap_masks(
     index: &Index,
     i: usize,
     ranks: &[Option<usize>],
-    opaque: bool,
+    mode: Coverage,
     candidates: &mut Vec<usize>,
 ) -> (usize, usize, BTreeMap<usize, Region>) {
+    let opaque = mode == Coverage::Visible;
     let mut rank = 0;
     let mut covered = 0;
     let face = &index.faces[i];
@@ -323,6 +344,9 @@ fn overlap_masks(
             continue;
         }
         rank = rank.max(other_rank + 1);
+        if mode == Coverage::Order {
+            continue;
+        }
         // A convex blocker containing all three vertices covers the whole
         // triangle. Preserve its coordinates and avoid unnecessary overlays.
         if face.p.iter().all(|&q| other.bary(q).min_element() >= 0.) {
@@ -368,10 +392,11 @@ impl CoverageLayer {
 // can keep its original paint or interpolate the cells of a partial facet.
 fn visit_coverage(
     points: impl ExactSizeIterator<Item = [DVec2; 3]> + DoubleEndedIterator,
-    opaque: bool,
+    mode: Coverage,
     work: &Workspace,
     mut emit: impl FnMut(usize, &Face, usize, Option<Region>) -> Result<bool, RenderError>,
 ) -> Result<Vec<Option<usize>>, RenderError> {
+    let opaque = mode == Coverage::Visible;
     let n = points.len();
     let mut faces = work.vec("coverage faces", n)?;
     faces.extend(points.rev().map(|p| Face::new(p, DVec3::ZERO)));
@@ -381,7 +406,7 @@ fn visit_coverage(
     let mut candidates = work.vec("coverage candidates", n)?;
     for (i, face) in index.faces.iter().enumerate() {
         let source = n - 1 - i;
-        let (rank, covered, masks) = overlap_masks(&index, i, &ranks, opaque, &mut candidates);
+        let (rank, covered, masks) = overlap_masks(&index, i, &ranks, mode, &mut candidates);
         if opaque && covered != 0 {
             ranks.push(None);
             continue;
@@ -404,15 +429,17 @@ fn visit_coverage(
     Ok(ranks)
 }
 
-/// A hidden source has no rank. Opaque sources of equal rank have disjoint
-/// interiors. Larger ranks paint first. Positions are in the output grid,
-/// expressed in points and supplied in the original back-to-front order.
-pub fn opaque_paint_ranks(
+/// Equal ranks have disjoint interiors. Larger ranks paint first. Only
+/// opaque paint may discard hidden sources. Coordinates are snapped to the
+/// output grid, in points, and supplied in the original back-to-front order.
+pub fn paint_ranks(
     points: impl ExactSizeIterator<Item = [DVec2; 3]> + DoubleEndedIterator,
+    opaque: bool,
     budget: usize,
 ) -> Result<Vec<Option<usize>>, RenderError> {
     let work = Workspace::new(budget, points.len());
-    let mut ranks = visit_coverage(points, true, &work, |_, _, _, _| Ok(true))?;
+    let mode = if opaque { Coverage::Visible } else { Coverage::Order };
+    let mut ranks = visit_coverage(points, mode, &work, |_, _, _, _| Ok(true))?;
     ranks.reverse();
     Ok(ranks)
 }
@@ -424,7 +451,8 @@ pub(crate) fn coverage_layers(
 ) -> Result<Vec<CoverageLayer>, RenderError> {
     let mut layers = BTreeMap::<usize, CoverageLayer>::new();
     let work = Workspace::new(budget, tris.len());
-    visit_coverage(tris.iter().map(|t| t.p), opaque, &work, |source, face, rank, region| {
+    let mode = if opaque { Coverage::Visible } else { Coverage::Layers };
+    visit_coverage(tris.iter().map(|t| t.p), mode, &work, |source, face, rank, region| {
         let dst = layers.entry(rank).or_default();
         let src = &tris[source];
         let Some(region) = region else {

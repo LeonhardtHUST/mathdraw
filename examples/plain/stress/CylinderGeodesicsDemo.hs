@@ -153,4 +153,4 @@ buildScene = do
         )
   background <- renderOverlay vp (overlayFromPaths [card])
   drawing <- renderScene vw vp scene
-  stackBoxes [background, drawing]
+  stackBoxes [background, drawing] >>= transformBox (keepOnly (exceptFor (roles [FrameRole])))

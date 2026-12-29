@@ -6,7 +6,7 @@ use super::{
 use glam::{DVec2, I64Vec2 as Point};
 use mathdraw_core::{
     text::{FontKey, TextAsset},
-    FillRule, Overlay2DLayer, OverlayNode, Path2DItem, PathCmd, RenderError, StampContent, StampedAsset2D,
+    FillRule, Ink, Paint, PaintGroup, Path2DItem, PathCmd, RenderError, StampContent, StampedAsset2D,
 };
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -57,74 +57,124 @@ impl Glyphs {
     }
 }
 
-pub(super) fn emit_layer(
-    out: &mut String,
-    prefix: &str,
-    layer: &Overlay2DLayer,
-    vp: SvgViewport,
-    glyphs: &mut Glyphs,
-) -> Result<(), RenderError> {
-    if layer.clip_cmds.as_deref().is_some_and(|c| c.is_empty()) || layer.opacity <= 0.0 {
-        return Ok(());
-    }
-    let has_opacity = layer.opacity < 1.0;
-    if has_opacity {
-        let _ = writeln!(out, "<g opacity=\"{:.4}\">", layer.opacity);
-    }
-    let parity = format!("ovr_{prefix}");
-    let mut extra_clip = None;
-    if let Some(cmds) = &layer.clip_cmds {
-        let cid = format!("ovc_{prefix}");
-        let cd = vp.commands(cmds);
-        let rule = if layer.clip_rule == FillRule::EvenOdd { r#" clip-rule="evenodd""# } else { "" };
-        let _ = writeln!(out, r#"<clipPath id="{cid}"><path d="{cd}"{rule}/></clipPath>"#);
-        if layer.clip_rule != FillRule::EvenOdd && layer.nodes.iter().any(is_raster) {
-            let _ = writeln!(out, r#"<clipPath id="{parity}"><path d="{cd}" clip-rule="evenodd"/></clipPath>"#);
-            extra_clip = Some(parity.as_str());
-        }
-        let _ = writeln!(out, r#"<g clip-path="url(#{cid})">"#);
-    }
-    let mut fills = mesh::Batch::new(vp, 0., format!("o{prefix}"));
-    let mut tiles = Vec::new();
-    let mut paths = Paths::default();
-    for (ni, node) in layer.nodes.iter().enumerate() {
-        if !matches!(node, OverlayNode::TriBatch(_)) {
-            fills.flush(out, false)?;
-        }
-        if let Some(tile) = Tile::from_node(node, vp) {
-            paths.flush(out);
-            append_tile(&mut tiles, tile);
-            continue;
-        }
-        flush_tiles(out, &mut tiles);
-        if !matches!(node, OverlayNode::Path(_)) {
-            paths.flush(out);
-        }
-        match node {
-            OverlayNode::Path(item) => paths.push(out, vp.commands(&item.cmds), path_attrs(item)),
-            OverlayNode::Stamp(stamp) => emit_stamp(out, &format!("{prefix}_{ni}"), stamp, extra_clip, vp, glyphs),
-            OverlayNode::TriBatch(tris) => {
-                for group in tris.chunk_by(|a, b| a.vertex_colors[0].a == b.vertex_colors[0].a) {
-                    fills.push(out, group, group[0].vertex_colors[0].a)?;
-                }
-            }
-            OverlayNode::Group(child) => emit_layer(out, &format!("{prefix}_{ni}"), child, vp, glyphs)?,
-        }
-    }
-    fills.flush(out, false)?;
-    flush_tiles(out, &mut tiles);
-    paths.flush(out);
-    if layer.clip_cmds.is_some() {
-        out.push_str("</g>\n");
-    }
-    if has_opacity {
-        out.push_str("</g>\n");
-    }
-    Ok(())
+pub(super) struct Drawing<'a> {
+    pub out: &'a mut String,
+    pub vp: SvgViewport,
+    pub bevel: f32,
+    pub glyphs: &'a mut Glyphs,
+    pub panel: usize,
+    pub rasters: Vec<&'a mathdraw_core::ProjectedRaster2D>,
+    pub next_raster: usize,
 }
 
-fn is_raster(node: &OverlayNode) -> bool {
-    matches!(node, OverlayNode::Stamp(s) if matches!(s.content, StampContent::Raster(_)))
+impl Drawing<'_> {
+    pub fn paint(
+        &mut self,
+        prefix: &str,
+        items: &[Paint],
+        extra_clip: Option<&str>,
+        precision: &super::precision::Precision,
+    ) -> Result<(), RenderError> {
+        let mut fills = mesh::Batch::new(self.vp, self.bevel, format!("m{prefix}"), precision);
+        let mut tiles = Vec::new();
+        let mut paths = Paths::default();
+        for (i, p) in items.iter().enumerate().filter(|(_, p)| p.visible()) {
+            if p.opacity < 1. || !matches!(p.ink, Ink::Surface(_) | Ink::Triangles(_)) {
+                fills.flush(self.out)?;
+            }
+            if let Some(tile) = Tile::from_node(&p.ink, self.vp) {
+                paths.flush(self.out);
+                append_tile(&mut tiles, tile);
+                continue;
+            }
+            flush_tiles(self.out, &mut tiles);
+            if p.opacity < 1. || !matches!(p.ink, Ink::Path(_) | Ink::Curve(_) | Ink::Outline(_)) {
+                paths.flush(self.out);
+            }
+            if p.opacity < 1. {
+                let _ = write!(self.out, r#"<g opacity="{}">"#, p.opacity);
+            }
+            match &p.ink {
+                Ink::Surface(sheet) => fills.push(self.out, sheet.triangles(), sheet.alpha(), self.bevel)?,
+                Ink::Edges(sheet) => {
+                    super::emit_svg_mesh_edges(self.out, sheet.mesh.material.mesh_edge.as_ref(), sheet.edges(), self.vp)
+                }
+                Ink::Triangles(tris) => {
+                    for group in tris.chunk_by(|a, b| a.vertex_colors[0].a == b.vertex_colors[0].a) {
+                        fills.push(self.out, group, group[0].vertex_colors[0].a, 0.)?;
+                    }
+                }
+                Ink::Path(item) => self.path(item, &mut paths),
+                Ink::Bands(bands) => {
+                    for band in bands.iter() {
+                        self.path(&band.path, &mut paths);
+                    }
+                }
+                Ink::Outline(o) => super::emit_svg_chained_beziers(self.out, &mut paths, &o.paths, &o.stroke, self.vp),
+                Ink::Curve(c) => super::emit_svg_curve(self.out, &mut paths, prefix, self.vp, i, c),
+                Ink::Stamp(s) => emit_stamp(self.out, &format!("{prefix}_{i}"), s, extra_clip, self.vp, self.glyphs),
+                Ink::Group(g) => self.group(&format!("{prefix}_{i}"), g, precision)?,
+                Ink::Polys(ps) => super::emit_svg_wrapped_polys(self.out, ps, ps[0].front_facing, self.vp, self.bevel),
+                Ink::Raster(_) => {
+                    super::emit_svg_wrapped_rasters(self.out, self.panel, &self.rasters, self.next_raster, self.vp);
+                    self.next_raster += 1;
+                }
+            }
+            if p.opacity < 1. {
+                fills.flush(self.out)?;
+                paths.flush(self.out);
+                self.out.push_str("</g>");
+            }
+        }
+        fills.flush(self.out)?;
+        flush_tiles(self.out, &mut tiles);
+        paths.flush(self.out);
+        Ok(())
+    }
+
+    fn path(&mut self, item: &Path2DItem, paths: &mut Paths) {
+        let rect = item.rect().filter(|_| item.stroke.as_ref().is_some_and(|s| s.dash_pt.is_empty()));
+        if let Some([x, y, w, h]) = rect {
+            paths.flush(self.out);
+            let x = x + f64::from(self.vp.ox);
+            let y = f64::from(self.vp.page_h - self.vp.oy) - y - h;
+            let attrs = path_attrs(item);
+            let _ = writeln!(self.out, r#"<rect x="{x}" y="{y}" width="{w}" height="{h}" {attrs}/>"#);
+        } else {
+            paths.push(self.out, self.vp.commands(&item.cmds), path_attrs(item));
+        }
+    }
+
+    fn group(
+        &mut self,
+        prefix: &str,
+        group: &PaintGroup,
+        precision: &super::precision::Precision,
+    ) -> Result<(), RenderError> {
+        let mut extra_clip = None;
+        let parity = format!("ovr_{prefix}");
+        if let Some(cmds) = &group.clip {
+            let cid = format!("ovc_{prefix}");
+            let cd = self.vp.commands(cmds);
+            let rule = if group.rule == FillRule::EvenOdd { r#" clip-rule="evenodd""# } else { "" };
+            let _ = writeln!(self.out, r#"<clipPath id="{cid}"><path d="{cd}"{rule}/></clipPath>"#);
+            if group.rule != FillRule::EvenOdd && group.items.iter().any(is_raster) {
+                let _ =
+                    writeln!(self.out, r#"<clipPath id="{parity}"><path d="{cd}" clip-rule="evenodd"/></clipPath>"#);
+                extra_clip = Some(parity.as_str());
+            }
+            let _ = writeln!(self.out, r#"<g clip-path="url(#{cid})">"#);
+        }
+        self.paint(prefix, &group.items, extra_clip, precision)?;
+        if group.clip.is_some() {
+            self.out.push_str("</g>\n");
+        }
+        Ok(())
+    }
+}
+
+fn is_raster(p: &Paint) -> bool {
+    matches!(&p.ink, Ink::Stamp(s) if matches!(s.content, StampContent::Raster(_)))
 }
 
 struct Tile {
@@ -134,8 +184,8 @@ struct Tile {
 }
 
 impl Tile {
-    fn from_node(node: &OverlayNode, vp: SvgViewport) -> Option<Self> {
-        let OverlayNode::Path(item) = node else { return None };
+    fn from_node(node: &Ink, vp: SvgViewport) -> Option<Self> {
+        let Ink::Path(item) = node else { return None };
         let fill = item.fill?;
         if item.stroke.is_some() || fill.a != 1. {
             return None;

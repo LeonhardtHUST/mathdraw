@@ -1,8 +1,7 @@
 use glam::DVec2 as V;
 
-fn max_line_error(pts: &[V]) -> (f64, usize) {
-    let p0 = pts[0];
-    let delta = pts[pts.len() - 1] - p0;
+fn max_line_error(pts: &[V], p0: V, p1: V) -> (f64, usize) {
+    let delta = p1 - p0;
     let denom = delta.length_squared().max(f64::EPSILON);
     let mut best = 0.0;
     let mut split = pts.len() / 2;
@@ -20,13 +19,19 @@ fn max_line_error(pts: &[V]) -> (f64, usize) {
 /// Douglas-Peucker indices. Bound the error of each complete chord,
 /// including all the original samples between its endpoints.
 pub fn dp_simplify_idx(pts: &[V], err_sq: f64) -> Vec<usize> {
+    simplify_with_knots(pts, err_sq, |i| pts[i])
+}
+
+/// Fit to the actual output chord. The caller pins or quantizes each
+/// retained endpoint inside the error ball of the corresponding sample.
+pub fn simplify_with_knots(pts: &[V], err_sq: f64, knot: impl Fn(usize) -> V) -> Vec<usize> {
     if pts.len() < 3 {
         return (0..pts.len()).collect();
     }
     let mut out = vec![0usize];
     let mut stack = vec![(0usize, pts.len() - 1)];
     while let Some((a, b)) = stack.pop() {
-        let (err, split) = max_line_error(&pts[a..=b]);
+        let (err, split) = max_line_error(&pts[a..=b], knot(a), knot(b));
         if err > err_sq {
             stack.extend([(a + split, b), (a, a + split)]);
         } else {

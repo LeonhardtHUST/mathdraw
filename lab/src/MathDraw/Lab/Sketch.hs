@@ -1,6 +1,6 @@
 -- Orthogonal, deterministic Excalidraw / Rough.js-style hand-drawn contour
 -- transformer for 2D paths, Overlay2DLayers, Euclid scenes, arbitrary font
--- outlines (via Core.Text.glyphRunOutlines), formulas, and 3D Lab curves.
+-- outlines (via Core.Text.glyphRunOutlines), formulas, and projected strokes.
 module MathDraw.Lab.Sketch
   ( -- * Style Configuration & Presets
     SketchFillStyle (..)
@@ -26,15 +26,15 @@ module MathDraw.Lab.Sketch
   , sketchGlyphOutlines
   , sketchText
   , sketchFormula
-    -- * Lab-Side 3D Curve Sketching
-  , sketchCurve3D
+    -- * Projected paths and scalar regions
+  , sketchPen
+  , hatchShadow
   ) where
 
 import qualified MathDraw.Core as C
 import MathDraw.Lab.Base (strokeOf)
 import MathDraw.Lab.Euclid
 import MathDraw.Lab.Formula (Formula, FormulaError, formulaToPaths)
-import MathDraw.Lab.Geometry (curve3d)
 import MathDraw.Lab.Internal.SketchMath
 
 -- ============================================================================
@@ -81,25 +81,60 @@ sketchCircle st tag (cx, cy) r
 
 -- Convert an arbitrary PathCmd sequence into hand-drawn stroke passes.
 sketchPath :: SketchStyle -> Int -> [C.PathCmd] -> [[C.PathCmd]]
-sketchPath st tag cmds =
-  let subs = flattenPathCmds 1.6 cmds
-      passes = max 1 (skStrokePasses st)
-      rough = max 0.0 (skRoughness st)
-      mkPass pIdx = concat
-        [ if length pts <= 6
-            then concat (sketchPolylineCmds (st { skStrokePasses = 1 }) (tag * 13 + pIdx * 7 + sIdx) closed pts)
-            else let amp = min 1.6 (0.75 * rough)
-                     wPts = [ let (wx, wy) = wobbleField2D (skSeed st + tag * 53 + pIdx * 29 + sIdx)
-                                               (skNoiseFreq st) amp pt
-                              in (fst pt + wx, snd pt + wy)
-                            | pt <- pts ]
-                 in case wPts of
-                      (p : ps) -> C.MoveTo p : map C.LineTo ps ++ [C.ClosePath | closed]
-                      []       -> []
-        | (sIdx, (pts, closed)) <- zip [0 :: Int ..] subs
-        , length pts >= 2
-        ]
-  in [mkPass p | p <- [0 .. passes - 1]]
+sketchPath st tag = sketchStrokeCmds st tag (C.NaturalEnd,C.NaturalEnd) Nothing
+
+strokeItems :: C.StrokeStyle -> [[C.PathCmd]] -> [C.Path2DItem]
+strokeItems ss passes =
+  [ C.Path2DItem cmds Nothing C.FillNonZero (Just ss {C.strokeWidth = C.strokeWidth ss * scale})
+  | (scale,cmds) <- zip (1 : repeat 0.78) passes, not (null cmds) ]
+
+invalidStyle :: String -> Either C.DrawError a
+invalidStyle = Left . C.DrawError "INVALID_SKETCH_STYLE"
+
+validatePen :: SketchStyle -> Either C.DrawError ()
+validatePen st
+  | skStrokePasses st <= 0 = invalidStyle "stroke passes must be positive"
+  | any (\v -> v < 0 || isNaN v || isInfinite v) parameters =
+      invalidStyle "pen parameters must be finite and nonnegative"
+  | otherwise = Right ()
+  where parameters = [skRoughness st, skBowing st, skOvershoot st, skNoiseFreq st]
+
+-- The engine keeps placement, opacity, clipping and phase. Only local path
+-- data is returned. Splits along one chain use the same seed and arc domain.
+sketchPen :: SketchStyle -> C.PaintView -> Either C.DrawError C.Edit
+sketchPen st view = do
+  validatePen st
+  case C.viewPath view of
+    Just item | Just ss <- C.pathStroke item ->
+      let tips = (C.viewStart view, C.viewEnd view)
+          tag = fromIntegral (C.viewStrokeId view)
+          strokes = sketchStrokeCmds st tag tips (Just (C.viewArc view)) (C.pathCmds item)
+      in Right (C.Replace (strokeItems ss strokes))
+    _ -> Right C.Keep
+
+-- A constant field has no relative contrast. Use its absolute luminance
+-- so that a white patch remains blank even when it owns level zero.
+hatchShadow :: SketchStyle -> C.PaintView -> Either C.DrawError C.Edit
+hatchShadow st view = do
+  validatePen st
+  let gap = skHachureGap st
+      width = skHachureWidth st
+  if gap <= 0 || width <= 0 || any (\x -> isNaN x || isInfinite x) [gap,width,skHachureAngle st]
+    then invalidStyle "hatch angle must be finite and width and spacing must be finite and positive"
+    else Right (maybe C.Keep hatch (C.viewBand view))
+  where
+    hatch band =
+      let (lo,hi) = C.bandRange band
+          C.Color r g b _ = C.bandColor band
+          tone | hi == lo = 0.2126*r + 0.7152*g + 0.0722*b
+               | otherwise = fromIntegral (C.bandLevel band) / fromIntegral (C.bandLevels band)
+          kind = if tone < 0.25 then SketchFillCrossHatch else SketchFillHachure
+          rings part = C.profileOuter part : C.profileHoles part
+          cmds = hachureFillRings (st {skFillStyle = kind}) (fromIntegral (C.viewStrokeId view))
+                   (concatMap rings (C.bandRegions band))
+          ink = strokeOf (C.Color 0.09 0.12 0.16 1) (skHachureWidth st)
+      in C.Replace [C.Path2DItem cmds Nothing C.FillNonZero (Just ink) | tone < 0.5, not (null cmds)]
+
 
 -- Orthogonal transformer on a single Core Path2DItem (fill -> hachure/solid, stroke -> rough passes).
 sketchPathItem :: SketchStyle -> Int -> C.Path2DItem -> [C.Path2DItem]
@@ -116,16 +151,10 @@ sketchPathItem st tag it =
                 baseW = maybe 1.0 C.strokeWidth (C.pathStroke it)
                 hSt   = strokeOf col (max 0.35 (baseW * skHachureWidth st))
             in if null hCmds then [] else [C.Path2DItem hCmds Nothing C.FillNonZero (Just hSt)]
-      strokeItems = case C.pathStroke it of
+      penItems = case C.pathStroke it of
         Nothing -> []
-        Just ss ->
-          let passCmds = sketchPath st (tag * 43 + 3) cmds
-              mkPass (pIdx, pCmds) =
-                let wMul = if pIdx == 0 then 1.0 else 0.78
-                    ss'  = ss { C.strokeWidth = C.strokeWidth ss * wMul }
-                in C.Path2DItem pCmds Nothing C.FillNonZero (Just ss')
-          in [mkPass p | p <- zip [0 :: Int ..] passCmds, not (null (snd p))]
-  in fillItems ++ strokeItems
+        Just ss -> strokeItems ss (sketchPath st (tag * 43 + 3) cmds)
+  in fillItems ++ penItems
 
 -- ============================================================================
 -- Orthogonal Overlay2DLayer & Euclid Transformers
@@ -287,12 +316,3 @@ sketchFormula st (ox, oy) emHint fm = do
                 col  = maybe (C.Color 0.1 0.1 0.15 1.0) id (C.pathFill it)
             in sketchGlyphOutlines (st { skSeed = skSeed st + idx * 23 }) emHint col [cmds]
       in pure (Right (concatMap convert (zip [0 :: Int ..] items)))
-
--- ============================================================================
--- Lab-Side 3D Curve Sketching (Zero Core Changes)
--- ============================================================================
-
-sketchCurve3D
-  :: SketchStyle -> Int -> Double -> (Double -> C.Pt3) -> (Double, Double) -> Int -> C.Curve3D
-sketchCurve3D st tag amp f range segs =
-  curve3d (\t -> sketchCurve3DPt st tag amp (f t)) range segs

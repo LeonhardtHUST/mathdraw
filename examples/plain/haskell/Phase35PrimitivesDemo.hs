@@ -203,7 +203,7 @@ buildDemo = do
 
   let page = hcatSep 12.0 [pLeft, pRight]
   pdf "review/phase35_primitives_demo.pdf" page
-  shipoutSvg "review/phase35_primitives_demo.svg" page
+  shipoutSvg "review/phase35_primitives_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

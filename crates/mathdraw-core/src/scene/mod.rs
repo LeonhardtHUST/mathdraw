@@ -4,13 +4,17 @@ pub(crate) mod decal;
 mod mesh;
 pub(crate) mod order;
 mod outline;
+mod paint;
+pub use paint::*;
 mod profile;
 mod stroke;
+pub use crate::hlr::{Endpoint, StrokeSpan};
+pub use stroke::StrokeLimits;
 mod workspace;
 
-pub use order::opaque_paint_ranks;
-pub use workspace::RenderError;
+pub use order::paint_ranks;
 use workspace::Workspace;
+pub use workspace::{RenderError, Workspace as VisibilityWorkspace};
 
 use mesh::project_mesh_2d;
 
@@ -64,23 +68,6 @@ pub struct SceneMesh {
 }
 
 #[derive(Clone, Debug)]
-pub enum Ink {
-    Polys(std::ops::Range<usize>),
-    Raster(usize),
-    Curve(usize),
-    Outline(usize),
-    Group(Vec<Paint>),
-}
-
-#[derive(Clone, Debug)]
-pub struct Paint {
-    /// Each ordered mesh has adjacent back and front slots, followed by a final foreground slot.
-    pub before: usize,
-    pub opacity: f32,
-    pub ink: Ink,
-}
-
-#[derive(Clone, Debug)]
 pub struct Scene3D {
     pub meshes: Vec<SceneMesh>,
     pub curves: Vec<Curve3D>,
@@ -101,12 +88,21 @@ pub struct ProjectedTri2D {
     pub depth_key: DVec3,
     /// Original parameter cell retained across projected face splits.
     pub(crate) source_face: u32,
+    /// Uniform paint of the original projected face. Visibility splits
+    /// interpolate vertex colours but never introduce new uniform paints.
     pub color: ColorRgba,
     pub vertex_colors: [ColorRgba; 3],
     pub front_facing: bool,
 }
 
 impl ProjectedTri2D {
+    fn mean_color([a, b, c]: [ColorRgba; 3]) -> ColorRgba {
+        if a == b && b == c {
+            return a;
+        }
+        ColorRgba::new((a.r + b.r + c.r) / 3., (a.g + b.g + c.g) / 3., (a.b + b.b + c.b) / 3., a.a)
+    }
+
     /// Builds a 2D overlay triangle directly from screen-space coordinates and vertex colors.
     pub fn from_display(p: [DVec2; 3], vertex_colors: [ColorRgba; 3]) -> Self {
         Self {
@@ -114,7 +110,7 @@ impl ProjectedTri2D {
             depth: 0.0,
             depth_key: DVec3::ZERO,
             source_face: 0,
-            color: vertex_colors[0],
+            color: Self::mean_color(vertex_colors),
             vertex_colors,
             front_facing: true,
         }
@@ -137,6 +133,7 @@ pub fn facet_layers(tris: &[ProjectedTri2D], budget: usize) -> Result<Vec<Vec<Pr
 
 #[derive(Clone, Debug)]
 pub struct ProjectedEdge2D {
+    pub trace: StrokeTrace,
     pub source_face: u32,
     pub a: DVec2,
     pub b: DVec2,
@@ -162,6 +159,7 @@ pub struct ProjectedMesh2D {
 #[derive(Clone, Debug)]
 pub struct ProjectedOutline2D {
     pub paths: SilhouettePaths,
+    pub limits: Vec<StrokeLimits>,
     pub stroke: StrokeStyle,
 }
 
@@ -169,6 +167,7 @@ pub struct ProjectedOutline2D {
 pub struct ProjectedCurve2D {
     /// Even-odd clip for visible ink at arrowhead joins. Empty leaves the viewport unchanged.
     pub visible_clip: Vec<ClipContour2D>,
+    pub limits: StrokeLimits,
     pub segments: Vec<CurveSegment2D>,
     pub visible_stroke: StrokeStyle,
 }
@@ -179,46 +178,6 @@ pub struct ProjectedPoly2D {
     pub contours: Vec<Vec<DVec2>>,
     pub color: ColorRgba,
     pub front_facing: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct RenderedScene2D {
-    pub background: Option<ColorRgba>,
-    pub viewport_pt: (f64, f64),
-    pub meshes: Vec<ProjectedMesh2D>,
-    pub curves: Vec<ProjectedCurve2D>,
-    pub outlines: Vec<ProjectedOutline2D>,
-    pub paint: Vec<Paint>,
-    pub wrapped_polys: Vec<ProjectedPoly2D>,
-    pub wrapped_rasters: Vec<ProjectedRaster2D>,
-    pub labels: Vec<ProjectedPoly2D>,
-
-    pub overlays_2d: Vec<Overlay2DLayer>,
-    pub tuning: TuningSpec,
-}
-
-impl RenderedScene2D {
-    pub fn paint_at(&self, slot: usize) -> &[Paint] {
-        let start = self.paint.partition_point(|p| p.before < slot);
-        let end = self.paint.partition_point(|p| p.before <= slot);
-        &self.paint[start..end]
-    }
-    pub fn empty(viewport_pt: (f64, f64)) -> Self {
-        Self {
-            viewport_pt,
-            background: None,
-            meshes: vec![],
-            curves: vec![],
-            outlines: vec![],
-            paint: vec![],
-            wrapped_polys: vec![],
-            wrapped_rasters: vec![],
-            labels: vec![],
-
-            overlays_2d: vec![],
-            tuning: Default::default(),
-        }
-    }
 }
 
 type WrappedTriDepth = ([DVec2; 3], [f64; 3]);
@@ -271,21 +230,23 @@ pub(crate) fn dissolve_tris_to_contours(tris: &[[DVec2; 3]]) -> Vec<Vec<DVec2>> 
 impl Scene3D {
     fn project_all_labels_and_markers(
         &self,
-        panel: &mut RenderedScene2D,
+        panel: &mut Projection,
         ctx: &crate::VisibilityContext,
         cover: &order::Cover,
     ) {
         let viewport_pt = panel.viewport_pt;
-        let mut marker = |spec: ScreenMarkerSpec<'_>, depth: bool| {
+        let mut marker = |spec: ScreenMarkerSpec<'_>, depth: bool, source: Source| {
             let mut normal = vec![];
             let mut hidden = vec![];
             project_screen_marker(&spec, ctx, depth, &mut normal, &mut hidden);
             if !depth {
-                panel.labels.extend(normal);
+                if !normal.is_empty() {
+                    panel.labels.push(Paint::new(source, Ink::Polys(normal.into())));
+                }
                 return;
             }
             if hidden.is_empty() {
-                panel.vectors(cover.end, 1., normal);
+                panel.vectors(cover.end, source, 1., normal);
                 return;
             }
             let Some((p, z)) = ctx.camera.project_point(spec.pos, ctx.viewport_pt) else {
@@ -293,11 +254,11 @@ impl Scene3D {
             };
             let (slot, t) = cover.at(p, z, None);
             if t > 0. && slot < cover.end {
-                panel.vectors(slot, 1., hidden);
+                panel.vectors(slot, source, 1., hidden);
             }
         };
-        for c in &self.curves {
-            for mk in &c.markers {
+        for (ci, c) in self.curves.iter().enumerate() {
+            for (mi, mk) in c.markers.iter().enumerate() {
                 let MarkerKind::ScreenAsset { tip, ref asset, width_pt, height_pt, color } = mk.kind else { continue };
                 let Some((pos, tan)) = eval_polyline_point_tangent(&c.points, mk.position) else { continue };
                 marker(
@@ -311,10 +272,11 @@ impl Scene3D {
                         color_override: color,
                     },
                     true,
+                    Source::new(SourceNode::Curve(ci), PaintRole::Marker).child(mi),
                 );
             }
         }
-        for m3 in &self.markers_3d {
+        for (mi, m3) in self.markers_3d.iter().enumerate() {
             marker(
                 ScreenMarkerSpec {
                     tip: false,
@@ -326,15 +288,26 @@ impl Scene3D {
                     color_override: m3.color,
                 },
                 m3.depth_test,
+                Source::new(SourceNode::Marker(mi), PaintRole::Marker),
             );
         }
-        let stamped_assets: Vec<_> =
-            self.labels.iter().filter_map(|l| project_label_3d(l, &self.camera, viewport_pt)).collect();
-        if !stamped_assets.is_empty() {
-            panel
-                .overlays_2d
-                .push(Overlay2DLayer::from_nodes(stamped_assets.into_iter().map(OverlayNode::Stamp).collect()));
+        for (i, label) in self.labels.iter().enumerate() {
+            if let Some(stamp) = project_label_3d(label, &self.camera, viewport_pt) {
+                let source = Source::new(SourceNode::Label(i), PaintRole::Label);
+                panel.labels.push(Paint::new(source, Ink::Stamp(stamp.into())));
+            }
         }
+    }
+
+    fn mesh_sources(&self) -> Vec<Source> {
+        let mut nodes: Vec<_> =
+            (0..self.meshes.len()).map(|i| Source::new(SourceNode::Mesh(i), PaintRole::Surface)).collect();
+        for (ci, c) in self.curves.iter().enumerate() {
+            for (mi, _) in c.markers.iter().enumerate().filter(|(_, m)| matches!(m.kind, MarkerKind::Cone3D { .. })) {
+                nodes.push(Source::new(SourceNode::Curve(ci), PaintRole::Marker).child(mi));
+            }
+        }
+        nodes
     }
 
     pub(crate) fn project_meshes(
@@ -407,7 +380,7 @@ impl Scene3D {
         let mut lap = profiler();
         let vis_ctx = crate::VisibilityContext::for_scene(self, &occluders, viewport_pt);
         lap("curve_index");
-        let mut panel = RenderedScene2D::empty(viewport_pt);
+        let mut panel = Projection::new(viewport_pt);
         let translucent = meshes.iter().any(|m| Opacity::of(m.material.base_color.a) == Opacity::Translucent);
         let cover = order::Cover::new(
             &meshes,
@@ -424,9 +397,17 @@ impl Scene3D {
         lap("cover");
         decal::render(&mut panel, &self.decals, &cover, &self.camera, self.tuning.raster_max_px);
         lap("decal");
-        outline::render(&mut panel, &meshes, &all_meshes, &vis_ctx, &cover, options.outline_visibility);
+        let sources = self.mesh_sources();
+        let rims = stroke::Rims::new(&meshes, &all_meshes);
+        outline::render(&mut panel, &rims, &sources, &vis_ctx, &cover, options.outline_visibility);
         lap("outlines");
-        stroke::render(&mut panel, &self.curves, &meshes, &all_meshes, &vis_ctx, &cover, options.curve_visibility)?;
+        stroke::render(&mut panel, &self.curves, &rims, &vis_ctx, &cover, options.curve_visibility)?;
+        let cuts = rims.edge_contacts();
+        for (mesh, front, i, limits) in cuts {
+            let m = &mut meshes[mesh];
+            let edges = if front { &mut m.front_mesh_edges } else { &mut m.back_mesh_edges };
+            edges[i].trace.limits = limits;
+        }
         lap("hlr");
         let fin_t = profile::start_timer(&vis_prof);
         meshes.iter_mut().for_each(order::finish);
@@ -440,15 +421,21 @@ impl Scene3D {
             let vertices: usize = all_meshes.iter().map(|s| s.mesh.vertices.len()).sum();
             let faces: usize = all_meshes.iter().map(|s| s.mesh.indices.len()).sum();
             let projected: usize = meshes.iter().map(|s| s.front_tris.len() + s.back_tris.len()).sum();
-            let runs: usize = panel.curves.iter().map(|c| c.segments.len()).sum();
+            let runs: usize = panel
+                .placed
+                .iter()
+                .filter_map(|(_, p)| match &p.ink {
+                    Ink::Curve(c) => Some(c.segments.len()),
+                    _ => None,
+                })
+                .sum();
             eprintln!("profile vertices={vertices} faces={faces} projected={projected} runs={runs}");
             pr.emit(projected);
         }
-        panel.background = options.background;
-        panel.meshes = meshes;
-        panel.overlays_2d.extend_from_slice(&self.overlays_2d);
-        panel.tuning = self.tuning;
-        panel.paint.sort_by_key(|p| p.before);
+        let mut panel = panel.assemble(meshes, self.tuning, options.background, |i| sources[i].clone());
+        for layer in &self.overlays_2d {
+            panel.push_overlay(layer.clone());
+        }
         Ok(panel)
     }
 }
@@ -553,13 +540,13 @@ mod scene_ordering_tests {
         });
 
         let rendered = scene.render_2d((300.0, 240.0)).unwrap();
-        assert_eq!(rendered.meshes.len(), 2);
+        assert_eq!(rendered.meshes().count(), 2);
         // Opaque cube (alpha == 1.0) MUST be drawn before the translucent front wall (alpha < 1.0).
-        assert!(rendered.meshes[0].material.base_color.a >= 0.999);
-        assert!(rendered.meshes[1].material.base_color.a < 0.999);
+        assert!(rendered.meshes().next().unwrap().material.base_color.a >= 0.999);
+        assert!(rendered.meshes().nth(1).unwrap().material.base_color.a < 0.999);
         // Opaque cube's visible silhouettes MUST NOT be occluded by the translucent front wall.
         assert!(
-            rendered.outlines.iter().any(|o| !o.paths.is_empty()),
+            rendered.outlines().any(|o| !o.paths.is_empty()),
             "opaque cube behind translucent wall must retain visible silhouettes"
         );
     }
@@ -619,7 +606,8 @@ mod scene_ordering_tests {
             tuning: TuningSpec::default(),
         };
         let rendered = scene.render_2d((240.0, 240.0)).unwrap();
-        let [solid, back, front] = rendered.meshes.as_slice() else { panic!("expected base and two glass sheets") };
+        let projected = rendered.meshes().collect::<Vec<_>>();
+        let [solid, back, front] = projected.as_slice() else { panic!("expected base and two glass sheets") };
         assert_eq!(solid.material.base_color.a, 1.);
         assert!(back.front_tris.is_empty() && front.back_tris.is_empty());
         let area = |tris: &[ProjectedTri2D]| {
@@ -635,7 +623,7 @@ mod scene_ordering_tests {
         assert!((area(&solid.front_tris) - 48. * 48.).abs() < 1e-6);
         assert!((area(&front.front_tris) - 120. * 120.).abs() < 1e-6);
         assert!((area(&back.back_tris) - (120. * 120. - 48. * 48.)).abs() < 1e-6);
-        let total: usize = rendered.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
+        let total: usize = rendered.meshes().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
         assert!(total <= 36, "only the back pane needs local retriangulation: {total}");
     }
 
@@ -688,7 +676,7 @@ mod scene_ordering_tests {
             tuning: TuningSpec::default(),
         };
         let rendered = scene.render_2d((240.0, 240.0)).unwrap();
-        let total_tris: usize = rendered.meshes.iter().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
+        let total_tris: usize = rendered.meshes().map(|m| m.front_tris.len() + m.back_tris.len()).sum();
         assert!(total_tris > 4, "crossing quads require local splitting, got {total_tris}");
     }
 }

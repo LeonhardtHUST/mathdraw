@@ -72,7 +72,7 @@ fn color_tag(c: ColorRgba) -> (u8, u8, u8) {
 
 fn reference_front_color(rendered: &RenderedScene2D, pt: DVec2) -> Option<((u8, u8, u8), f64)> {
     let mut best: Option<((u8, u8, u8), f64)> = None;
-    for m in &rendered.meshes {
+    for m in rendered.meshes() {
         for tri in m.back_tris.iter().chain(&m.front_tris) {
             let Some(w) = bary_2d(pt, tri.p) else { continue };
             let dk = w.dot(tri.depth_key);
@@ -88,7 +88,7 @@ fn reference_front_color(rendered: &RenderedScene2D, pt: DVec2) -> Option<((u8, 
 /// and returns the last opaque triangle covering `pt`.
 fn painter_front_color(rendered: &RenderedScene2D, pt: DVec2) -> Option<(u8, u8, u8)> {
     let mut top = None;
-    for m in &rendered.meshes {
+    for m in rendered.meshes() {
         if m.material.base_color.a < 1.0 {
             continue;
         }
@@ -101,7 +101,7 @@ fn painter_front_color(rendered: &RenderedScene2D, pt: DVec2) -> Option<(u8, u8,
     top
 }
 
-fn all_tris_finite(meshes: &[ProjectedMesh2D]) -> bool {
+fn all_tris_finite(meshes: &[&ProjectedMesh2D]) -> bool {
     meshes.iter().all(|m| {
         m.front_tris.iter().chain(&m.back_tris).all(|t: &ProjectedTri2D| {
             t.p.iter().all(|p| p.is_finite()) && t.depth.is_finite() && t.depth_key.is_finite()
@@ -136,7 +136,7 @@ fn a1_mesh_cycle_face_dag_sandwich() {
 
     let vp = (200.0, 200.0);
     let rendered = scene.render_with(vp, RenderSpec::default()).unwrap();
-    assert!(all_tris_finite(&rendered.meshes));
+    assert!(all_tris_finite(&rendered.meshes().collect::<Vec<_>>()));
     // Left overlap (x < 0): B (mesh 1) is in front of A_far (mesh 0).
     let pt_left = DVec2::new(75.0, 100.0);
     assert_eq!(painter_front_color(&rendered, pt_left), Some((2, 6, 8)));
@@ -279,9 +279,9 @@ fn a1_coplanar_and_near_plane_determinism() {
     let vp = (200.0, 200.0);
     let r1 = scene.render_with(vp, RenderSpec::default()).unwrap();
     let r2 = scene.render_with(vp, RenderSpec::default()).unwrap();
-    assert!(all_tris_finite(&r1.meshes));
-    assert_eq!(r1.meshes.len(), r2.meshes.len());
-    for (a, b) in r1.meshes.iter().zip(&r2.meshes) {
+    assert!(all_tris_finite(&r1.meshes().collect::<Vec<_>>()));
+    assert_eq!(r1.meshes().count(), r2.meshes().count());
+    for (a, b) in r1.meshes().zip(r2.meshes()) {
         assert_eq!(a.front_tris.len(), b.front_tris.len());
         assert_eq!(a.back_tris.len(), b.back_tris.len());
     }
@@ -327,9 +327,9 @@ fn a1_mixed_translucent_sphere_and_opaque_wall() {
         wall_mat,
     );
     let rendered = scene.render_with((200.0, 200.0), RenderSpec::default()).unwrap();
-    assert!(all_tris_finite(&rendered.meshes));
-    let has_translucent = rendered.meshes.iter().any(|m| m.material.base_color.a < 1.0);
-    let has_edges = rendered.meshes.iter().any(|m| !m.front_mesh_edges.is_empty() || !m.back_mesh_edges.is_empty());
+    assert!(all_tris_finite(&rendered.meshes().collect::<Vec<_>>()));
+    let has_translucent = rendered.meshes().any(|m| m.material.base_color.a < 1.0);
+    let has_edges = rendered.meshes().any(|m| !m.front_mesh_edges.is_empty() || !m.back_mesh_edges.is_empty());
     assert!(has_translucent);
     assert!(has_edges);
 }
@@ -345,7 +345,7 @@ fn a1_degenerate_input_recovers_cleanly() {
         solid_mat(0.5, 0.5, 0.5, 1.0, ShadingMode::Faceted),
     );
     let r1 = scene.render_with((160.0, 160.0), RenderSpec::default()).unwrap();
-    assert!(all_tris_finite(&r1.meshes));
+    assert!(all_tris_finite(&r1.meshes().collect::<Vec<_>>()));
     // Subsequent valid render succeeds cleanly.
     add_quad_mesh(
         &mut scene,
@@ -358,7 +358,7 @@ fn a1_degenerate_input_recovers_cleanly() {
         solid_mat(0.2, 0.8, 0.2, 1.0, ShadingMode::Faceted),
     );
     let r2 = scene.render_with((160.0, 160.0), RenderSpec::default()).unwrap();
-    assert!(all_tris_finite(&r2.meshes));
+    assert!(all_tris_finite(&r2.meshes().collect::<Vec<_>>()));
     assert_eq!(painter_front_color(&r2, DVec2::new(80.0, 80.0)), Some((2, 8, 2)));
 }
 
@@ -407,8 +407,7 @@ fn d_unrelated_distant_faces_do_not_increase_crossing_splits() {
     };
 
     let count_crossing = |r: &RenderedScene2D| -> usize {
-        r.meshes
-            .iter()
+        r.meshes()
             .filter(|m| {
                 let tag = color_tag(m.material.base_color);
                 tag == (8, 2, 2) || tag == (2, 5, 9)

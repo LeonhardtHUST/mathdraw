@@ -4,8 +4,9 @@ use mathdraw_core::GeomHandle;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-struct Scope {
-    pins: HashSet<GeomHandle>,
+pub(crate) struct Scope {
+    pub(crate) pending: Option<crate::dispatch::transform::Pending>,
+    pub(crate) pins: HashSet<GeomHandle>,
     by_lease: HashMap<GeomHandle, GeomHandle>,
     by_resource: HashMap<GeomHandle, GeomHandle>,
 }
@@ -27,8 +28,8 @@ impl PinStack {
         self.0.push(Scope::default());
     }
 
-    pub(crate) fn top_mut(&mut self) -> &mut HashSet<GeomHandle> {
-        &mut self.0.last_mut().expect("session scope").pins
+    pub(crate) fn top_mut(&mut self) -> &mut Scope {
+        self.0.last_mut().expect("session scope")
     }
 
     pub(crate) fn resolve(&self, lease: GeomHandle) -> Result<GeomHandle, EngineError> {

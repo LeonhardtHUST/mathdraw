@@ -2,7 +2,7 @@ use glam::DVec2;
 use mathdraw_core::clip_contour::{gouraud_layers, ClipContour2D, GouraudLayer, GouraudPaint};
 use mathdraw_core::scene::{ProjectedEdge2D, ProjectedMesh2D, ProjectedTri2D};
 use mathdraw_core::{
-    ColorRgba, LineCap, LineJoin, ProjectedRaster2D, ScreenTolerancePt, ShadingMode, StrokeStyle, TransparencyMode,
+    ColorRgba, LineCap, LineJoin, ProjectedRaster2D, ScreenTolerancePt, StrokeStyle, TransparencyMode,
 };
 use pdf_writer::types::{LineCapStyle, LineJoinStyle};
 use pdf_writer::{Content, Name, Rect};
@@ -447,35 +447,11 @@ pub(super) fn emit_sheet_tris(
     if tris.is_empty() {
         return;
     }
-    let PdfPanelFrame { ox, oy, vp } = frame;
-    let mat = &mesh.material;
-    let alpha = mat.base_color.a;
-    if mat.shading == ShadingMode::Gouraud || (mat.transparency == TransparencyMode::PerFacet && alpha < 1.0) {
-        emit_gouraud(page_content, tris, alpha, mat.transparency, frame, ctx);
-        return;
-    }
-
-    let is_opaque = alpha >= 1.0;
-    let gs = ctx.gs_name_for(alpha);
-    if mat.transparency == TransparencyMode::PerSheetGroup && !is_opaque {
-        let underpaint = ctx.anti_seam_bevel_pt > 0.0;
-        let bevel = if mat.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
-        let bbox = form_bounds(tris.iter().flat_map(|t| t.p), vp, bevel);
-        let x_name = ctx.form(bbox, FormKind::Isolated, |group, ctx| {
-            draw_triangles_stream(group, tris, (0., 0.), underpaint, bevel, ctx);
-        });
-
-        page_content.save_state();
-        page_content.set_parameters(Name(gs.as_bytes()));
-        page_content.transform([1.0, 0.0, 0.0, 1.0, ox, oy]);
-        page_content.x_object(Name(x_name.as_bytes()));
-        page_content.restore_state();
-        return;
-    }
-
-    let underpaint = is_opaque && ctx.anti_seam_bevel_pt > 0.0;
-    let bevel = if is_opaque && mat.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
+    let PdfPanelFrame { ox, oy, .. } = frame;
+    let underpaint = ctx.anti_seam_bevel_pt > 0.;
+    let bevel = if mesh.material.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0. };
     page_content.save_state();
+    let gs = ctx.gs_name_for(1.);
     page_content.set_parameters(Name(gs.as_bytes()));
     draw_triangles_stream(page_content, tris, (ox, oy), underpaint, bevel, ctx);
     page_content.restore_state();
@@ -509,28 +485,6 @@ pub(super) fn draw_colored_curve_segment(
         content.stroke();
     });
     content.restore_state();
-}
-
-pub(super) fn whole_object(mesh: &ProjectedMesh2D, vp: (f32, f32), ctx: &mut PdfRenderCtx) -> String {
-    let points = mesh.back_tris.iter().chain(&mesh.front_tris).flat_map(|t| t.p);
-    let bbox = form_bounds(points, vp, ctx.anti_seam_bevel_pt);
-    let frame = PdfPanelFrame { ox: 0., oy: 0., vp };
-    ctx.form(bbox, FormKind::Isolated, |content, ctx| {
-        for tris in [&mesh.back_tris, &mesh.front_tris] {
-            if tris.is_empty() {
-                continue;
-            }
-            if mesh.material.shading == ShadingMode::Gouraud {
-                for layer in shading_layers(tris, false, vp, ctx) {
-                    draw_gouraud_layer(content, layer, frame, FormKind::Plain, ctx);
-                }
-            } else {
-                let underpaint = ctx.anti_seam_bevel_pt > 0.0;
-                let bevel = if mesh.material.mesh_edge.is_none() { ctx.anti_seam_bevel_pt } else { 0.0 };
-                draw_triangles_stream(content, tris, (0., 0.), underpaint, bevel, ctx);
-            }
-        }
-    })
 }
 
 pub(super) fn draw_wrapped_raster_stream(

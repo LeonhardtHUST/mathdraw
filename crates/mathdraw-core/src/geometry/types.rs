@@ -89,7 +89,7 @@ pub enum ShadingMode {
 }
 
 /// Normalized RGBA color in [0.0, 1.0].
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColorRgba {
     pub r: f32,
     pub g: f32,

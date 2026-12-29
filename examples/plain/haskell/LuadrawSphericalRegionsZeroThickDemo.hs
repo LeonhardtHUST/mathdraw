@@ -347,7 +347,7 @@ renderPreview = do
             vp = Viewport 320.0 320.0
         panel <- renderScene view vp scene
         pdf "review/luadraw_spherical_regions_zero_thick_demo.pdf" panel
-        shipoutSvg "review/luadraw_spherical_regions_zero_thick_demo.svg" panel
+        shipoutSvg "review/luadraw_spherical_regions_zero_thick_demo.svg" defaultSvgSpec panel
   res <- runMathDrawDefault drawAction `finally` cleanup
   case res of
     Left err -> error (show err)

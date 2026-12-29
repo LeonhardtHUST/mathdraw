@@ -156,6 +156,7 @@ mod tests {
         let red = ColorRgba::rgb(1., 0., 0.);
         let blue = ColorRgba::rgb(0., 0., 1.);
         let seg = CurveSegment2D {
+            span: Default::default(),
             points: vec![DVec2::ZERO, DVec2::new(10., 0.), DVec2::new(10., 10.)],
             colors: Some(vec![red, blue, blue]),
             visible: true,

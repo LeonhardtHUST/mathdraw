@@ -9,8 +9,8 @@ use crate::types::{Asset2D, AssetFlattenSpec, VectorShape2D};
 use crate::types::{ColorRgba, StrokeStyle};
 
 /// PDF-native 2D path command (1:1 mapping to PDF m/l/c/h operators plus quad/arc helpers).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "op")]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
 pub enum PathCmd {
     MoveTo { x: f64, y: f64 },
     LineTo { x: f64, y: f64 },
@@ -22,6 +22,7 @@ pub enum PathCmd {
 
 /// Styled 2D path primitive carrying optional fill, fill rule, and stroke.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Path2DItem {
     pub cmds: Vec<PathCmd>,
     #[serde(default)]
@@ -32,6 +33,19 @@ pub struct Path2DItem {
     pub stroke: Option<StrokeStyle>,
     #[serde(default)]
     pub dash_offset_pt: f32,
+}
+
+impl Path2DItem {
+    /// Exact, positively oriented rectangles can use native rectangle operators.
+    pub fn rect(&self) -> Option<[f64; 4]> {
+        use PathCmd::*;
+        let [MoveTo { x, y }, LineTo { x: x1, y: y1 }, LineTo { x: x2, y: y2 }, LineTo { x: x3, y: y3 }, Close] =
+            self.cmds[..]
+        else {
+            return None;
+        };
+        (y == y1 && x1 == x2 && y2 == y3 && x3 == x && x1 > x && y2 > y).then_some([x, y, x1 - x, y2 - y])
+    }
 }
 
 /// Ordered 2D scene-graph node inside an `Overlay2DLayer`.

@@ -197,7 +197,7 @@ mapArrow sp =
                          Just (dOn, dOff) -> dashedPolyline (maColor sp) (maStrokeWidth sp) dOn dOff shaftPts
                 w1 = (fst tip - hs * ex + hw * (-ey), snd tip - hs * ey + hw * ex)
                 w2 = (fst tip - hs * ex - hw * (-ey), snd tip - hs * ey - hw * ex)
-                headTri = [euFillPolygon (maColor sp) [tip, w1, w2]]
+                headTri = EuPolygonMark [tip, w1, w2] (maColor sp)
                 lblItems = case maLabel sp of
                   Nothing -> []
                   Just tex ->
@@ -211,7 +211,7 @@ mapArrow sp =
                         lny = ltx / lLen
                         pos = (lx + maLabelOffset sp * lnx, ly + maLabelOffset sp * lny)
                     in [euCenterLabel (maLabelScale sp) (maColor sp) pos tex]
-            in body ++ headTri ++ lblItems
+            in body ++ (headTri : lblItems)
 
 -- ============================================================================
 -- 3. Path Homotopy Families H(t, s)

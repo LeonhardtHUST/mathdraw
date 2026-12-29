@@ -64,14 +64,14 @@ impl Region2Data {
     }
 
     pub fn signed_area(&self) -> f64 {
-        let mut total = 0.0;
-        for comp in &self.components {
-            total += 0.5 * double_signed_area(&comp.outer);
-            for h in &comp.holes {
-                total += 0.5 * double_signed_area(h);
-            }
-        }
-        total
+        self.components.iter().map(ProfileRegion::signed_area).sum()
+    }
+}
+
+impl ProfileRegion {
+    /// Signed ink area for the normalized outer and hole windings.
+    pub fn signed_area(&self) -> f64 {
+        0.5 * (double_signed_area(&self.outer) + self.holes.iter().map(|ring| double_signed_area(ring)).sum::<f64>())
     }
 }
 
@@ -166,7 +166,7 @@ fn shapes_to_region2(shapes: Vec<Vec<Vec<[f64; 2]>>>, origin: [f64; 2], scale: f
     Region2Data { components }
 }
 
-fn validate_path_cmds(cmds: &[PathCmd]) -> Result<f64, String> {
+pub fn validate_path_cmds(cmds: &[PathCmd]) -> Result<f64, String> {
     let mut lo = DVec2::splat(f64::INFINITY);
     let mut hi = DVec2::splat(f64::NEG_INFINITY);
     let mut touch = |x: f64, y: f64| -> Result<(), String> {
@@ -376,7 +376,10 @@ fn resolve_rings(rings: &[Vec<[f64; 2]>], fill_rule: FillRule, radius: f64) -> R
     let refs: Vec<&[[f64; 2]]> = shifted.iter().map(Vec::as_slice).collect();
     let mut shapes = FloatOverlay::with_subj(&refs).overlay(IoOverlayRule::Subject, to_io_fill(fill_rule));
     if radius > 0. && !shapes.is_empty() {
-        shapes = shapes.outline(&OutlineStyle::new(radius)).outline(&OutlineStyle::new(-radius));
+        // Closing is extensive. A bevelled dilation followed by erosion
+        // alone shaves convex corners, so retain the source set as well.
+        let closed = shapes.outline(&OutlineStyle::new(radius)).outline(&OutlineStyle::new(-radius));
+        shapes = FloatOverlay::with_subj_and_clip(&shapes, &closed).overlay(IoOverlayRule::Union, IoFillRule::NonZero);
     }
     shapes_to_region2(shapes, origin, scale)
 }

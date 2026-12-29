@@ -11,6 +11,7 @@ mod region2;
 mod render;
 mod scene;
 mod text;
+pub(crate) mod transform;
 
 use mathdraw_cas_worker::CasWorkerClient;
 use mathdraw_core::{GeomHandle, ParamSurfaceGrid};
@@ -26,6 +27,7 @@ pub(crate) struct DaemonShared {
     pub(crate) cache: Arc<Mutex<DaemonCache>>,
     pub(crate) cas_client: Arc<Mutex<CasWorkerClient>>,
     pub(crate) anims: Arc<export::AnimRegistry>,
+    pub(crate) transform_bytes: usize,
     pub(crate) active_transform_jobs: Arc<AtomicUsize>,
 }
 
@@ -35,6 +37,7 @@ impl DaemonShared {
             cache: Arc::new(Mutex::new(cache)),
             cas_client: Arc::new(Mutex::new(cas_client)),
             anims: Arc::new(export::AnimRegistry::default()),
+            transform_bytes: 512 * 1024 * 1024,
             active_transform_jobs: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -46,10 +49,11 @@ impl DaemonShared {
 pub(super) fn dispatch_request(
     req: RpcRequest,
     shared: &DaemonShared,
-    pins: &mut HashSet<GeomHandle>,
+    scope: &mut crate::scopes::Scope,
     anim: &mut export::AnimOwnership,
 ) -> RpcResponse {
     use RpcRequest::*;
+    let pins = &mut scope.pins;
     match req {
         RequireProtocol { version } if version == crate::protocol::CORE_RPC_VERSION => RpcResponse::Ok,
         RequireProtocol { .. } => RpcResponse::Err {
@@ -100,9 +104,7 @@ pub(super) fn dispatch_request(
         RenderWith { view, viewport_pt, scene } => {
             render::render_2d_concurrent(viewport_pt, &scene, &view, &shared.cache, pins)
         }
-        TransformBox { diagram, spec } => {
-            render::transform_box_concurrent(&diagram, &spec, &shared.active_transform_jobs, &shared.cache, pins)
-        }
+        TransformBox { action } => transform::dispatch(action, shared, scope),
         StackBoxes { diagrams } => render::stack_boxes_concurrent(&diagrams, &shared.cache, pins),
         req @ (ExportPdf { .. }
         | ExportSvg { .. }
@@ -297,10 +299,10 @@ fn dispatch_export_concurrent(req: RpcRequest, shared: &DaemonShared, anim: &mut
                 Err(error) => RpcResponse::Err { error },
             }
         }
-        ExportSvg { path, diagram } => {
+        ExportSvg { path, diagram, svg_spec } => {
             let resolved = export::collect_layout_panel_arcs(&diagram, &mut shared.cache.lock().unwrap());
             match resolved {
-                Ok(r) => export::svg_owned(&path, &r),
+                Ok(r) => export::svg_owned(&path, &r, svg_spec),
                 Err(error) => RpcResponse::Err { error },
             }
         }

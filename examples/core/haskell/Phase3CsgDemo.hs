@@ -124,7 +124,7 @@ buildCsgDemo outPdf outSvg outGlb = do
 
   let page = hcat [pUnion, strutX 12.0, pInter, strutX 12.0, pCut]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
   shipoutGlb outGlb cutScene
 
 renderPreview :: IO ()

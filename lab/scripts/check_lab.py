@@ -135,9 +135,13 @@ def expected_checks():
     return set(names)
 
 
-def run_labspec(sock_path: Path) -> int:
+def run_labspec(sock_path: Path, tmp_dir: Path) -> int:
     print("[Tests] Running LabSpec unit & live-daemon suite...")
     env = dict(os.environ, MATHDRAW_SOCKET=str(sock_path))
+    env["MATHDRAW_LAB_ARTIFACTS"] = str(tmp_dir)
+    binary = REPO_ROOT / "target/release/mathdraw"
+    if binary.is_file():
+        env.setdefault("MATHDRAW_BIN", str(binary))
     expected = expected_checks()
     if shutil.which("cabal"):
         cmd = ["cabal", "test", "lab-test", "--test-show-details=direct"]
@@ -439,6 +443,12 @@ def review_jobs():
         ("26_geometric_prover_theater", LAB_ROOT / "demos" / "GeometricProverTheater.hs", "figure"),
         ("27_manifold_showcase", LAB_ROOT / "demos" / "ManifoldShowcase.hs", "figure"),
         ("28_sketch_showcase", LAB_ROOT / "demos" / "SketchShowcase.hs", "figure"),
+        ("29a_box_transform_lines", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "linesPage"),
+        ("29b_box_transform_rdo", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "rdoPage"),
+        ("29c_box_transform_wash", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "washPage"),
+        ("29d_box_transform_sketch", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "sketchPage"),
+        ("29e_box_transform_hatch", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "hatchPage"),
+        ("29f_box_transform_animation", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "animationPage"),
         ("style_01_paper", LAB_ROOT / "demos" / "StyleReplications.hs", "gauss01Paper"),
         ("style_07_textbook", LAB_ROOT / "demos" / "StyleReplications.hs", "work07Textbook"),
     ]
@@ -466,7 +476,10 @@ def run_checks(full):
         jobs = jobs[:4]
     with tempfile.TemporaryDirectory(prefix="mathdraw_lab_") as tmp, cli.private_daemon(REPO_ROOT) as (sock, _):
         tmp_dir = Path(tmp)
-        run_labspec(sock)
+        run_labspec(sock, tmp_dir)
+        if full:
+            subprocess.run(['node', str(REPO_ROOT / 'scripts/audits/check_animation.js'),
+                            '--projected-ink', str(tmp_dir / 'ink.mdva')], check=True)
         print(f"Rendering {len(jobs)} PDF and SVG pairs")
         for name, hs, tgt in jobs:
             pdf = tmp_dir / f"{name}.pdf"

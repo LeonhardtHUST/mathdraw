@@ -159,7 +159,7 @@ buildPhase3Demo outPdf outSvg outGlb = do
 
   let page = grid2D 12.0 12.0 [[topLeft, topRight], [botLeft, botRight]]
   pdf outPdf page
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
   shipoutGlb outGlb boolScene
 
 renderPreview :: IO ()

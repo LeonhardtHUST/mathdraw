@@ -54,8 +54,9 @@ pub use region2::{
     region_signed_distance, Field2Spec, FillRule, PointClass, Region2Data, RegionOp,
 };
 pub use scene::{
-    Curve3D, Ink, LightingSpec, Paint, ProjectedCurve2D, ProjectedOutline2D, ProjectedPoly2D, ProjectedTri2D,
-    RenderError, RenderedScene2D, Scene3D, SceneMesh,
+    contour_path, Band, Curve3D, Endpoint, Ink, LightingSpec, Paint, PaintGroup, PaintIter, PaintRole, PanelLayer, Pen,
+    ProjectedCurve2D, ProjectedOutline2D, ProjectedPoly2D, ProjectedTri2D, RenderError, RenderedScene2D, Scene3D,
+    SceneMesh, Sheet, Source, SourceNode, StrokeLimits, StrokeSpan, StrokeTrace,
 };
 pub use sdf3::{
     mesh_signed_distance3_grid_par, mesh_signed_distance3_points_par, MeshSdfAccel, SdfError, SdfSignMode,

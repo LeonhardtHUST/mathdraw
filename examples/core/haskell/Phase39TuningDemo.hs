@@ -350,7 +350,7 @@ buildTuningDemo outPdf outSvg = do
       botRow = hcat [p3, strutX 12.0, p4]
       page   = vcat [topRow, strutY 12.0, botRow]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

@@ -70,7 +70,7 @@ example = do
       view  = ViewSpec cam light rnd Nothing
   page <- renderScene view (Viewport 420.0 420.0) scene
   pdf "review/blender_uv_sphere.pdf" page
-  shipoutSvg "review/blender_uv_sphere.svg" page
+  shipoutSvg "review/blender_uv_sphere.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

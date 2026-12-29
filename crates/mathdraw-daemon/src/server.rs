@@ -20,6 +20,8 @@ use crate::dispatch::{dispatch_request, DaemonShared};
 use crate::protocol::{EngineError, RpcRequest, RpcResponse};
 use crate::scopes::PinStack;
 
+pub(crate) const FRAME_BYTES: usize = 256 * 1024 * 1024;
+
 /// Reads a single 4-byte big-endian length-prefixed MessagePack frame.
 /// Returns Ok(None) on clean EOF.
 fn read_frame(stream: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
@@ -30,10 +32,12 @@ fn read_frame(stream: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
         Err(e) => return Err(e),
     }
     let len = u32::from_be_bytes(len_buf) as usize;
-    if len > 256 * 1024 * 1024 {
+    if len > FRAME_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "RPC frame exceeds 256 MiB"));
     }
-    let mut payload = vec![0u8; len];
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(len).map_err(io::Error::other)?;
+    payload.resize(len, 0);
     stream.read_exact(&mut payload)?;
     Ok(Some(payload))
 }
@@ -41,7 +45,7 @@ fn read_frame(stream: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
 /// Writes a single 4-byte big-endian length-prefixed MessagePack frame.
 fn write_frame(stream: &mut impl Write, resp: &RpcResponse) -> io::Result<()> {
     let bytes = rmp_serde::to_vec_named(resp).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if bytes.len() > 256 * 1024 * 1024 {
+    if bytes.len() > FRAME_BYTES {
         return write_frame(
             stream,
             &RpcResponse::Err { error: EngineError::new("RPC_LIMIT", "response exceeds 256 MiB") },
@@ -146,7 +150,10 @@ fn handle_client(mut stream: impl Read + Write, shared: &DaemonShared) {
         let stage = decoded.as_ref().map_or("invalid", stage);
         let resp = match decoded {
             Ok(req) => dispatch_scoped(req, shared, &mut pin_stack, &mut anim),
-            Err(e) => RpcResponse::Err { error: EngineError::new("DECODE_ERROR", e.to_string()) },
+            Err(e) => {
+                pin_stack.top_mut().pending = None;
+                RpcResponse::Err { error: EngineError::new("DECODE_ERROR", e.to_string()) }
+            }
         };
         if profile {
             let (root, local) = pin_stack.counts();
@@ -204,13 +211,14 @@ pub fn serve_unix_socket(
     cache: DaemonCache,
     cas_timeout: Duration,
     adapter: Option<PathBuf>,
+    transform_bytes: usize,
 ) -> io::Result<()> {
     let worker = std::env::current_exe()?.with_file_name("mathdraw-cas-worker");
     let mut cas_client = CasWorkerClient::with_timeout(worker, cas_timeout);
     if let Some(path) = adapter {
         cas_client.attach(CasWorkerClient::with_timeout(path, cas_timeout));
     }
-    let shared = Arc::new(DaemonShared::new(cache, cas_client));
+    let shared = Arc::new(DaemonShared { transform_bytes, ..DaemonShared::new(cache, cas_client) });
     // Binding must never replace a live listener or an unrelated file.
     let shutdown = shutdown_handler(socket_path)?;
     let listener = UnixListener::bind(socket_path)?;
@@ -361,6 +369,90 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    fn callback_start(diagram: crate::protocol::Diagram2DRef, budget: usize) -> RpcRequest {
+        use mathdraw_export::transform::{Form, Operation, Selection};
+        let op = Operation::Rewrite { select: Selection::Form { form: Form::Fill } };
+        RpcRequest::TransformBox {
+            action: crate::protocol::TransformAction::Start { diagram, operations: vec![op], budget: Some(budget) },
+        }
+    }
+
+    fn keep(token: u64, step: usize, id: usize) -> RpcRequest {
+        use mathdraw_export::transform::{Edit, Reply};
+        let edits = vec![Reply { id, edit: Edit::Keep }];
+        RpcRequest::TransformBox { action: crate::protocol::TransformAction::Resume { token, step, edits } }
+    }
+
+    #[test]
+    fn transform_positions_are_bound_to_scope_connection_step_and_snapshot() {
+        let shared = test_shared(DaemonCacheConfig::default());
+        let mut a = PinStack::new();
+        let mut b = PinStack::new();
+        let call =
+            |stack: &mut PinStack, request| dispatch_scoped(request, &shared, stack, &mut AnimOwnership::default());
+        let RpcResponse::Diagram { diagram } = call(&mut a, overlay_req(0.)) else { panic!() };
+        let start = || callback_start(diagram.clone(), 65536);
+        a.push();
+        let response = call(&mut a, start());
+        let encoded = rmp_serde::to_vec_named(&response).unwrap();
+        let RpcResponse::Items { token, step, items } = rmp_serde::from_slice(&encoded).unwrap() else {
+            panic!("{response:?}")
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].source.child, [0]);
+        b.push();
+        assert!(matches!(call(&mut b, keep(token, step, 0)), RpcResponse::Err { .. }));
+        a.push();
+        assert!(matches!(call(&mut a, keep(token, step, 0)), RpcResponse::Err { .. }));
+        assert!(matches!(call(&mut a, RpcRequest::EndScope { transfer: vec![] }), RpcResponse::Ok));
+        assert!(matches!(call(&mut a, keep(token, step, 0)), RpcResponse::Done { .. }));
+        assert!(matches!(call(&mut a, keep(token, step, 0)), RpcResponse::Err { .. }));
+        for (step, id) in [(1, 0), (0, 2)] {
+            let RpcResponse::Items { token, .. } = call(&mut a, start()) else { panic!() };
+            assert!(matches!(call(&mut a, keep(token, step, id)), RpcResponse::Err { .. }));
+            assert!(a.top_mut().pending.is_none());
+        }
+        let RpcResponse::Items { token, .. } = call(&mut a, start()) else { panic!() };
+        call(&mut a, RpcRequest::EndScope { transfer: vec![] });
+        assert!(matches!(call(&mut a, keep(token, step, 0)), RpcResponse::Err { .. }));
+        a.push();
+        assert!(matches!(call(&mut a, start()), RpcResponse::Items { .. }));
+        call(&mut a, RpcRequest::EndSession);
+        assert_eq!(a.counts(), (0, 0));
+        assert!(a.top_mut().pending.is_none());
+    }
+
+    #[test]
+    fn a_batch_does_not_fetch_unselected_geometry_and_budget_failure_keeps_the_original() {
+        use crate::protocol::Diagram2DRef;
+        use mathdraw_export::transform::{Form, Operation, Selection};
+        let shared = test_shared(DaemonCacheConfig::default());
+        let mut pins = PinStack::new();
+        let mut call = |req| dispatch_scoped(req, &shared, &mut pins, &mut AnimOwnership::default());
+        let RpcResponse::Diagram { diagram } = call(overlay_req(0.)) else { panic!() };
+        call(RpcRequest::BeginScope);
+        let repeated = |n| Diagram2DRef::HCat { items: vec![diagram.clone(); n] };
+        let RpcResponse::Err { error } = call(callback_start(repeated(1000), 65536)) else { panic!() };
+        assert_eq!(error.code, "TRANSFORM_BUDGET_EXCEEDED");
+        for n in [10, 1000] {
+            let action = callback_start(repeated(n), 1 << 25);
+            let RpcResponse::Items { token, step, items } = call(action) else { panic!() };
+            assert_eq!(items.len(), n);
+            let mut req = keep(token, step, 0);
+            let RpcRequest::TransformBox { action: crate::protocol::TransformAction::Resume { edits, .. } } = &mut req
+            else {
+                panic!()
+            };
+            edits.extend(
+                (1..n).map(|id| mathdraw_export::transform::Reply { id, edit: mathdraw_export::transform::Edit::Keep }),
+            );
+            assert!(matches!(call(req), RpcResponse::Done { .. }));
+        }
+        let op = Operation::KeepOnly { select: Selection::Form { form: Form::Fill } };
+        let action = crate::protocol::TransformAction::Start { diagram, operations: vec![op], budget: Some(65536) };
+        assert!(matches!(call(RpcRequest::TransformBox { action }), RpcResponse::Done { .. }));
     }
 
     fn begin_anim_req(path: &Path, frame_count: u32) -> RpcRequest {

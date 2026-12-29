@@ -21,7 +21,7 @@ exportFrame rig tl outDir idx =
         svgPath = outDir ++ "/" ++ printf "frame_%03d.svg" idx
     box <- renderRigFrame rig (orbitViewAt t) orbitViewport (orbitUpdatesAt t)
     void (C.shipoutPdf pdfPath (C.PdfSpec C.PdfPreferEmbedded Nothing) box)
-    C.shipoutSvg svgPath box
+    C.shipoutSvg svgPath C.defaultSvgSpec box
 
 runVerify :: String -> FilePath -> IO ()
 runVerify sock outDir = do

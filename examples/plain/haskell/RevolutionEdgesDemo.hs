@@ -71,7 +71,7 @@ example = do
   methods <- construction
   let page = vcat [low, high, methods]
   pdf "review/revolution_edges.pdf" page
-  shipoutSvg "review/revolution_edges.svg" page
+  shipoutSvg "review/revolution_edges.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

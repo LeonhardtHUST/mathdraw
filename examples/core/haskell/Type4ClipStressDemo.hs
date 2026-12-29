@@ -216,7 +216,7 @@ buildDemo = do
       botRow = hcat [p3, strutX 10.0, p4]
       page   = vcat [topRow, strutY 10.0, botRow]
   void (shipoutPdf "review/type4_clip_stress_demo.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/type4_clip_stress_demo.svg" page
+  shipoutSvg "review/type4_clip_stress_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

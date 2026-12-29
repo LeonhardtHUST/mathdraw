@@ -1,5 +1,7 @@
 module MathDraw.Core.Wire
   ( expectArr
+  , decodePathCmd
+  , decodeProfileRegion
   , decodePoint2
   , decodePoint3
   , decodePointList
@@ -12,6 +14,7 @@ module MathDraw.Core.Wire
   , parseResponse
   ) where
 
+import MathDraw.Core.Types (PathCmd (..), ProfileRegion (..))
 import MathDraw.Wire.MsgPack
   ( MpVal (..)
   , expectDouble
@@ -101,3 +104,32 @@ parseResponse mkErr mpVal parseOk = do
   if status == "Err"
     then let (c, m) = decodeRpcError kvs in Left (mkErr c m)
     else mapWireErr mkErr (parseOk kvs)
+
+decodeProfileRegion :: MpVal -> Either String ProfileRegion
+decodeProfileRegion val = do
+  kvs <- expectMap val
+  rawOuter <- lookupKey "outer" kvs >>= expectArr
+  outer <- mapM decodePoint2 rawOuter
+  rawHoles <- lookupKey "holes" kvs >>= expectArr
+  holes <- mapM (\hv -> expectArr hv >>= mapM decodePoint2) rawHoles
+  Right (ProfileRegion outer holes)
+
+decodePathCmd :: MpVal -> Either String PathCmd
+decodePathCmd v = do
+  m <- expectMap v
+  let num k = lookupKey k m >>= expectDouble
+      pt i = (,) <$> num ("x" ++ i) <*> num ("y" ++ i)
+  op <- lookupKey "op" m >>= expectStr
+  case op of
+    "MoveTo" -> MoveTo <$> pt ""
+    "LineTo" -> LineTo <$> pt ""
+    "QuadTo" -> QuadTo <$> pt "1" <*> pt ""
+    "CubicTo" -> CubicTo <$> pt "1" <*> pt "2" <*> pt ""
+    "ArcTo" -> ArcTo <$> num "rx" <*> num "ry" <*> num "x_rot_deg"
+                     <*> flag m "large_arc" <*> flag m "sweep" <*> pt ""
+    "Close" -> Right ClosePath
+    _ -> Left "Invalid path command"
+  where
+    flag m k = case lookupKey k m of
+      Right (MpBool x) -> Right x
+      _ -> Left ("Expected boolean " ++ k)

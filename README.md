@@ -23,7 +23,7 @@ Things escalated.
     <td align="center" width="33%">
       <a href="assets/gallery/surface-plot-3d.png"><img src="assets/gallery/surface-plot-3d.png" width="268" alt="三维等高线分带曲面与科学坐标盒"/></a><br/>
       <strong>三维等高线分带曲面</strong><br/>
-      <sub>光滑曲面 <code>TriIsoBands</code> 分带 · 科学坐标盒与三色轴 · LaTeX 公式标注 · <a href="examples/plain/haskell/SurfacePlot3DDemo.hs">源码</a></sub>
+      <sub>光滑曲面 <code>makeBands</code> 分带 · 科学坐标盒与三色轴 · LaTeX 公式标注 · <a href="examples/plain/haskell/SurfacePlot3DDemo.hs">源码</a></sub>
     </td>
     <td align="center" width="33%">
       <a href="assets/gallery/coaxial-pencils.png"><img src="assets/gallery/coaxial-pencils.png" width="268" alt="正交共轴圆系与 50 标签全自动避让"/></a><br/>
@@ -64,7 +64,7 @@ Things escalated.
     <td align="center" width="33%">
       <a href="assets/animations/genus-morph.svg"><img src="assets/animations/genus-morph.svg" width="268" alt="亏格拓扑变形纯矢量动画"/></a><br/>
       <strong>亏格拓扑变形（Genus Morph）</strong><br/>
-      <sub>亏格 0 → 1 → 2 → 0 连续 SDF 融合 · <code>meshFromField3D</code> · <code>TriIsoBands</code> 矢量等值带 · <a href="examples/plain/haskell/GenusMorphAnim.hs">源码</a></sub>
+      <sub>亏格 0 → 1 → 2 → 0 连续 SDF 融合 · <code>meshFromField3D</code> · <code>makeBands</code> 矢量等值带 · <a href="examples/plain/haskell/GenusMorphAnim.hs">源码</a></sub>
     </td>
     <td align="center" width="33%">
       <a href="assets/animations/dodecahedron-unfolding.svg"><img src="assets/animations/dodecahedron-unfolding.svg" width="268" alt="十二面体展开纯矢量动画"/></a><br/>
@@ -103,10 +103,10 @@ python3 -B scripts/render_showcase.py
 
 `mathdraw` Haskell 库遵循类 TeX 的分层设计，共暴露四个纯 Haskell2010 模块：
 
-- **`MathDraw.Core`**（搭配 `MathDraw.Core.Tuning`、`MathDraw.Core.Dual`）：不可约微核层，提供 `Draw` 原语与纯二维盒排版（Core RPC 13），零默认参数、零语法糖。详参 [PRIMITIVES.zh-CN.md](docs/PRIMITIVES.zh-CN.md)。
+- **`MathDraw.Core`**（搭配 `MathDraw.Core.Tuning`、`MathDraw.Core.Dual`）：不可约微核层，提供 `Draw` 原语与纯二维盒排版（Core RPC 14），零默认参数、零语法糖。详参 [PRIMITIVES.zh-CN.md](docs/PRIMITIVES.zh-CN.md)。
 - **几何描边**可分别指定折角、端帽和斜接上限。比较锐角、虚线和短线的效果见[极限描边示例](examples/plain/stress/StrokeExtremesDemo.hs)，从仓库根目录运行 `python3 -B scripts/render_stress.py --figure 14`。参见[原语手册](docs/PRIMITIVES.zh-CN.md#描边几何)。
 - **`MathDraw.Plain`**：直接构建在 `MathDraw.Core` 之上的单文件日常格式库（类比 `plain.tex`），自动重导出 `Core` / `Tuning` / `Dual`，提供与 Rust 内核对齐的 `default*` 默认记录、管道符 `(|>)`、`with*` 记录修改器、三维向量/平面/矩阵代数、解析采样和二维盒排版组合子。详参 [PLAIN.zh-CN.md](docs/PLAIN.zh-CN.md)。
-- **`lab/`（`MathDraw.Lab.*`）**：高阶领域扩展与实验层（二维出版主题、尺规作图、声明式几何约束求解与吴方法证明、排版研究等）。`MathDraw.Core`（RPC v13）与 `MathDraw.Plain` 为稳定基线，`lab/` 保持更灵活的迭代节奏。详参 [lab/API_REFERENCE.md](lab/API_REFERENCE.md)。
+- **`lab/`（`MathDraw.Lab.*`）**：高阶领域扩展与实验层（二维出版主题、尺规作图、声明式几何约束求解与吴方法证明、排版研究等）。`MathDraw.Core`（RPC v14）与 `MathDraw.Plain` 为稳定基线，`lab/` 保持更灵活的迭代节奏。详参 [lab/API_REFERENCE.md](lab/API_REFERENCE.md)。
 
 ## 最小示例
 
@@ -125,12 +125,16 @@ example = do
       scene = meshNode ball mat defaultSilhouette
   page <- renderScene defaultView (Viewport 144.0 144.0) scene
   pdf "sphere.pdf" page
-  shipoutSvg "sphere.svg" page
+  shipoutSvg "sphere.svg" defaultSvgSpec page
   shipoutGlb "sphere.glb" scene
 
 main :: IO ()
 main = runMathDrawDefault example >>= either (die . show) pure
 ```
+
+### 投影后的选择与变换
+
+`transformBox` 可按布局位置、输入节点、图元用途及显隐笔选择绘制内容。用 `<>` 按顺序组合线稿提取、路径简化、分带和局部改写。手绘笔法由 Lab 提供。静态 SVG 用 `shipoutSvg path defaultSvgSpec box`，动画帧可选 `animationSvgSpec`。[原语与预算](docs/PRIMITIVES.zh-CN.md) · [六组应用与核对方法](docs/mathdraw-transform-box-refactor-plan.md)
 
 ## 文字与字形几何
 
@@ -165,15 +169,17 @@ cargo build --release --workspace --locked
 cabal run --offline exe:quickstart-2d-demo
 ```
 
-下列命令生成七组示例的带书签合册 `review/mathdraw_demos.pdf`，包括全尺寸压力图和动画样例关键帧。这次人工审阅通过的版本共 132 页，41,812,395 字节。逐页来源见 `review/mathdraw_demos.index.tsv`。
+下列命令生成七组示例的带书签合册 `review/mathdraw_demos.pdf`，包括全尺寸压力图和动画样例关键帧。当前合册共 146 页，42,578,348 字节。第 117 页为手绘流形与映射箭头，第 118 至 123 页为已审阅的[六个投影变换示例](docs/mathdraw-transform-box-refactor-plan.md)。逐页来源见 `review/mathdraw_demos.index.tsv`。
 
 ```sh
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
+全尺寸压力图 `09-gouraud-800-2048` 需要比默认值更大的面板缓存。本次单独以 `--max-cache-mb 640` 生成该页。[资源与复验记录](docs/ARCHITECTURE.md#回归与性能记录)
+
 Type 4 导出按可见范围合批，完整保留轮廓、孔洞和透明画序。发布版同目录的 119 页从 49,834,432 字节缩到 30,101,108 字节（−39.60%）。[Type 4 导出与复验](docs/PDF_TYPE4.md) · [性能与审阅记录](docs/ARCHITECTURE.md#性能基线)
 
-SVG 和 PDF 共用可见性计算。116 份同名单页中，SVG 总体积为 64,521,732 字节，约为 PDF 的 1.87 倍。SVG 用每个三角形的平均色表示网格，PDF 在三角形内插值。需要比较阅读器表现时，请分开看首次显示和缩放。[SVG 体积、首次显示与缩放](docs/SVG.md)
+SVG 和 PDF 共用可见性计算。116 份同名单页中，SVG 总体积为 64,521,732 字节，约为 PDF 的 1.87 倍。SVG 在切分前计算源三角形的平均色，PDF 在三角形内插值。需要比较阅读器表现时，请分开看首次显示和缩放。[SVG 体积、首次显示与缩放](docs/SVG.md)
 
 ### 方式二：从预编译压缩包安装（Linux x86-64）
 

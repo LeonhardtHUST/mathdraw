@@ -370,14 +370,17 @@ extrudeAsset       :: ExtrudeSpec -> Double -> Asset2D -> Draw Mesh3D
 rdoWash           :: RdoProfile
 rdoGrid           :: RdoProfile
 rdoRim            :: RdoProfile
-transformCompact  :: BoxTransformSpec
-transformBalanced :: BoxTransformSpec
-transformContours :: Int -> StrokeStyle -> BoxTransformSpec
+transformLines    :: RdoProfile -> RdoProfile -> BoxTransform
+transformCompact  :: BoxTransform
+transformBalanced :: BoxTransform
+transformContours :: Int -> StrokeStyle -> BoxTransform
+animationSvgSpec  :: SvgSpec
 animSpecCompact   :: Int -> MdvaSpec
 ```
 
-- `rdoWash`, `rdoGrid`, and `rdoRim` are rate-distortion simplification presets tuned for wash fills, grid/polygon lines, and crisp silhouette rims.
-- `transformCompact` and `transformBalanced` configure `transformBox` with `TriIsoBands` (16 and 24 bands respectively) plus matching stroke/polygon RDO; `transformContours levels st` extracts `levels` luminance contour lines with stroke `st`.
+- [MathDraw.Plain](../haskell/src/MathDraw/Plain.hs) defines `rdoWash`, `rdoGrid` and `rdoRim` as `RdoProfile 0.65 0.5 0.035`, `RdoProfile 0.45 0.5 0.025` and `RdoProfile 0.25 0.25 0.01`. These give maximum error and quantum in pt, then rate weight.
+- `transformLines grid rim` simplifies curves and mesh edges with `grid` and outlines with `rim`. `transformCompact` and `transformBalanced` apply 16 and 24 bands before simplifying lines. Both require a principal variance ratio of 0.96. Gamma is 0.86 or 0.90 and minimum area is 2 or 1 pt² respectively. `transformContours levels st` draws luminance contours. Use `transformBox program panel` to execute steps composed left to right with `<>`.
+- `shipoutSvg "page.svg" defaultSvgSpec panel` preserves normal precision. `animationSvgSpec = SvgSpec 0.075 2` allows up to 0.075 pt extra mesh displacement and 2 RGB8 levels of change per channel. Pass the export preset explicitly.
 - `animSpecCompact fps` builds a looping vector-only `MdvaSpec` at `fps` frames per second using `CoordI32PlanarDelta` with `mdvaCoordScale = 16.0` (1/16 pt quantization step, matching the daemon default) and `mdvaGopSize = 60`.
 
 ## 3. Example Suites

@@ -74,7 +74,7 @@ fn export(s: &Scene3D) -> Result<(Vec<u8>, String), String> {
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
     Ok((
         write_vector_pdf(160., 160., &panels, mathdraw_export::PdfTextMode::PdfOutlines).map_err(|e| e.to_string())?.0,
-        write_vector_svg(160., 160., &panels).map_err(|e| e.to_string())?,
+        write_vector_svg(160., 160., &panels, Default::default()).map_err(|e| e.to_string())?,
     ))
 }
 

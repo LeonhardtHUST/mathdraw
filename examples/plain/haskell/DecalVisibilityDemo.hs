@@ -68,7 +68,7 @@ example = do
   lower <- row png "PNG" walls
   let page = vcat [upper, lower]
   pdf "review/decal_visibility.pdf" page
-  shipoutSvg "review/decal_visibility.svg" page
+  shipoutSvg "review/decal_visibility.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

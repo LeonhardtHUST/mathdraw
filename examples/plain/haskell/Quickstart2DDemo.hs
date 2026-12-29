@@ -230,7 +230,7 @@ buildDemo = do
 
   panel <- renderScene viewSpec vp scene
   pdf "review/quickstart_2d_demo.pdf" panel
-  shipoutSvg "review/quickstart_2d_demo.svg" panel
+  shipoutSvg "review/quickstart_2d_demo.svg" defaultSvgSpec panel
 
 renderPreview :: IO ()
 renderPreview = do

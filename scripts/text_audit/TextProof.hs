@@ -25,12 +25,12 @@ proof dir = C.withScope C.ReleaseAll $ do
         item = C.StampedAsset2D 8 8 w h ink Nothing
     C.renderOverlay (C.Viewport (w+16) (h+16)) (C.Overlay2DLayer Nothing C.FillNonZero 1 [C.OverlayStamp item])
   let sheet = C.hcat [panel,panel]
-  C.shipoutSvg (dir ++ "/outlines.svg") sheet
+  C.shipoutSvg (dir ++ "/outlines.svg") C.defaultSvgSpec sheet
   outline <- C.shipoutPdf (dir ++ "/outlines.pdf") (C.PdfSpec C.PdfOutlines Nothing) sheet
   unless (null (C.pdfFonts outline) && C.pdfOutlinedGlyphs outline > 0) (error "outline policy")
   native <- C.shipoutPdf (dir ++ "/native.pdf") (C.PdfSpec C.PdfRequireEmbedded Nothing) sheet
   preferred <- C.shipoutPdf (dir ++ "/preferred.pdf") (C.PdfSpec C.PdfPreferEmbedded Nothing) sheet
-  C.shipoutSvg (dir ++ "/reverse.svg") sheet
+  C.shipoutSvg (dir ++ "/reverse.svg") C.defaultSvgSpec sheet
   unless (preferred == native && length (C.pdfFonts native) == 1
           && C.pdfEmbeddedGlyphs native == C.pdfOutlinedGlyphs outline
           && C.pdfUnmappedGlyphs native == 0 && not (C.pdfTexWritten native)) (error "embedding policy")

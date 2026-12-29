@@ -1,6 +1,8 @@
 module MathDraw.Wire.MsgPack
   ( MpVal (..)
   , encodeMp
+  , checkEncodedSize
+  , frameLimit
   , decodeMp
   , lookupKey
   , expectUInt
@@ -13,7 +15,7 @@ import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.Char (chr, ord)
 import Data.Word (Word32, Word64, Word8)
-import GHC.Float (castDoubleToWord64, castWord64ToDouble)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble, castWord32ToFloat)
 
 -- Minimal MessagePack value representation in pure Haskell2010.
 data MpVal
@@ -156,6 +158,33 @@ encodeMp val = case val of
   MpArr xs   -> encodeArr xs
   MpMap kvs  -> encodeMap kvs
 
+frameLimit :: Word64
+frameLimit = 256 * 1024 * 1024
+
+-- Charge each element as it is forced. Even an unbounded stream of
+-- replacement commands must stop before constructing the encoded frame.
+checkEncodedSize :: Word64 -> MpVal -> Either String ()
+checkEncodedSize limit value = () <$ visit limit value
+  where
+    charge left n
+      | n <= left = Right (left - n)
+      | otherwise = Left ("requires at least " ++ show (limit - left + n)
+                         ++ " bytes, available " ++ show limit)
+    visit left item = case item of
+      MpArr xs -> container visit left xs
+      MpMap xs -> container pair left xs
+      MpBin bs -> charge left (5 + fromIntegral (BS.length bs))
+      MpFloat x -> x `seq` charge left 9
+      _ -> charge left (fromIntegral (BS.length (encodeMp item)))
+    pair left (k,v) = visit left (MpStr k) >>= (`visit` v)
+    container step left xs = charge left 1 >>= \remaining -> go remaining (0 :: Int) xs
+      where
+        go free _ [] = Right free
+        go free count (y:ys) = do
+          rest <- if count == 15 || count == 65535 then charge free 2 else Right free
+          space <- step rest y
+          go space (count + 1) ys
+
 takeBytes :: Int -> BS.ByteString -> Either String (BS.ByteString, BS.ByteString)
 takeBytes n bs
   | BS.length bs < n = Left "unexpected EOF while decoding MessagePack"
@@ -194,17 +223,15 @@ decodeStrLen n bs = do
   str <- decodeUtf8Bytes (BS.unpack raw)
   Right (MpStr str, rest)
 
-decodeArrItems :: Int -> BS.ByteString -> Either String ([MpVal], BS.ByteString)
-decodeArrItems 0 bs = Right ([], bs)
-decodeArrItems n bs = do
-  (x, rest1) <- decodeOne bs
-  (xs, rest2) <- decodeArrItems (n - 1) rest1
-  Right (x : xs, rest2)
-
 decodeArrLen :: Int -> BS.ByteString -> Either String (MpVal, BS.ByteString)
-decodeArrLen n bs = do
-  (xs, rest) <- decodeArrItems n bs
-  Right (MpArr xs, rest)
+decodeArrLen count bytes
+  | count > BS.length bytes = Left "array length exceeds frame"
+  | otherwise = loop count bytes []
+  where
+    loop 0 rest acc = Right (MpArr (reverse acc), rest)
+    loop n raw acc = do
+      (value, rest) <- decodeOne raw
+      loop (n - 1) rest (value : acc)
 
 decodeMapItems :: Int -> BS.ByteString -> Either String ([(String, MpVal)], BS.ByteString)
 decodeMapItems 0 bs = Right ([], bs)
@@ -230,6 +257,7 @@ decodeTag tag rest
   | tag == 0xc0               = Right (MpNil, rest)
   | tag == 0xc2               = Right (MpBool False, rest)
   | tag == 0xc3               = Right (MpBool True, rest)
+  | tag == 0xca               = do (w, r) <- readU32 rest; Right (MpFloat (realToFrac (castWord32ToFloat w)), r)
   | tag == 0xcb               = do (w, r) <- readU64 rest; Right (MpFloat (castWord64ToDouble w), r)
   | tag == 0xc4               = do (h, r) <- takeBytes 1 rest; decodeBin (BS.index h 0) r
   | tag == 0xc5               = do (n, r) <- readU16 rest; decodeBin n r
@@ -242,6 +270,8 @@ decodeTag tag rest
   | tag == 0xda               = do (n, r) <- readU16 rest; decodeStrLen n r
   | tag == 0xdb               = do (n, r) <- readU32 rest; decodeStrLen (fromIntegral n) r
   | tag == 0xdc               = do (n, r) <- readU16 rest; decodeArrLen n r
+  | tag == 0xdd               = do (n, r) <- readU32 rest; decodeArrLen (fromIntegral n) r
+  | tag == 0xdf               = do (n, r) <- readU32 rest; decodeMapLen (fromIntegral n) r
   | tag == 0xde               = do (n, r) <- readU16 rest; decodeMapLen n r
   | otherwise                 = Left ("unsupported MessagePack tag: " ++ show tag)
 

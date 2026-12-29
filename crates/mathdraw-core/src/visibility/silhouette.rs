@@ -32,19 +32,23 @@ impl CubicBezier2D {
     }
 }
 
+use crate::hlr::{Endpoint, StrokeSpan};
+
 /// Ordered projected runs. Even coincident endpoints can belong to different chains.
 #[derive(Clone, Debug, Default)]
 pub struct SilhouettePaths {
     segments: Vec<CubicBezier2D>,
     ends: Vec<usize>,
+    pub spans: Vec<StrokeSpan>,
 }
 
 impl SilhouettePaths {
-    fn push_run(&mut self, fit: impl FnOnce(&mut Vec<CubicBezier2D>)) {
+    fn push_run(&mut self, span: StrokeSpan, fit: impl FnOnce(&mut Vec<CubicBezier2D>)) {
         let start = self.segments.len();
         fit(&mut self.segments);
         if self.segments.len() != start {
             self.ends.push(self.segments.len());
+            self.spans.push(span);
         }
     }
 
@@ -52,6 +56,7 @@ impl SilhouettePaths {
         let base = self.segments.len();
         self.ends.extend(other.ends.into_iter().map(|end| base + end));
         self.segments.extend(other.segments);
+        self.spans.extend(other.spans);
     }
 
     pub fn runs(&self) -> impl Iterator<Item = &[CubicBezier2D]> {
@@ -66,6 +71,7 @@ impl SilhouettePaths {
     pub fn heap_bytes(&self) -> usize {
         self.segments.capacity() * std::mem::size_of::<CubicBezier2D>()
             + self.ends.capacity() * std::mem::size_of::<usize>()
+            + self.spans.capacity() * size_of::<StrokeSpan>()
     }
 }
 
@@ -423,11 +429,42 @@ fn extract_paths(mut paths: Outlines) -> (Vec<CubicBezier2D>, Vec<CubicBezier2D>
     (take(StrokeLayer::Visible(0)), take(StrokeLayer::Hidden(0)))
 }
 
-fn flush_run(runs: &mut Vec<(StrokeLayer, Vec<Knot>)>, layer: Option<StrokeLayer>, current: &mut Vec<Knot>) {
-    if let Some(key) = layer.filter(|_| current.len() >= 2) {
-        runs.push((key, std::mem::take(current)));
-    } else {
-        current.clear();
+#[derive(Default)]
+struct Runs {
+    output: Vec<(StrokeLayer, StrokeSpan, Vec<Knot>)>,
+    span: StrokeSpan,
+    knots: Vec<Knot>,
+    last: Option<StrokeLayer>,
+}
+
+impl Runs {
+    fn finish(&mut self, end: Endpoint) {
+        self.span.end = end;
+        if let Some(key) = self.last.filter(|_| self.knots.len() >= 2) {
+            self.output.push((key, self.span, std::mem::take(&mut self.knots)));
+        }
+        self.knots.clear();
+        self.span.start = end;
+        self.span.arc[0] = self.span.arc[1];
+    }
+    fn push(&mut self, kind: Option<StrokeLayer>, a: Knot, b: Knot, crossing: bool, cut: bool) {
+        let split = self.knots.last().is_some_and(|p| p.point.distance(a.point) > ScreenTolerancePt::CONTOUR_SNAP_PT);
+        if split {
+            self.finish(Endpoint::Clipped);
+        } else if crossing || kind != self.last && self.span.arc[1] > 0. {
+            self.finish(if kind.is_none() || self.last.is_none() { Endpoint::Occluded } else { Endpoint::Join });
+        }
+        self.span.arc[1] += a.point.distance(b.point);
+        self.last = kind;
+        if kind.is_none() {
+            return;
+        }
+        if self.knots.is_empty() {
+            self.knots.push(a);
+        } else if cut && self.knots.len() > 1 {
+            self.knots.pop();
+        }
+        self.knots.push(b);
     }
 }
 
@@ -453,11 +490,14 @@ fn push_smooth_sil_crossing(
     }
 }
 
-fn split_runs(chain: &[IsoSample3D], view: &OutlineView<'_>) -> Vec<(StrokeLayer, Vec<Knot>)> {
+fn split_runs(chain: &[IsoSample3D], view: &OutlineView<'_>, id: usize) -> Vec<(StrokeLayer, StrokeSpan, Vec<Knot>)> {
     let OutlineView { bvhs, camera, viewport_pt, tuning, layer } = *view;
-    let mut runs = Vec::new();
-    let mut current = Vec::<Knot>::new();
-    let mut last = None;
+    let tip =
+        if chain.first().map(|k| k.pos) == chain.last().map(|k| k.pos) { Endpoint::Closed } else { Endpoint::Natural };
+    let mut runs = Runs::default();
+    runs.span.chain = id;
+    runs.span.start = tip;
+    let mut end = tip;
     let mut ts = Vec::new();
     let mut crossings = Vec::new();
     for pair in chain.windows(2) {
@@ -467,6 +507,10 @@ fn split_runs(chain: &[IsoSample3D], view: &OutlineView<'_>) -> Vec<(StrokeLayer
         else {
             continue;
         };
+        if lo > 0. {
+            runs.finish(Endpoint::Clipped);
+        }
+        end = if hi < 1. { Endpoint::Clipped } else { tip };
         ts.clear();
         ts.extend([0., 1.]);
         for (ctx, _) in bvhs {
@@ -494,30 +538,11 @@ fn split_runs(chain: &[IsoSample3D], view: &OutlineView<'_>) -> Vec<(StrokeLayer
             let boundary_front = boundary.is_some_and(|[ga, gb]| ga + (gb - ga) * t > 0.);
             let state = sample_occlusion(mid, boundary_front, bvhs, camera, tuning);
             let kind = layer(state, mid.pos);
-            let start = screen(u);
-            if crossings.contains(&u)
-                || kind != last
-                || current.last().is_some_and(|p| p.point.distance(start.point) > ScreenTolerancePt::CONTOUR_SNAP_PT)
-            {
-                flush_run(&mut runs, last, &mut current);
-            }
-            if kind.is_none() {
-                last = None;
-                continue;
-            }
-            if current.is_empty() {
-                current.push(start);
-            }
-            // Omit cuts with no visibility change, preserving original corners.
-            if u > 0. && kind == last && current.len() > 1 {
-                current.pop();
-            }
-            current.push(screen(v));
-            last = kind;
+            runs.push(kind, screen(u), screen(v), crossings.contains(&u), u > 0.);
         }
     }
-    flush_run(&mut runs, last, &mut current);
-    runs
+    runs.finish(end);
+    runs.output
 }
 
 fn simplify_micro_steps(pts: &[DVec2], min_step_pt: f64) -> Vec<DVec2> {
@@ -657,12 +682,12 @@ pub(crate) fn smooth_outlines(mesh: &TriMesh3D, view: &OutlineView<'_>) -> Outli
     let mut paths = Outlines::new();
     let corner_cos = tuning.sil_corner_split_deg.clamp(0.0, 180.0).to_radians().cos();
     let step_pt = tuning.sil_simplify_pt.max(0.0);
-    for chain in &chains_3d {
-        for (key, run) in split_runs(chain, view) {
+    for (id, chain) in chains_3d.iter().enumerate() {
+        for (key, span, run) in split_runs(chain, view, 2 * id) {
             let pts: Vec<_> = run.iter().map(|k| k.point).collect();
             let cleaned =
                 if key.hidden() { simplify_micro_steps(&pts, step_pt) } else { trim_cusp_hairpins(&pts, step_pt) };
-            paths.entry(key).or_default().push_run(|out| fit_catmull_rom_beziers(&cleaned, corner_cos, out));
+            paths.entry(key).or_default().push_run(span, |out| fit_catmull_rom_beziers(&cleaned, corner_cos, out));
         }
     }
     paths
@@ -950,9 +975,9 @@ fn project_edges(mesh: &TriMesh3D, segs: &[CreaseSeg3D], view: &OutlineView<'_>)
     let chains = chain_crease_segments_3d(segs, mesh);
     let corner_cos = view.tuning.sil_corner_split_deg.max(75.0).clamp(0.0, 180.0).to_radians().cos();
     let mut paths = Outlines::new();
-    for (chain, smooth) in &chains {
-        for (key, run) in split_runs(chain, view) {
-            paths.entry(key).or_default().push_run(|out| fit_edge_run(&run, *smooth, corner_cos, out));
+    for (id, (chain, smooth)) in chains.iter().enumerate() {
+        for (key, span, run) in split_runs(chain, view, 2 * id + 1) {
+            paths.entry(key).or_default().push_run(span, |out| fit_edge_run(&run, *smooth, corner_cos, out));
         }
     }
     paths
@@ -1004,7 +1029,9 @@ mod tests {
         for gap in [0., 0., 0.01] {
             let mut run = SilhouettePaths::default();
             let p = DVec2::new(gap, 0.);
-            run.push_run(|v| v.push(CubicBezier2D { p0: p, p1: DVec2::X, p2: DVec2::Y, p3: DVec2::ZERO }));
+            run.push_run(StrokeSpan::default(), |v| {
+                v.push(CubicBezier2D { p0: p, p1: DVec2::X, p2: DVec2::Y, p3: DVec2::ZERO })
+            });
             paths.append(run);
         }
         assert_eq!(paths.runs().map(|r| r.len()).collect::<Vec<_>>(), [1, 1, 1]);

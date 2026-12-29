@@ -90,7 +90,7 @@ fn verify(scene: &Scene3D, rendered: &RenderedScene2D, width: usize, height: usi
     let grid = Grid { step: DVec2::new(vp.0 / width as f64, vp.1 / height as f64), width, height };
     let expected = grid.reference(scene, vp);
     let mut actual = vec![f64::NEG_INFINITY; width * height];
-    for mesh in &rendered.meshes {
+    for mesh in rendered.meshes() {
         for tri in mesh.back_tris.iter().chain(&mesh.front_tris) {
             grid.sample(tri.p, tri.depth_key, |i, z, _| actual[i] = z);
         }
@@ -287,7 +287,7 @@ fn tube_fixture(separated: bool) -> Scene3D {
 fn single_mesh_parallel_tubes() {
     let scene = tube_fixture(false);
     let mut rendered = scene.render_2d((420., 420.)).unwrap();
-    rendered.background = Some(ColorRgba::rgb(0.08, 0.08, 0.11));
+    rendered.set_background(ColorRgba::rgb(0.08, 0.08, 0.11));
     dump_pdf_if_requested("red_1_single_mesh_36k_flip.pdf", &rendered);
     verify(&scene, &rendered, 360, 360);
 }
@@ -384,7 +384,7 @@ fn dense_penetration_and_three_cycle() {
     assert_eq!(mesh.indices.len(), 85);
     let scene = view(cam, vec![object(mesh)]);
     let mut rendered = scene.render_2d(vp).unwrap();
-    rendered.background = Some(ColorRgba::rgb(0.96, 0.96, 0.98));
+    rendered.set_background(ColorRgba::rgb(0.96, 0.96, 0.98));
     dump_pdf_if_requested("red_2_dense_penetration_and_3cycle.pdf", &rendered);
     verify(&scene, &rendered, 420, 280);
 }
@@ -422,7 +422,7 @@ fn crossing_lattice_enforces_the_requested_byte_budget() {
     }
     let mut scene = view(cam, meshes);
     let mut rendered = scene.render_2d(vp).unwrap();
-    rendered.background = Some(ColorRgba::rgb(0.08, 0.09, 0.12));
+    rendered.set_background(ColorRgba::rgb(0.08, 0.09, 0.12));
     dump_pdf_if_requested("red_3_budget_pressure.pdf", &rendered);
     verify(&scene, &rendered, 300, 300);
     scene.tuning.max_visibility_memory_bytes = 64 * 1024;

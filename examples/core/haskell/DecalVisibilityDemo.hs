@@ -106,7 +106,7 @@ example = do
   lower <- row png "PNG" walls
   let page = vcat [upper, lower]
   void (shipoutPdf "review/decal_visibility.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/decal_visibility.svg" page
+  shipoutSvg "review/decal_visibility.svg" defaultSvgSpec page
 
 main :: IO ()
 main = do

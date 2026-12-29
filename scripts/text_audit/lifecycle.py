@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 import shutil
 
-from session import CORE_RPC_VERSION, COLOR, daemon, overlay_layer, panel, stamp
+from session import SVG_SPEC, CORE_RPC_VERSION, COLOR, daemon, overlay_layer, panel, stamp
 
 DEST = Path("target/text-audit/after")
 FIXTURES = Path("assets/text")
@@ -33,7 +33,7 @@ def reject(rpc, op, code="INVALID_HANDLE", **args):
 
 def svg(rpc, diagram, name):
     path = DEST / (name + ".svg")
-    rpc("ExportSvg",path=str(path.resolve()),diagram=diagram)
+    rpc("ExportSvg",svg_spec=SVG_SPEC,path=str(path.resolve()),diagram=diagram)
     ET.parse(path)
     return path.read_bytes()
 

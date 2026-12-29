@@ -45,7 +45,7 @@ impl fmt::Display for RenderError {
 impl std::error::Error for RenderError {}
 
 /// Account for live buffer capacities, not the number of pairs ever visited.
-pub(super) struct Workspace {
+pub struct Workspace {
     limit: usize,
     faces: usize,
     used: Cell<usize>,
@@ -56,6 +56,10 @@ pub(super) struct Workspace {
 impl Workspace {
     pub fn new(limit: usize, faces: usize) -> Self {
         Self { limit, faces, used: Cell::new(0), peak: Cell::new(0), fragments: Cell::new(0) }
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.limit - self.used.get()
     }
 
     fn exhausted(&self, stage: &'static str, requested_bytes: usize) -> RenderError {

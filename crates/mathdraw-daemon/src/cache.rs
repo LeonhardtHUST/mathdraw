@@ -65,7 +65,7 @@ pub enum CachedPayload {
     CurveBranches(CachedCurveBranches),
     Region2(Region2Data),
     Prepared(std::sync::Arc<PreparedScene>),
-    FramePanel(Arc<RenderedScene2D>),
+    ScopedPanel(Arc<RenderedScene2D>),
 }
 
 pub struct DaemonCache {
@@ -161,65 +161,123 @@ fn shapes_bytes(shapes: &Vec<mathdraw_core::VectorShape2D>) -> usize {
             .sum::<usize>()
 }
 
-fn paint_bytes(items: &Vec<mathdraw_core::Paint>) -> usize {
-    bytes(items)
-        + items
-            .iter()
-            .map(|p| match &p.ink {
-                mathdraw_core::Ink::Group(children) => paint_bytes(children),
-                _ => 0,
-            })
-            .sum::<usize>()
+type Ledger = HashMap<usize, usize>;
+
+fn shared<T>(ledger: &mut Ledger, data: &Arc<T>, extra: impl FnOnce(&T) -> usize) {
+    ledger.entry(Arc::as_ptr(data) as usize).or_insert_with(|| size_of::<T>() + extra(data));
 }
 
-fn estimate_panel_bytes(p: &RenderedScene2D) -> usize {
-    let mut size = std::mem::size_of_val(p)
-        + bytes(&p.meshes)
-        + paint_bytes(&p.paint)
-        + bytes(&p.outlines)
-        + bytes(&p.curves)
-        + bytes(&p.wrapped_rasters)
-        + bytes(&p.labels)
-        + bytes(&p.wrapped_polys)
-        + bytes(&p.overlays_2d);
-    for o in &p.outlines {
-        size += o.paths.heap_bytes() + bytes(&o.stroke.dash_pt);
+fn raster_bytes(r: &mathdraw_core::ProjectedRaster2D, ledger: &mut Ledger) -> usize {
+    ledger.insert(r.rgb.as_ptr() as usize, r.rgb.len());
+    ledger.insert(r.alpha.as_ptr() as usize, r.alpha.len());
+    bytes(&r.clip_rings) + r.clip_rings.iter().map(bytes).sum::<usize>()
+}
+
+fn limits_bytes(limits: &mathdraw_core::StrokeLimits, ledger: &mut Ledger) {
+    if limits.contacts.is_empty() {
+        return;
     }
-    for m in &p.meshes {
-        size += m.material.mesh_edge.as_ref().map_or(0, |e| bytes(&e.style().dash_pt));
-        size += bytes(&m.front_tris)
-            + bytes(&m.back_tris)
-            + bytes(&m.front_mesh_edges)
-            + bytes(&m.back_mesh_edges)
-            + bytes(&m.front_clip_contours)
-            + bytes(&m.back_clip_contours);
-        for c in m.front_clip_contours.iter().chain(&m.back_clip_contours) {
-            size += bytes(&c.points);
+    shared(ledger, &limits.contacts, bytes);
+    for (_, boundary) in limits.contacts.iter() {
+        shared(ledger, boundary, |b| b.heap_bytes());
+    }
+}
+
+fn path_bytes(p: &mathdraw_core::Path2DItem) -> usize {
+    bytes(&p.cmds) + p.stroke.as_ref().map_or(0, |s| bytes(&s.dash_pt))
+}
+
+fn mesh_bytes(m: &mathdraw_core::scene::ProjectedMesh2D) -> usize {
+    let clips = m.front_clip_contours.iter().chain(&m.back_clip_contours);
+    m.material.mesh_edge.as_ref().map_or(0, |e| bytes(&e.style().dash_pt))
+        + bytes(&m.front_tris)
+        + bytes(&m.back_tris)
+        + bytes(&m.front_mesh_edges)
+        + bytes(&m.back_mesh_edges)
+        + bytes(&m.front_clip_contours)
+        + bytes(&m.back_clip_contours)
+        + clips.map(|c| bytes(&c.points)).sum::<usize>()
+}
+
+fn curve_bytes(c: &mathdraw_core::ProjectedCurve2D) -> usize {
+    bytes(&c.visible_stroke.dash_pt)
+        + bytes(&c.segments)
+        + bytes(&c.visible_clip)
+        + c.visible_clip.iter().map(|r| bytes(&r.points)).sum::<usize>()
+        + c.segments.iter().map(|s| bytes(&s.points) + s.colors.as_ref().map_or(0, bytes)).sum::<usize>()
+}
+
+fn paint_bytes(items: &Vec<mathdraw_core::Paint>, ledger: &mut Ledger) -> usize {
+    use mathdraw_core::Ink;
+    let mut own = bytes(items);
+    for item in items {
+        own += bytes(&item.source.child) + bytes(&item.source.derived);
+        if let Some(t) = &item.trace {
+            shared(ledger, t, |_| 0);
+            limits_bytes(&t.limits, ledger);
+        }
+        if let Ink::Edges(sheet) = &item.ink {
+            for e in sheet.edges() {
+                limits_bytes(&e.trace.limits, ledger);
+            }
+        }
+        match &item.ink {
+            Ink::Group(g) => {
+                if let Some(clip) = &g.clip {
+                    shared(ledger, clip, bytes);
+                }
+                own += paint_bytes(&g.items, ledger);
+            }
+            Ink::Surface(s) | Ink::Edges(s) => {
+                shared(ledger, &s.mesh, mesh_bytes);
+                shared(ledger, &s.mesh.surface_ids, bytes);
+            }
+            Ink::Curve(c) => {
+                shared(ledger, c, curve_bytes);
+                limits_bytes(&c.limits, ledger);
+            }
+            Ink::Outline(o) => {
+                for guard in &o.limits {
+                    limits_bytes(guard, ledger);
+                }
+                shared(ledger, o, |o| o.paths.heap_bytes() + bytes(&o.stroke.dash_pt) + bytes(&o.limits));
+            }
+            Ink::Polys(ps) => shared(ledger, ps, |v| {
+                bytes(v)
+                    + v.iter()
+                        .map(|p| bytes(&p.tris) + bytes(&p.contours) + p.contours.iter().map(bytes).sum::<usize>())
+                        .sum::<usize>()
+            }),
+            Ink::Raster(r) => {
+                let len = raster_bytes(r, ledger);
+                shared(ledger, r, |_| len);
+            }
+            Ink::Path(p) => shared(ledger, p, path_bytes),
+            Ink::Bands(bs) => shared(ledger, bs, |v| bytes(v) + v.iter().map(|b| path_bytes(&b.path)).sum::<usize>()),
+            Ink::Triangles(tris) => shared(ledger, tris, bytes),
+            Ink::Stamp(s) => {
+                let extra = match &s.content {
+                    StampContent::Vector(v) => shapes_bytes(v),
+                    StampContent::Text(t) => {
+                        shared_run(&t.run, ledger);
+                        0
+                    }
+                    StampContent::Raster(r) => size_of_val(&**r) + raster_bytes(r, ledger),
+                };
+                shared(ledger, s, |_| extra);
+            }
         }
     }
-    for c in &p.curves {
-        size += bytes(&c.visible_stroke.dash_pt)
-            + bytes(&c.segments)
-            + bytes(&c.visible_clip)
-            + c.visible_clip.iter().map(|r| bytes(&r.points)).sum::<usize>();
-        for seg in &c.segments {
-            size += bytes(&seg.points) + seg.colors.as_ref().map_or(0, bytes);
-        }
+    own
+}
+
+fn panel_bytes(panel: &RenderedScene2D) -> (usize, Ledger) {
+    let mut ledger = Ledger::new();
+    let mut own = size_of_val(panel) + bytes(&panel.layers);
+    for layer in &panel.layers {
+        own += bytes(&layer.stack) + paint_bytes(&layer.surround, &mut ledger) + paint_bytes(&layer.paint, &mut ledger);
     }
-    for poly in p.labels.iter().chain(&p.wrapped_polys) {
-        size += bytes(&poly.tris) + bytes(&poly.contours) + poly.contours.iter().map(bytes).sum::<usize>();
-    }
-    let mut images = std::collections::HashSet::new();
-    for r in &p.wrapped_rasters {
-        if images.insert(r.rgb.as_ptr()) {
-            size += r.rgb.len() + r.alpha.len();
-        }
-        size += bytes(&r.clip_rings) + r.clip_rings.iter().map(bytes).sum::<usize>();
-    }
-    for layer in &p.overlays_2d {
-        size += overlay_layer_bytes(layer);
-    }
-    size.max(256)
+    (own, ledger)
 }
 
 fn shared_run(run: &Arc<GlyphRun>, shared: &mut HashMap<usize, usize>) {
@@ -229,53 +287,6 @@ fn shared_run(run: &Arc<GlyphRun>, shared: &mut HashMap<usize, usize>) {
     shared.insert(key, alloc);
     shared.insert(Arc::as_ptr(font) as usize, size_of::<FontInstance>() + bytes(&font.key().axes));
     shared.insert(font.bytes().as_ptr() as usize, font.bytes().len());
-}
-
-fn overlay_layer_bytes(layer: &mathdraw_core::Overlay2DLayer) -> usize {
-    let mut size = bytes(&layer.nodes) + layer.clip_cmds.as_ref().map_or(0, bytes);
-    for node in &layer.nodes {
-        size += match node {
-            mathdraw_core::OverlayNode::Path(item) => {
-                bytes(&item.cmds) + item.stroke.as_ref().map_or(0, |s| bytes(&s.dash_pt))
-            }
-            mathdraw_core::OverlayNode::Stamp(stamp) => match &stamp.content {
-                StampContent::Vector(v) => shapes_bytes(v),
-                StampContent::Text(_) => 0,
-                StampContent::Raster(r) => {
-                    size_of_val(&**r)
-                        + r.rgb.len()
-                        + r.alpha.len()
-                        + bytes(&r.clip_rings)
-                        + r.clip_rings.iter().map(bytes).sum::<usize>()
-                }
-            },
-            mathdraw_core::OverlayNode::TriBatch(tris) => bytes(tris),
-            mathdraw_core::OverlayNode::Group(child) => overlay_layer_bytes(child),
-        };
-    }
-    size
-}
-
-fn collect_shared_overlay(layer: &mathdraw_core::Overlay2DLayer, shared: &mut HashMap<usize, usize>) {
-    for node in &layer.nodes {
-        match node {
-            mathdraw_core::OverlayNode::Stamp(stamp) => {
-                if let StampContent::Text(t) = &stamp.content {
-                    shared_run(&t.run, shared);
-                }
-            }
-            mathdraw_core::OverlayNode::Group(child) => collect_shared_overlay(child, shared),
-            _ => {}
-        }
-    }
-}
-
-fn shared_panel(panel: &RenderedScene2D) -> HashMap<usize, usize> {
-    let mut shared = HashMap::new();
-    for layer in &panel.overlays_2d {
-        collect_shared_overlay(layer, &mut shared);
-    }
-    shared
 }
 
 impl DaemonCache {
@@ -450,14 +461,14 @@ impl DaemonCache {
     #[cfg(test)]
     pub fn get_panel(&self, handle: GeomHandle) -> Option<&RenderedScene2D> {
         match self.entries.get(&handle) {
-            Some(CachedPayload::RenderedPanel(p) | CachedPayload::FramePanel(p)) => Some(p.as_ref()),
+            Some(CachedPayload::RenderedPanel(p) | CachedPayload::ScopedPanel(p)) => Some(p.as_ref()),
             _ => None,
         }
     }
 
     pub fn panel_arc(&self, handle: GeomHandle) -> Option<Arc<RenderedScene2D>> {
         match self.entries.get(&handle) {
-            Some(CachedPayload::RenderedPanel(p) | CachedPayload::FramePanel(p)) => Some(Arc::clone(p)),
+            Some(CachedPayload::RenderedPanel(p) | CachedPayload::ScopedPanel(p)) => Some(Arc::clone(p)),
             _ => None,
         }
     }
@@ -564,13 +575,8 @@ impl DaemonCache {
         content_hash: u64,
         session_pins: &mut HashSet<GeomHandle>,
     ) -> Result<GeomHandle, EngineError> {
-        let bytes = estimate_panel_bytes(&panel);
-        let shared = shared_panel(&panel);
-        let payload = CachedPayload::RenderedPanel(Arc::new(panel));
-        if shared.is_empty() {
-            return Ok(self.insert_payload(payload, bytes, content_hash, session_pins));
-        }
-        self.insert_budgeted(payload, bytes, shared, content_hash, session_pins)
+        let (bytes, shared) = panel_bytes(&panel);
+        self.insert_budgeted(CachedPayload::RenderedPanel(Arc::new(panel)), bytes, shared, content_hash, session_pins)
     }
 
     pub fn insert_region2(
@@ -636,14 +642,14 @@ impl DaemonCache {
         }
     }
 
-    pub(crate) fn insert_frame_panel(
+    pub(crate) fn insert_scoped_panel(
         &mut self,
-        panel: RenderedScene2D,
+        panel: Arc<RenderedScene2D>,
+        hash: u64,
         pins: &mut HashSet<GeomHandle>,
     ) -> Result<GeomHandle, EngineError> {
-        let bytes = estimate_panel_bytes(&panel);
-        let shared = shared_panel(&panel);
-        self.insert_budgeted(CachedPayload::FramePanel(Arc::new(panel)), bytes, shared, 0, pins)
+        let (bytes, shared) = panel_bytes(&panel);
+        self.insert_budgeted(CachedPayload::ScopedPanel(panel), bytes, shared, hash, pins)
     }
 
     fn insert_payload(
@@ -707,7 +713,7 @@ impl DaemonCache {
             let Some(meta) = self.meta.get_mut(&handle) else { continue };
             meta.pin_count = meta.pin_count.saturating_sub(1);
             let transient =
-                matches!(self.entries.get(&handle), Some(CachedPayload::Prepared(_) | CachedPayload::FramePanel(_)));
+                matches!(self.entries.get(&handle), Some(CachedPayload::Prepared(_) | CachedPayload::ScopedPanel(_)));
             if meta.pin_count == 0 && transient {
                 self.remove_handle(handle);
             }

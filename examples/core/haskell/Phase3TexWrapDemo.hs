@@ -200,7 +200,7 @@ buildTexWrapDemo outPdf outSvg = do
   rightPanel <- buildTiltedPlaneProjPanel
   let page = hcat [leftPanel, strutX 14.0, rightPanel]
   void (shipoutPdf outPdf (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

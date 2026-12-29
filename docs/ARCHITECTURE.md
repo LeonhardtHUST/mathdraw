@@ -8,7 +8,7 @@ MathDraw 面向数学与工程出版。Haskell2010 EDSL 负责采样、组合与
 
 ```mermaid
 flowchart LR
-    H["Haskell EDSL · 严格采样与排版"] <-->|"Unix Socket · MessagePack (Protocol v13)"| D["mathdraw-daemon · 会话与缓存"]
+    H["Haskell EDSL · 严格采样与排版"] <-->|"Unix Socket · MessagePack (Protocol v14)"| D["mathdraw-daemon · 会话与缓存"]
     D <-->|"受管子进程"| G["mathdraw-cas-worker · Giac"]
     D <-->|"JSON Lines v2"| C["可选外部 CAS"]
     D --> F["按需调用的 LaTeX 或 Typst"]
@@ -32,7 +32,7 @@ flowchart LR
 
 数值闭包在 Haskell 中严格采样，所有重算子在 `Draw` 中立即发送请求并返回不可变句柄（`Mesh3D`、`Asset2D`、`Wrapped3D`、`Box2D`）、数值或结构化错误。派生缓存键由操作类型、输入内容哈希和参数哈希组成。
 
-`runMathDraw` 管理 Unix 套接字，连接开始时校验 Core RPC v13。`withScope` 成功退出后可以把明确选取的资源交给直接父作用域，未交接的局部引用失效。面板、网格和素材共用规则，daemon 区分对外资源引用与缓存数据身份。默认 512 MiB 的 LRU 由 `--max-cache-mb` 配置。缓存命中可生成新的有效引用，同一数据留在缓存也不会恢复已过期的引用。协议及 Haskell 签名见[原语参考](PRIMITIVES.zh-CN.md)。
+`runMathDraw` 管理 Unix 套接字，连接开始时校验 Core RPC v14。`withScope` 成功退出后可以把明确选取的资源交给直接父作用域，未交接的局部引用失效。面板、网格和素材共用规则，daemon 区分对外资源引用与缓存数据身份。默认 512 MiB 的 LRU 由 `--max-cache-mb` 配置。缓存命中可生成新的有效引用，同一数据留在缓存也不会恢复已过期的引用。协议及 Haskell 签名见[原语参考](PRIMITIVES.zh-CN.md)。
 
 每个 Core RPC 请求帧最多 256 MiB，读取端先检查长度再分配。协议、发行清单、CLI 和 Haskell 库配套更新。外部 CAS 独立使用 JSON Lines v2（详见 [CAS_ADAPTER.md](CAS_ADAPTER.md)）。
 
@@ -160,7 +160,7 @@ SurfaceGeometry (不可变数学定义: Plane / Sphere / Frustum / Implicit / Sa
 3. 在空间关系上判断填充 alpha。零 alpha 的填充不遮挡，半透明透射，不透明完全遮挡。曲线默认 `HiddenLine`，外部轮廓默认 `OpaqueOnly`，同宿主仍做自身遮挡。可见性策略只判断区段是否隐藏。[曲线](../crates/mathdraw-core/src/scene/stroke.rs)和[轮廓](../crates/mathdraw-core/src/scene/outline.rs)共用 `HiddenStroke`。每支隐藏笔分别选择合成位置，`InScene` 位于实际遮挡面下方，`AboveFills` 位于所有三维填充上方，`Nothing` 省略隐藏段。两种位置均保留笔自身的透明度。屏幕标记可按锚点测深，悬浮标签置顶。曲线笔画评估其宽度、端帽及前景轮廓。实体锥形标记单独比较遮挡深度，避免消隐偏置使线段穿过小锥体。屏幕箭头按矢量轮廓计算端点退让距离，沿投影弧长定位后换回原曲线参数，保留深度和顶点色插值。
 4. [迭代 Tarjan](../crates/mathdraw-core/src/scene/face_order.rs) 按同类填充的遮挡关系从近到远列出强连通分量。透明面与不透明面的交点只决定透明面在哪一侧可见。[局部画序](../crates/mathdraw-core/src/scene/face_resolve.rs) 在同一个面池中先排出完整的不透明底面，再叠放位于底面前方的透明区域。透明覆盖的变化不切开不透明底面。同一网格的逐面透明面共同求解画序，每个面独立贡献透明度。按片集或整个物体合成时，同一作用域只取局部最前表面。前方每多一个实际覆盖的透明作用域，当前片段就向后排一层。被折叠面遮住一角时，未被遮住的部分与相邻面保持在同一层。
 5. [局部切分](../crates/mathdraw-core/src/scene/face_partition.rs) 在源面重心坐标中处理真实遮挡。完全遮挡的部分由凸掩模扣除。对改变层数的遮挡面，先沿等深线保留前方区域，统一投影绕向，在相同计数规则下抵消反向共边。剩余有限边段穿过凸单元时才切分。用单元内部点的绕数计算前方逐面覆盖次数，片集或物体内的非零覆盖只计一次。透明面在不透明面之后的部分统一由遮挡掩模扣除。切点继承源面深度、颜色与原边信息。[组装](../crates/mathdraw-core/src/scene/face_batches.rs)只输出仍有片段的网格。显式网格边保留两端的仿射深度键，对投影相交的每个不透明三角形求实际遮挡区间，包括同一批次中的折叠面。合并一维区间后仅绘制原边的可见段，临时切边不画。
-6. 每个视图的面可见性工作区由 `TuningSpec.max_visibility_memory_bytes`（Haskell `tunMaxVisibilityMemoryBytes :: Word64`）控制，默认 `536870912` 字节（512 MiB）。[Workspace](../crates/mathdraw-core/src/scene/workspace.rs) 按向量容量增量计费，检查加法、乘法与剩余额度后调用 `try_reserve_exact`，临时向量释放后归还额度。越界、容量溢出或分配失败均中止本次渲染，返回 `VISIBILITY_BUDGET_EXCEEDED`，附阶段、已用与申请字节数、预算、面数和片段数。该预算用于投影面排序、切分、组装及导出时的可见覆盖工作区，分别约束每次计算的预留量。场景原始几何、曲线 HLR、导出缓冲区、守护进程缓存及进程总内存分别计量。客户端、CLI 和 daemon 共用 Core RPC v13，握手时校验版本。
+6. 每个视图的面可见性工作区由 `TuningSpec.max_visibility_memory_bytes`（Haskell `tunMaxVisibilityMemoryBytes :: Word64`）控制，默认 `536870912` 字节（512 MiB）。[Workspace](../crates/mathdraw-core/src/scene/workspace.rs) 按向量容量增量计费，检查加法、乘法与剩余额度后调用 `try_reserve_exact`，临时向量释放后归还额度。越界、容量溢出或分配失败均中止本次渲染，返回 `VISIBILITY_BUDGET_EXCEEDED`，附阶段、已用与申请字节数、预算、面数和片段数。该预算用于投影面排序、切分、组装及导出时的可见覆盖工作区，分别约束每次计算的预留量。场景原始几何、曲线 HLR、导出缓冲区、守护进程缓存及进程总内存分别计量。客户端、CLI 和 daemon 共用 Core RPC v14，握手时校验版本。
 
 ### 贴面与 UV 展开
 
@@ -192,7 +192,7 @@ HTML 播放器按当前缩放和设备像素比重新采样矢量三角形。连
 
 `Faceted` 下显式网格线去重。PDF 在不透明内容或透明组内部保留零外扩的 Type 4 平铺底衬（避免 `ParameterGrid` 对角线与局部遮挡切分边透出背景），外扩防白缝描边则仅在无网格线时启用。`PerFacet` 逐片混合，`PerSheetGroup` 默认按片集隔离再施加透明度，`WholeObjectGroup` 将同一物体整组合成后再施加透明度。贴花透明组独立于材质分组。可见性计算只使用真实面片。着色时补全的颜色和抗锯齿描边均不参与测深。
 
-PDF 直接导出、`transformBox` 的 `TriKeepRaw` 和 `stackBoxes` 的原始网格共用 [`OpaqueRun`](../crates/mathdraw-export/src/pdf/mod.rs)。相邻且合成等价的不透明 Gouraud 面跨网格批次合并。普通路径、贴印、裁剪域、透明度与分组边界会结束当前批次。纯色背景仍为填充路径。投影场景只保存真实几何，导出按既定画序处理二维覆盖，不再判定三维深度。
+PDF 直接导出、`transformBox` 保留的原生面 和 `stackBoxes` 的原始网格共用 [`OpaqueRun`](../crates/mathdraw-export/src/pdf/mod.rs)。相邻且合成等价的不透明 Gouraud 面跨网格批次合并。普通路径、贴印、裁剪域、透明度与分组边界会结束当前批次。纯色背景仍为填充路径。投影场景只保存真实几何，导出按既定画序处理二维覆盖，不再判定三维深度。
 
 [`visit_coverage`](../crates/mathdraw-core/src/scene/order.rs) 按既定画序从近到远查询投影包围盒树，用三角形内部重叠和前方覆盖的并集判断可见性。不同绕向、多个前面共同遮住后面、只露出一个角都走这次计算。覆盖工作区按场景的 `max_visibility_memory_bytes` 对面、索引、候选项和画序预留空间。预算不足或分配失败时返回 `VisibilityBudgetExceeded`。Rust 的 `write_vector_svg` 返回 `Result<String, RenderError>`，守护进程只在整页生成成功后写文件。投影、PDF、SVG 和 `transformBox` 使用同一预算设置。
 
@@ -218,15 +218,15 @@ PDF 通过 `coverage_layers` 取得可见片段及其批内源三角形。对不
 
 [页面与 Form](../crates/mathdraw-export/src/pdf/resources.rs) 按各自实际引用的名称写入资源表。普通 Form 保留调用处的合成状态，透明层使用隔离 Form，在层外施加一次透明度。边界框取局部绘制范围，计入掩模重叠或描边宽度后向外取整并与视口相交。复验同时检查唯一顶点量、按调用展开的读取量、着色面积和阅读器耗时。参见[阅读器源码与测量方法](PDF_TYPE4.md)及[轮廓样本](../smooth_Type4_outline/README.md)。
 
-[SVG 面片](../crates/mathdraw-export/src/svg/mesh.rs) 将直接投影和二维 `TriBatch` 中能连续绘制的不透明面放在一起。遇到独立描边、贴印、裁剪、透明绘制或分组边界时结束当前批次。`opaque_paint_ranks` 只返回每个源面能否看见及绘制次序。完全被遮住的面不写出，局部可见的面保留原顶点和原色。投影内部有重叠时，后方的面先画。在同一次序内按颜色首次出现的顺序合批。
+[SVG 面片](../crates/mathdraw-export/src/svg/mesh.rs) 将直接投影和二维 `TriBatch` 中能连续绘制的不透明面放在一起。遇到独立描边、贴印、裁剪、透明绘制或分组边界时结束当前批次。`paint_ranks` 只返回每个源面能否看见及绘制次序。完全被遮住的面不写出，局部可见的面保留原顶点和原色。投影内部有重叠时，后方的面先画。在同一次序内按颜色首次出现的顺序合批。
 
-同色面沿相反方向的共边相消。沿剩下的有向边闭合路径，使用非零绕数保留外环和孔洞。多色面用同一规则计算整批轮廓。已有片集裁剪时沿用该裁剪，其他多色批次用 `isolation:isolate` 将整批绘制限定在一次轮廓裁剪里。先用 `crispEdges` 提供像素中心的底色，再用 `use` 引用同一组几何，按正常抗锯齿和指定的补边宽度填色。每个位置的底色来自该处可见的面。逐片透明只共享样式，每片按原顺序单独混色。整片和整物体透明度在组外施加一次。
+同色面沿相反方向的共边相消。沿剩下的有向边闭合路径，使用非零绕数保留外环和孔洞。多色面用同一规则计算整批轮廓。已有片集裁剪时沿用该裁剪，其他多色批次用 `isolation:isolate` 将整批绘制限定在一次轮廓裁剪里。先用 `crispEdges` 提供像素中心的底色，再用 `use` 引用同一组几何，按正常抗锯齿和指定的补边宽度填色。每个位置的底色来自该处可见的面。逐片透明按实际覆盖分层。同层同色且内部互不重叠的面合成路径，相交面仍依次透射。切片继承源三角形的 RGB 均色。整片和整物体透明度在组外施加一次。
 
-[SVG 路径](../crates/mathdraw-export/src/svg/path.rs) 在页面偏移和纵轴变换之后量化端点，网格为 `0.01 pt`，细节路径为 `0.0001 pt`。相对坐标用整数端点相减，闭合后回到当前子路径起点。成批面片和矩形只约去每个坐标都能整除的十进制因子。笔宽随局部坐标同步换算。相同样式可在父组声明，独立路径保留自己的端帽、虚线相位和叠加次数。发丝线的 `vector-effect` 写在路径自身。
+`shipoutSvg path defaultSvgSpec box` 保持静态精度。动画可用 `animationSvgSpec` 将网格附加位移限制在 0.075 pt、RGB8 单通道变化限制在 2 级。若量化可能使三角形翻向或塌缩，共用顶点都保持原坐标。该选项不改变描边、字形与裁剪。[SVG 路径](../crates/mathdraw-export/src/svg/path.rs) 在页面偏移和纵轴变换之后量化端点，网格为 `0.01 pt`，细节路径为 `0.0001 pt`。相对坐标用整数端点相减，闭合后回到当前子路径起点。成批面片和矩形只约去每个坐标都能整除的十进制因子。笔宽随局部坐标同步换算。相同样式可在父组声明，独立路径保留自己的端帽、虚线相位和叠加次数。发丝线的 `vector-effect` 写在路径自身。
 
 [二维叠放](../crates/mathdraw-export/src/svg/overlay.rs) 只将相接或重叠、同色、等宽或等高且对齐的连续实心矩形合成一个矩形。相同颜色的独立矩形可保留为同一路径的多个子路径。每页按字体摘要、字体集合索引、可变轴和字形编号登记字形。引用位置保留尺寸、基线、颜色和局部矩阵。单文件 SMIL 组装只安排显示时间和帧内引用名。[SVG 阅读器、开源实现、论文与测量方法](SVG.md)
 
-Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: ExtrudeSpec -> Region2 -> Draw Mesh3D` 分别对应 `RegisterRegion` 和 `RegisterExtrude`。`RevolveSpec` 的 `cap_ends` / `revolveCapEnds` 默认为 `False`，支持非整圆闭截面封口，封口设置计入缓存键。CAS 协议为 v2。协议一致性由 `scripts/check_hygiene.py` 检查。
+Core RPC v14 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: ExtrudeSpec -> Region2 -> Draw Mesh3D` 分别对应 `RegisterRegion` 和 `RegisterExtrude`。`RevolveSpec` 的 `cap_ends` / `revolveCapEnds` 默认为 `False`，支持非整圆闭截面封口，封口设置计入缓存键。CAS 协议为 v2。协议一致性由 `scripts/check_hygiene.py` 检查。
 
 ### 自动取景分层决策（`measureScene` 与 `Plain.fitView`）
 
@@ -278,10 +278,12 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 ### 微核扩展原语的设计决策（`Overlay2DLayer`、`transformBox`、`GlyphRun`、`Field3D`）
 
 - **统一二维叠层节点树（`Overlay2DLayer` / `OverlayNode`）**：采用单一递归节点树（`OverlayPath | OverlayStamp | OverlayGroup`）统一表达路径、贴印与带局部裁剪/透明度的子组的任意交错画序；每层保有独立的 `overlayClip` 与 `overlayOpacity`，且刻意不为 `Overlay2DLayer` 实现 `Monoid`（避免静默丢弃或误合并裁剪域；多层通过 `mconcat (map overlayNode layers)` 显式顺序组合），使 PDF、SVG 与 MDVA 共享唯一画序契约。
-- **显示列表后处理（`transformBox`）与面板叠合（`stackBoxes`）**。三维场景先完成投影、消隐和画序。`TriKeepRaw` 保留三角形及原画序。`TriIsoBands` 与 `TriContourLines` 在 [`vectorize`](../crates/mathdraw-export/src/transform/iso_bands.rs) 接收三维投影和二维叠层两种来源的三角形，统一通过 [`visible_sheet`](../crates/mathdraw-core/src/scene/mod.rs) 调用与 PDF 相同的 `coverage_layers`，按覆盖关系裁出可见单元并插值颜色。各级并行计算后按级序输出。用 `AutoPca` 时，主轴解释的方差低于指定比例的多色场保留完整 RGB。`stackBoxes` 按给定画序叠放面板。
-  - [显示列表](../crates/mathdraw-export/src/display_list.rs) 以片集自身的填充域界定颜色，网格描边可能越界时才写片集裁剪。显式裁剪、绘制顺序、虚线相位和各层透明度独立保留。
-  - **有损化简的作用域**。设相邻两级标量的最小间隔为 $d$。`TriIsoBands` 在 `rdoQpPt > 0` 时收集同一片集、相同投影坐标的标量值。极差不超过 $d/2$ 时统一取极值中点，单个样本最多移动 $d/4$。强突变保持独立。色带和等值线底色先做平面并集，再以 `min(rdoQpPt, rdoMaxErrPt) / 8` pt 为半径等量外扩、内缩，闭合量化尺度下的细缝。半径非正时只做并集。数学区域运算的半径固定为零。
-  - [路径拟合](../crates/mathdraw-export/src/transform/rdo_fit.rs) 以误差和估计编码位数选择折线或三次曲线。闭合路径用 `Close` 表达返回起点的直线，保留末段三次曲线。量化与曲线拟合会改变轮廓，窄于采样尺度的间隙可能闭合。
+- **投影后的选择与改写**。`transformBox :: BoxTransform -> Box2D -> Draw Box2D` 按书写顺序执行组合，`mempty` 保持内容和布局。`stackBoxes` 只给等尺寸单面板增加叠放位置。两者与 PDF、SVG、MDVA 都读取 [PanelLayer 和 Paint](../crates/mathdraw-core/src/scene/paint.rs)。每层先画背景和边框，再在视口内按原顺序画内容。组只施加一次裁剪和透明度。未改动的原生资源由 `Arc` 共享，缓存按实际分配去重。
+  - **来源与位置**。[选择器](../crates/mathdraw-export/src/transform/selection.rs) 分别匹配面板、叠放路径、原始节点、子项、用途、当前绘制形式及可见笔或隐藏笔。输入序号在消隐前确定。`keepOnly` 只保留匹配项。曲线箭头和线身共用 `CurveAt`，锥面与锥边均属 `MarkerRole`。删除标记不会让被它遮住的线段重新出现。
+  - **可见区域**。[色带与等值线](../crates/mathdraw-export/src/transform/iso_bands.rs) 只处理选中的原生面。`visible_sheet` 求不透明可见区，`facet_layers` 保留透明透射层。`makeBands` 按标量阈值生成叠放填色。回调取每一级覆盖减去所有更高级覆盖的并集，得到不重叠的实际区域，保留孔洞和孤岛。`makeContours` 在共享交点处接续，遇分支停止。主成分解释的方差不足时返回 `SCALAR_VARIANCE_TOO_LOW`。
+  - **误差与端点**。色带量化步长与误差均为正时，仅合并同角点且极差不超过最小阈值间距一半的采样。闭合细缝的半径为 `min(rdoQpPt, rdoMaxErrPt) / 8` pt。[路径拟合](../crates/mathdraw-export/src/transform/rdo_fit.rs) 用量化后的弦和受限三次曲线验证偏差。`simplifyPaths` 只改描边。源笔链、弧长、虚线相位和端点成因随路径传递。接续端固定位置，遇真遮挡时按实际遮挡边界约束墨迹。
+  - **批量改写**。[Core/Transform.hs](../haskell/src/MathDraw/Core/Transform.hs) 的 `rewrite` 对每步输入快照中的路径或色带调用纯函数。`Keep` 保留，`Replace` 按回写顺序原位替换，空列表删除。新笔从下一步起才参与匹配。[Lab](../lab/src/MathDraw/Lab/Sketch.hs) 负责确定性手绘和明暗排线。
+  - **协议和资源**。[TransformBox](../crates/mathdraw-daemon/src/dispatch/transform.rs) 的 `Start` 提交布局和操作，非空回调批次返回 `Items`，`Resume` 按令牌、步骤和项编号回写。`Done` 才公布完整结果。源网格、字形与位图留在 daemon。单条消息上限 256 MiB。`withTransformBudget` 以字节计，与 `--max-transform-mb`（默认 512 MiB）取最小值。预算不足、回写非法、退出作用域或断线均不发布部分结果。可见性工作区和缓存分别计量。[接口与六例验收](mathdraw-transform-box-refactor-plan.md)
 - **语义文字与定位字形（`GlyphRun` / `shapeText` / `glyphRunFromPositioned`）**：若仅将文字展平为路径（outlines），会丢失字体身份与 Unicode 语义，导致 PDF 不可选中检索且多页体积膨胀；但微核又必须保持零 TeX 依赖。因此在 Core 引入带字体指纹、字形 ID 与可选 UTF-8 源码映射的 `GlyphRun` 句柄：`shapeText` 负责单段原生塑形，`glyphRunFromPositioned` 承接外部排版器（如 Lab 的 `realtime-tex`）产出的精确定位字形，并将语义一路穿透至 `shipoutPdf` 的字体子集嵌入（`PdfPreferEmbedded` / `PdfRequireEmbedded`），兼顾出版级可检索文字与外部公式后端解耦。
 - **三维体场与带符号距离（`Field3D` / `SDF3D`）**：`meshFromField3D` 与 `meshFromImplicit` 先按体素数与封盖面积估算三角形上界，仅在可能超过 400 万面预算时先行无分配计数（80³ 极端交替场实测峰值 RSS 由 `358.9 MiB` 降至 `11.0 MiB`，降幅 `96.9%`）；等值面残差采用先按公共尺度规约再相减，避免极端 `f64` 动态范围下减法溢出；`meshFromImplicit` 在开放边界模式采用盒约束牛顿投影（0–4 步）配合一环翻面回退，保证投影顶点不越出采样盒。三维 SDF 中，`SdfWindingNumber` 基于分层广义绕数（阈值 `0.5`），不强制水密并在开放网格上平滑退化；`SdfPseudonormal` 强制局部拓扑水密（否则 `OPEN_MESH_SDF`）；查询与构建模式不一致直接返回 `SDF_MODE_MISMATCH`。
 
@@ -296,7 +298,7 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 - **已落地的无损编码优化与实测对比**：
   - 写入器、Rust 读取器与 HTML 播放器均支持**参考帧差分**与**网格线端点索引（`0x23`）**，按能力位显式声明，逐帧按实际压缩长度在基线与候选间择优，严格保持坐标、画序、透明分组与 CRC。
   - 600 帧（60 fps、960×720 pt）实测体积降幅：双球自包含 HTML 由 `9.85 MB` 降至 `2.22 MB`；形变曲面 + UV（28×14）由 `9.33 MB` 降至 `4.52 MB`；48×24 由 `24.81 MB` 降至 `9.65 MB`。
-  - 通用压缩器对照表明，在复杂三维动态网格（如 600 帧原始 Gouraud 马克杯 `89.56 MB`）上仅将 DEFLATE 换为 Zstd 难以跨越量级差距；真正有效的途径是**无损结构压缩**（批内折线坐标字典、同色相邻不透明三角形区域合并、已有色带边界提取）或在上层显式通过 `transformBox`（`TriIsoBands` + RDO）控制几何密度。
+  - 通用压缩器对照表明，在复杂三维动态网格（如 600 帧原始 Gouraud 马克杯 `89.56 MB`）上仅将 DEFLATE 换为 Zstd 难以跨越量级差距；真正有效的途径是**无损结构压缩**（批内折线坐标字典、同色相邻不透明三角形区域合并、已有色带边界提取）或在上层显式通过 `transformBox`（`makeBands` + RDO）控制几何密度。
 
 ### 已知边界
 
@@ -310,6 +312,14 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 
 | 现象与原因 | 修复和复现入口 |
 | --- | --- |
+| `28_sketch_showcase` 的映射箭头只剩一小段斜线。`mapArrow` 将箭头尖当成普通填充区域，长 0.20 的三角形经间距 0.18 的排线处理后几乎消失。 | [Euclid](../lab/src/MathDraw/Lab/Euclid.hs) 用 `EuPolygonMark` 表示实心标记，与普通多边形共用绘制入口。`sketchEuclid` 保留标记，仍处理箭杆和普通填充。[Lab 回归](../lab/test/Regressions.hs) 在嵌套裁剪中对照四种填充和同尺寸普通三角形。单页 PDF、SVG 及合册第 117 页在 1、2、4 倍下仅箭头尖有变化。 |
+| 先消隐再编号会误选曲线，重复排版时可能改到另一个面板。 | 投影前标记输入序号，按布局路径定位。见 [visibility](../crates/mathdraw-core/tests/visibility.rs)、[TransformSpec](../haskell/test/TransformSpec.hs) 的空曲线、重复对象和右侧面板对照。 |
+| 叠放改变原生面片的合批，改写移出了玻璃或裁剪组。 | [box_program](../crates/mathdraw-export/tests/box_program.rs) 对照原图、空变换、局部改写与两次回调，检查组透明度、虚线相位和未改动资源的共享。 |
+| 裁掉表面后粗端帽、三次曲线和网格边越过挡板，接续点又截掉绕回的前景。 | [笔迹边界检查](../crates/mathdraw-export/src/transform/edit.rs) 依据实际笔宽、控制点和原始遮挡轮廓局部裁剪。[回归](../crates/mathdraw-export/tests/box_program.rs) 覆盖斜边、粗笔、回环、接续与网格。 |
+| 量化后误差超过预算，圆弧产生阶梯。累计色带重复排线，小连通域剔除后留下孔。 | [拟合测试](../crates/mathdraw-export/src/transform/rdo_fit.rs) 验证零误差、量化端点和圆弧。按带取可见差集，按完整连通分量筛面积。[区域回归](../crates/mathdraw-export/tests/transform_compact.rs) 检查窄缝、孔、孤岛和强色差。 |
+| 折返排线跨过方孔，500 pt 高的区域只画了前 400 行。 | [SketchMath](../lab/src/MathDraw/Lab/Internal/SketchMath.hs) 按半开区间求交，检查连接线的完整区间。[Lab 回归](../lab/test/Regressions.hs) 检查孔中岛、闭合和最后一行。[四帧取样](../scripts/audits/check_transform_ink.py) 对照 PDF、SVG 和 HTML。 |
+| 单精度浮点与超过 65,535 项的消息不能完整回读，失败回写可能留下未完成的结果。 | [MessagePack](../haskell/src/MathDraw/Wire/MsgPack.hs) 处理浮点与长容器，发送前检查帧长。[事务测试](../haskell/test/TransformSpec.hs) 验证回调错误、微小预算与失败后的源盒复用。 |
+| 球面外翻的同一源面在消隐切片后重新取均色，等色透射区写出大量独立路径。 | [SVG 测试](../crates/mathdraw-export/tests/svg_output.rs) 核对切分前的源面颜色、共边消去、重叠次数和原精度。21 帧展示由 4,613,034 降至 2,078,946 字节。 |
 | Lab 证明器把微小常数近似成零，误证 `5e-7` 与 `9e-7` 等长、面积行列式为 5 的三点共线。 | 每个有限输入先按实际二进制值转成有理数，再做平方与清分母。多项式系数和指数使用 `Integer`。[`geometryChecks`、`proofChecks`](../lab/test/Regressions.hs) 覆盖相邻浮点数及平方会溢出或下溢的长度。 |
 | 共圆行列式也会在共线或重合时消失。伪除的首项系数可能为零，部分表达式假设未参与证明。 | [`GeoProof`](../lab/src/MathDraw/Lab/Internal/GeoProof.hs) 检查假设和非零条件，区分已证明、附条件和未证明。[`proofChecks`](../lab/test/Regressions.hs) 对比正方形与共线点，[`runGeometricSceneTests`](../lab/test/LabSpec.hs) 核对 Varignon、Euler 和 Simson 的证明状态。 |
 | 消元时直接要求首项系数非零，导致合法构型被排除。正面积和共线同时作为前提时也可能得到 QED。 | [标量回归](../lab/test/Regressions.hs) 对照 $xy=0$ 和再加入 $(x-1)y=0$ 后的结论，核对符号、矛盾与除法定义域。[`runConjectureTests`](../lab/test/LabSpec.hs) 要求 Euler、Simson 完整证明。另测三种直角、三心重合与圆周点落在顶点的构型。 |
@@ -363,7 +373,7 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 | MuPDF 中交叉管出现细白锯齿。可见片段虽不接触，亮色边的延伸仍可能跨过中间窄面进入暗色区。 | 将源面的真实交叠和相邻色区的掩模范围纳入分区约束。回归 `a_thin_intervening_facet_cannot_bring_the_light_rim_into_the_dark_field`。Halvorsen 交叉处 12 px/pt 对照 4×4 子采样，偏亮超过 64 色阶的像素由 43 降至 0。 |
 | `stackBoxes` 叠放纯色背景后，每个原始网格批次单独结束合批，圆柱样例产生 486 个 Type 4 流。 | `stacking_a_background_preserves_opaque_runs_and_paint_barriers` 对照直接导出与原始三角形叠放，并验证中间路径仍会断开合批。圆柱样例保留圆角灰底，背景用普通路径填充。 |
 | 轮廓分区重复存储被遮挡切开的渐变和多层边色。即使流数很少，Halvorsen 仍达 28,663,360 字节。 | 每个可见源渐变存储一次，同一色区共用取色范围，复用量化后颜色与坐标完全一致的共边。见 `occlusion_fragments_share_one_original_affine_field`、`b1_production_pdf_readback_quantization_and_negative_control` 及五份矢量样例审计。 |
-| `09-gouraud-800-2048` 的 128 万个投影面重复保存几何与索引，默认 512 MiB 工作区不足。 | 关系图保留源面索引，按需读取几何，正反面按实际面数分配。全尺寸 `python3 -B scripts/render_stress.py --full --figure 9 --format pdf` 通过，记录的工作区峰值 522,241,019 字节。 |
+| `09-gouraud-800-2048` 有 128 万个投影面。面排序工作区峰值 522,240,584 字节。面板入缓存时另有 387,085,552 字节在用，需增加 194,561,032 字节。 | `python3 -B scripts/render_stress.py --full --figure 9 --format pdf` 在 512 MiB 默认缓存报 `CACHE_BUDGET_EXCEEDED`。单独用 `--max-cache-mb 640` 生成 2,885,008 字节的 PDF。缓存占用待查，内核默认值未改。 |
 | 圆管浅斜交界和 Chmutov 中图孔缘在同一流内呈台阶。同为正面的近缘与远壁被合成了一个外轮廓。 | `coverage_layers` 先解析可见片段，`shading_regions` 分开颜色跳变的共边。回归 `occluding_front_faces_have_a_separate_antialiased_clip` 覆盖单网格和跨网格。维护者另确认 `BlenderUvSphereDemo` 的 UV 格点黑球轮廓平滑。 |
 | 圆管穿过玻璃时，交界两侧同时切开导致竖管出现缝隙，横管与竖管交接处出现台阶和裂口。 | 先画完整不透明底面，再合成位于它前方的透明区域。回归 [`crossing_glass_blends_once_over_an_unbroken_opaque_base`](../crates/mathdraw-export/tests/export_regression.rs) 核对合成次数，另检查 [joints](../smooth_Type4_outline/evidence/joints.png) 与 [tubes](../smooth_Type4_outline/evidence/tubes.png)。 |
 | Chmutov 孔缘有短灰线，右图右孔顶部及侧缘也会出现细线。相邻轮廓的延伸颜色可能覆盖对侧。 | 相对边在同一个取色域内沿角平分线分界，各区内部由真实面片覆盖。回归 `narrow_opening_preserves_both_nearby_rim_colours` 和[孔缘的 6×6 子采样对照](PDF_TYPE4.md#如何复验)。 |
@@ -374,9 +384,9 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 | Type 4 渐变极掠射圆锥底缘出现深色锯齿，底缘共顶点处曾误取暗色背盖。 | `edge_colors` 按前景优先匹配整条源边，回归 `bleed_skirt_samples_frontmost_triangle_at_shared_rim_vertex` 及 `Type4ClipStressDemo` 第四图。 |
 | 3D 圆锥箭头侧面轮廓在锥尖附近出现约 `2 pt` 断口（`SignpostDemo` / `04-default` 的 `F_{z1}`、`w_z`、`b_2`），以及示例内 `x_1`/`z_1`/`F_{z1}`/`b_2` 箭头三维穿模埋入招牌或钢柱导致轮廓遮挡与底缘咬口。 | `visibility/silhouette.rs::extend_crease_chain` 在连接点法线反向（$\mathbf{n}_1\cdot\mathbf{n}_2 \le 0$）处立即断链，避免跨锥尖插值翻转法线触发自遮挡；同步修正 `examples/{plain,core}/stress/SignpostDemo.hs` 中 `yf = -0.305`、`fz1Arrow`（`y = -0.30`）与 `dimB2`（`y = -0.255`）的三维净空。单测见 `cone_marker_horizon_has_no_near_apex_gap`；MuPDF 1600 dpi 全箭头验收清零。 |
 | 近相切双球 SSI 交线绕两圈或纯数值后备误判小环。 | `ssi.rs` 预测-校正联合限制投影改变量与切向转角，按起始切向法平面判闭；48 组复测中 24 组正则交圆全部单支闭合无折返，假环清零。 |
-| 半透明 `PerFacet` 重叠区出现细碎黑弧或背面混色丢失。 | `scene::order::coverage_layers` 改为从相机侧统计覆盖次数并按原画序从远到近合成，层内按真实着色区组织资源并裁剪抗锯齿边色；144 dpi 下直接 PDF 与 `TriKeepRaw` 像素差归零。 |
+| 半透明 `PerFacet` 重叠区出现细碎黑弧或背面混色丢失。 | `scene::order::coverage_layers` 改为从相机侧统计覆盖次数并按原画序从远到近合成，层内按真实着色区组织资源并裁剪抗锯齿边色；144 dpi 下直接 PDF 与恒等变换 像素差归零。 |
 | 网格面与大量 3D 穿插遮挡体交错分批时，同网格共边 UV 线（`ParameterGrid`）消失或被后序同网格面覆盖一半变细，且不透明流被网格边/轮廓线反复打断导致 MuPDF/Chrome 出现白缝、杂色与秒级耗时。 | `face_batches.rs` 修正同网格严格内部裁剪、将连续不透明段内已裁剪网格边推迟至段末（`defer_opaque_run_edges`），并以 统一 BVH 与一维遮挡区间消除热点；`pdf/mod.rs` 将不透明 HLR 轮廓线推迟至 `OpaqueRun` 末绘制（`svg/mod.rs` 兼容纯边批次）。回归测试 `shared_mesh_edge_survives_same_mesh_batch_split` 与 `pdf_shading_b` 全绿：`BlenderUvSphereDemo` `order_us` `4,635.6 ms` → `962.1 ms`、`pdf_export_us` `1,197.7 ms` → `215.3 ms`、Type 4 流 `17 → 1`；`17-grid-occluders`（512 表面遮挡体）Type 4 流 `32 → 1`；`16-pantheon-cutaway` Type 4 流 `128 → 5`，MuPDF 下白缝、杂色与半宽细线全部归零。 |
-| 跨会话动画误取消、乱序冲刷状态污染与 `transformBox` 描边失真。 | 限制 `finishAnim`/`abortAnim` 仅由创建会话执行，乱序冲刷失败原子回滚；`transformBox` 默认完整保真路径方向、虚线相位与透明层序，0/非法色带参数报 `INVALID_ARG`。 |
+| 跨会话动画误取消、乱序冲刷状态污染与 `transformBox` 描边失真。 | 限制 `finishAnim`/`abortAnim` 仅由创建会话执行，乱序冲刷失败原子回滚；`transformBox` 默认完整保真路径方向、虚线相位与透明层序，非法色带参数报 `INVALID_TRANSFORM_INPUT`。 |
 | 跨 Mesh 穿插/循环 SCC 遇首对穿插即整簇回退 `split_component` 布尔差集，导致万神殿未拆分鼓壁 `order_ms` 达 70 s、外景达 31.9 s；以及 `i_overlay` 固定点量化导致选择性 FAS 验证误报薄条。 | 现由 `scene/face_pool.rs` 和 `scene/face_resolve.rs` 在同一关系图上求解，回归 `bvh_matches_bruteforce_exactly` 和 `dense_penetration_and_three_cycle`。历史 5× 冷 / 2× 热 Release 实测：`15-pantheon-exterior` 冷态中位 `1.293 s` / 热态 `0.083 s`（`sum_order = 263.0 ms`, `peak_rss = 61.5 MiB`）；`16-pantheon-cutaway` 冷态中位 `1.048 s` / 热态 `0.067 s`（`sum_order = 123.8 ms`, `peak_rss = 48.8 MiB`）；`16-pantheon-unsplit` 冷态中位 `0.849 s` / 热态 `0.062 s`（`sum_order = 102.1 ms`, `peak_rss = 42.7 MiB`，较 74.08 s 提速 87×）。 |
 | 连续不透明批次分开裁剪时，内部共边漏底。坐标编码和阅读器使用的 `/Decode` 不一致还会放大偏差。 | [面片编码](../crates/mathdraw-export/src/pdf/mesh_shading.rs) 按 PDF 实际写入的解码范围以 `f64` 量化，默认 24 位。连续且合成等价的面共用可见域。[着色资源回读](../crates/mathdraw-export/tests/pdf_shading_b.rs) 检查共享顶点、坐标精度与裁剪。 |
 | 光滑锥面出现黑顶或假折痕。零半径环退化或常规共享法向导致尖点法向失真。 | 使用单点三角扇和单侧极限法向，边分类区分周期缝与真实折边。锥尖、倒锥、微截顶、方锥及点接触见 [boundaries.rs](../crates/mathdraw-core/tests/boundaries.rs) 和 `revolution-edges-demo`。 |
@@ -398,7 +408,9 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 
 ### 性能基线
 
-- **SVG 体积、加载和重绘**。按[同名文件清单](../scripts/audits/svg_sizes.tsv)对照 `14e59df`。116 份单页共 250,302,126 → 64,521,732 字节（−74.22%），与 PDF 的总字节比为 7.24 → 1.87。46 份全尺寸压力样例共 175,835,912 → 31,575,855 字节。七页在 librsvg 的含解析首次绘制中位数之和为 14,404 → 2,672 毫秒，双倍重绘为 9,535 → 2,862 毫秒。Chrome 的 15 页首次截图合计为 21,299 → 8,002 毫秒，放大截图为 5,616 → 4,899 毫秒，其中七页放大耗时增加。单文件 SMIL 另测，21 帧球面外翻重建文件为 4,450,083 字节。[逐页计时、画面验证与测量条件](SVG.md#实测范围与结果)
+- **合订本**。`review/mathdraw_demos.pdf` 共 146 页，42,578,348 字节。按相同来源、相同次序比较 137 页，43,860,324 → 41,767,258 字节（−4.77%）。新增 [29a 至 29f](../lab/demos/BoxTransformShowcase.hs) 六页和三张动画关键帧。`review/mathdraw_demos.index.tsv` 给出每页来源。压力图 09 单独使用 640 MiB 缓存生成，见上表。
+
+- **SVG 体积、加载和重绘**。按[同名文件清单](../scripts/audits/svg_sizes.tsv)对照 `14e59df`。116 份单页共 250,302,126 → 64,521,732 字节（−74.22%），与 PDF 的总字节比为 7.24 → 1.87。46 份全尺寸压力样例共 175,835,912 → 31,575,855 字节。七页在 librsvg 的含解析首次绘制中位数之和为 14,404 → 2,672 毫秒，双倍重绘为 9,535 → 2,862 毫秒。Chrome 的 15 页首次截图合计为 21,299 → 8,002 毫秒，放大截图为 5,616 → 4,899 毫秒，其中七页放大耗时增加。单文件 SMIL 另测，21 帧球面外翻重建文件为 2,078,946 字节。[逐页计时、画面验证与测量条件](SVG.md#实测范围与结果)
 
 - **Type 4 轮廓、体积和阅读器重绘**。用 Release 构建运行 `python3 -B scripts/assemble_review.py --run --strict --full --animations sample`，按实际文件字节计。维护者逐页审阅通过，共 132 页，101 个书签的名称、层级和目标页与 `1fb2e76` 相同。另按原目录重建 119 页和 125 页子集，分别核对 88 和 94 个书签。交互页 `10-anim` 在合册中使用静态外观，单份文件保留交互内容。
 
@@ -414,7 +426,7 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 
   - **压力图**。[`01` 至 `17` 以发布时的文件为基准，`18` 至 `23` 以平滑前的文件为基准](../scripts/audits/type4_sizes.tsv)。47 份缩小，仅六百胞体增大。整组 Type 4 流数由基准的 138 增到 613。按实际可见范围合批后，单独的 `21` 有 134 个流，各读取一次。[分别核算网格、路径和文件结构](PDF_TYPE4.md#哪些内容占用了文件空间)。
   - **轮廓与共边**。圆管、Chmutov 孔缘、锥底与原始网格的 6×6 子采样均值比较，边缘 RGB 平均绝对误差从 `16.248 / 33.796 / 9.003` 降到 `6.527 / 6.271 / 4.586`。三联图十档缩放的纯黑覆盖差异均为零，原色检查中三通道同时偏亮的最大值为 40.8125，低于 50。Halvorsen 十个弯折处最大通道差为 3，交叉处超限亮点为零。MuPDF、Poppler、Ghostscript 的 36 项接缝和 6 项遮挡检查通过。
-  - **球面外翻**。合订本第 129 页 `s35` 对应发布版第 116 页。与 `1fb2e76` 比较，独立单页从 2,399,366 缩到 2,036,440 字节，裁剪框面积合计从 10,074,648 降到 4,506,831 平方点。透明组保持 28 个，着色流从 582 增到 848 个，每个仅执行一次。读到的顶点数据从 4,139,050 降到 3,102,640 字节。两档缩放分别检查蓝色、橙色和下方折叠区，最大局部偏亮为 7.5 个色阶。
+  - **球面外翻**。132 页对照册第 129 页 `s35`（146 页册第 143 页） 对应发布版第 116 页。与 `1fb2e76` 比较，独立单页从 2,399,366 缩到 2,036,440 字节，裁剪框面积合计从 10,074,648 降到 4,506,831 平方点。透明组保持 28 个，着色流从 582 增到 848 个，每个仅执行一次。读到的顶点数据从 4,139,050 降到 3,102,640 字节。两档缩放分别检查蓝色、橙色和下方折叠区，最大局部偏亮为 7.5 个色阶。
 
   [MuPDF](../scripts/audits/benchmark_pdf.c) 和 [PDFium](../smooth_Type4_outline/research/readers.py) 在同一台机器上对独立的 `s35` 交替测量五轮。每轮重新打开文件，先绘制 988 像素宽，再用同一页放大到 1,976 像素宽。下表为各项中位数，单位为毫秒。MuPDF 使用已建好的显示列表，PDFium 调用页面渲染接口。各自的绘制时间不含打开文档和阅读器界面调度。
 
@@ -427,18 +439,15 @@ Core RPC v13 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
   - **范围**。这张单页在 MuPDF 的两档绘制时间均短于发布版，建立显示列表仍较慢。PDFium 的两档绘制时间均短于 `1fb2e76`，仍长于发布版。测量不代表整册或其他平台的交互帧率。
   - **复验**。运行 `python3 -B scripts/audits/check_type4.py` 读取正式单页，查看 `target/visibility-audit/type4/report.json` 和 `size-report.tsv`。带 `--book-baseline FILE` 复核发布版合册。运行 `python3 -B scripts/audits/check_stage_b.py` 复核三阅读器接缝和画序。[几何与着色回归](../smooth_Type4_outline/README.md#复验) 检查完整取色、窄缝及量化前后的覆盖。用 `cargo test --locked -p mathdraw-export --test visibility_red_green` 验证交叉遮挡和内存预算。
 
-- **马克杯变圆环的矢量动画**。比较 [Haskell 版](../examples/plain/haskell/mug_to_torus/MugToTorus.hs) 和 [Rust 版](../examples/rust/examples/mug_to_torus/main.rs)。两端共用 960 × 720 pt 绘图区。Haskell 保留前后半透明面、两道椭圆阴影、双色 UV 网格和高光。每种文件独立计量，HTML 字节数包含完整播放器和内嵌动画。验收上限为同组 Rust 文件的 180%。
+- **投影变换与矢量动画**。同一视角序列 20 帧、10 fps、402 × 250 pt，[29f](../lab/demos/BoxTransformAnimation.hs) 的 MDVA 从 182,859 降到 47,450 字节，含播放器的 HTML 从 261,793 降到 107,040 字节。六页专册已由维护者审阅通过。[验收范围与留项](mathdraw-transform-box-refactor-plan.md)
+- **马克杯变圆环的矢量动画**。比较 [Haskell](../examples/plain/haskell/mug_to_torus/MugToTorus.hs) 和 [Rust](../examples/rust/examples/mug_to_torus/main.rs) 的 20 帧、1 fps 短片。绘图区均为 960 × 720 pt。Haskell 四周各留 14 pt，保留玻璃前后面、双色网格、高光和两道阴影。参考线为 Rust 文件大小加允许的 80% 增量。短片单项另有 11 KiB 余量，脚本打印超过参考线的字节数。
 
-  | 帧序列与格式 | Haskell 优化前 | Haskell 优化后 | Rust 同次导出 | Haskell 相对 Rust |
-  | --- | ---: | ---: | ---: | ---: |
-  | 20 帧 MDVA | 457,480 | 122,099 | 77,677 | +57.19% |
-  | 20 帧 HTML | 584,443 | 192,341 | 141,573 | +35.86% |
-  | 36 帧 MDVA | — | 179,621 | 115,807 | +55.10% |
-  | 36 帧 HTML | — | 258,081 | 185,150 | +39.39% |
+  | 文件 | Haskell 字节 | Rust 字节 | 相对 Rust | 结论 |
+  | --- | ---: | ---: | ---: | --- |
+  | MDVA | 145,983 | 77,677 | +87.94% | 比参考线多 6,165 字节，维护者接受 |
+  | HTML | 219,637 | 141,573 | +55.14% | 在参考线内 |
 
-  - **验证范围**。正式短样片为 1 fps 的 20 帧，覆盖完整变形周期。Haskell 四周各留 14 pt，成页 988 × 748 pt。另取 60 fps 时间轴上从零计数的 60–71、346–357、540–551 帧，各 12 帧，两端均用 988 × 748 pt 页面。36 帧实测只覆盖这三段连续运动，未测 1200 帧整片。
-  - **文件与画面**。20 帧 Haskell 的 MDVA 和 HTML 分别缩小 73.31% 和 67.09%。Chrome 159 在 1040 × 792 像素画布逐帧对照化简前后的 Haskell 样片。任一通道与背景 `RGB(249,246,238)` 的绝对差大于 18 即标为前景。逐帧计算再取平均，前景交并比为 99.68%，最小为 99.53%。在前景并集内每通道平均绝对差为 2.30 个 8 位色阶，全画面为 0.58。该测量包含轮廓、色带、网格和阴影，不能保证任意倍率下像素相同。
-  - **复验**。`python3 -B scripts/render_animations.py --profile sample --filter mug --verify-player` 构建双端样片并检查字节预算。Node.js 逐帧解码两端的 MDVA，核对 HTML 内嵌数据、播放器和 Haskell 每帧的透明组、色带、阴影与网格。Chrome 实测自动播放、暂停、跳帧、缩放和复位。另对属数变形、球面翻转与 Mandelbrot 的短样片做解码和封装校验。
+  运行 `python3 -B scripts/render_animations.py --profile sample --filter mug --verify-player` 逐帧解码并核对内嵌数据、透明组、色带、阴影与网格。本次未跑 1,200 帧。
 
 - **统一内核重构后实测基线（Release `mathdraw-daemon` + `ghc -O1`，含 PDF + SVG 双导出）**：
   - `LuadrawSphericalRegionsShellDemo`（厚度球壳，5 次布尔共 `131.4 ms`）：冷执行 **`465.0 ms`** / 热执行 **`114.3 ms`**（热态 `render_us = 0.05 ms`），`projected = 37,908`（`order_us = 124.7 ms`、`finish_us = 48.5 ms`），PDF + SVG 导出 `20.6 + 41.6 ms`；
@@ -514,6 +523,7 @@ python3 -B scripts/render_demos.py --skip-rust-build --filter decal-visibility
 | --- | --- | --- |
 | [rust-mug](../examples/rust/examples/mug_to_torus/main.rs) | 20 帧 | 1200 帧，60 fps |
 | [haskell-mug](../examples/plain/haskell/mug_to_torus/MugToTorus.hs) | 20 帧 | 1200 帧，60 fps |
+| [box-transform](../lab/demos/BoxTransformAnimation.hs) | 20 帧，10 fps | 20 帧，10 fps |
 | [genus-morph](../examples/plain/haskell/GenusMorphAnim.hs) | 12 帧 | 600 帧，30 fps |
 | [sphere-eversion](../examples/plain/haskell/SphereEversionAnim.hs) | 12 帧 | 288 帧，24 fps |
 
@@ -526,7 +536,7 @@ python3 -B scripts/render_animations.py --filter sphere-eversion
 python3 -B scripts/render_stress.py --figure 10 --format svg
 ```
 
-三个 Haskell 动画通过 Lab 的 Runner 封装 HTML，构建器在独立的 `lab/cabal.project` 环境编译，根项目保持隔离。Rust 示例需要 Cargo 的 example 目标，若使用 `--skip-rust-build` 请先运行 `cargo build --release --locked -p mathdraw-examples --example mug_to_torus`。动画导出检查文件头、帧率、索引、帧数和 HTML 封装。同时生成两端的马克杯短样片时，脚本检查两种文件各自的体积上限。`--verify-player` 使用支持 `DecompressionStream("deflate-raw")` 的 Node.js 逐帧解码，比对内嵌字节与实际播放器源码。浏览器播放、跳帧和缩放另行验证。
+Haskell 矢量动画通过 Lab 的 Runner 封装 HTML，构建器在独立的 `lab/cabal.project` 环境编译，根项目保持隔离。Rust 示例需要 Cargo 的 example 目标，若使用 `--skip-rust-build` 请先运行 `cargo build --release --locked -p mathdraw-examples --example mug_to_torus`。动画导出检查文件头、帧率、索引、帧数和 HTML 封装。同时生成两端的马克杯短样片时，脚本检查两种文件各自的体积上限。`--verify-player` 使用支持 `DecompressionStream("deflate-raw")` 的 Node.js 逐帧解码，比对内嵌字节与实际播放器源码。浏览器播放、跳帧和缩放另行验证。
 
 ### 准备场景与逐帧输出
 
@@ -584,7 +594,7 @@ python3 scripts/package_release.py
 python3 scripts/tests/test_release.py
 ```
 
-发布验收脚本需要 Python 的 `msgpack` 包，用于连接临时安装的 daemon，执行 Core RPC 13 握手、建球、区域平面/拉伸、旋转封口缓存隔离、作用域与 SSI 请求。首发打包目标为 Linux x86-64。输出位于 `target/dist/`，包含运行时归档、Haskell 库源码归档和 SHA-256 清单。运行时包只分发生产程序、文档、最小 Cabal 模板、CAS 适配器示范及许可和清单。Giac、GHC、Cabal 和所选排版工具由目标环境提供。
+发布验收脚本需要 Python 的 `msgpack` 包，用于连接临时安装的 daemon，执行 Core RPC 14 握手、建球、区域平面/拉伸、旋转封口缓存隔离、作用域与 SSI 请求。首发打包目标为 Linux x86-64。输出位于 `target/dist/`，包含运行时归档、Haskell 库源码归档和 SHA-256 清单。运行时包只分发生产程序、文档、最小 Cabal 模板、CAS 适配器示范及许可和清单。Giac、GHC、Cabal 和所选排版工具由目标环境提供。
 
 安装器校验清单并写入版本化目录。`<prefix>/libexec/mathdraw/<version>/` 存放配套程序，`<prefix>/share/mathdraw/<version>/` 存放模板、库、文档和适配器。通过离线自检后切换 `bin/mathdraw`。升级用同一前缀，`python3 install.py --activate <version>` 可重新校验并切换版本，`--uninstall <version>` 校验后删除所属文件，改动过的文件会阻止卸载。切换后重启服务。
 
@@ -605,4 +615,4 @@ Haskell 的 `MathDraw.Core` 原语已冻结。实体切分在提交结果前执�
 - **显式拓扑与边语义**：`TriMesh3D` 携带 `TopologyMap`（`Identity | Indexed`）与稀疏确定性 `EdgeTable`（`EdgeRole`、`EdgeConstraint`、`EdgeReconstruction`、`ViewEdgeOrigin`）。Manifold、LightCut 与视锥裁剪统一写入边语义与视图裁剪标记（`ViewEdgeOrigin::ViewClip`）；`visibility/silhouette.rs`、`scene/mesh.rs` 与 `geometry/rotation.rs` 直接消费拓扑和边表，仅对 `EdgeReconstruction::Verified` 的光滑交线子链执行 Bézier 拟合，`Locked` / `Discrete` 边严格保直。
 - **切分两半的共享界面与边界验证**：平面切分（Manifold 与 LightCut）只创建一份数学平面支撑（`support_id`），正负两半通过 `FaceSource.flipped` 记录相反定向；`boundary.rs` 对 Manifold 使用 27 邻桶双向唯一配对与反向片边界核对，对 LightCut 使用源边事件与有向截边检查。两条路径均检查双侧位移预算、一环法向、局部接触并原子回滚。Manifold 原始界面回滚后逐面检查双向覆盖，LightCut 在回投后共用一次封盖三角化；隐式切刀显式分类人工 AABB 闭合面并拒绝 `ARTIFICIAL_CLOSURE_INTERSECTION`。
 - **仿射变换、保留域与编译后的数值求值**：`AffinePlacement` 全链路可失败原子校验；`RetainedDomain` 取代布尔标记并显式拒绝 `UnresolvedTrim`；生产热路径统一使用编译态 `NumericFunction` + 可复用 `NumericWorkspace` 与尺度鲁棒 `normalize_implicit_eval`；`GridSurface` 明确双线性偏导契约。参数网格与平面求交只在参数可唯一恢复且局部横截成立时提交，移动限制在唯一来源单元内。已满足残差门槛的网格边界点逐个复核相邻单元及周期接缝，可原位提交。
-- **共享资源记账、作用域清理与协议版本**：`DaemonCache` 对网格共享定义按 `Arc` 分配身份跨条目去重，预留惰性格点索引预算，编译程序容量计入共享字节；Haskell `withScope` 以 `mask` + `onException` 保证异常安全与正常清理失败可见；CLI `--version`、安装 `manifest.json`、守护进程握手与 Haskell 客户端统一对齐 `Core RPC 13, CAS 2`（由 `scripts/check_hygiene.py` 同时校验 Core RPC 与 CAS 协议版本一致性）。
+- **共享资源记账、作用域清理与协议版本**：`DaemonCache` 对网格共享定义按 `Arc` 分配身份跨条目去重，预留惰性格点索引预算，编译程序容量计入共享字节；Haskell `withScope` 以 `mask` + `onException` 保证异常安全与正常清理失败可见；CLI `--version`、安装 `manifest.json`、守护进程握手与 Haskell 客户端统一对齐 `Core RPC 14, CAS 2`（由 `scripts/check_hygiene.py` 同时校验 Core RPC 与 CAS 协议版本一致性）。

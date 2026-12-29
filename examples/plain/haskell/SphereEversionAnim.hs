@@ -422,10 +422,10 @@ frameAtStage path s orbitPhase = do
         Just _  -> adaptiveParams s 416 232
       uvCurves = buildUvCurves s zc curveU curveV pNorth pSouth
   rawBox <- renderScene view vp (surf <> uvCurves)
-  let raw = transformCompact { btTriMode = TriKeepRaw }
-  transformBox (case path of
-    Nothing -> raw
-    Just _  -> raw { btStrokeRdo = Nothing }) rawBox
+  let linesOnly = case path of
+        Nothing -> transformLines rdoGrid rdoRim
+        Just _  -> simplifyPaths (allOf [roles [CurveRole, EdgeRole], formIs StrokeForm]) rdoGrid
+  transformBox linesOnly rawBox
 
 frameAt :: Double -> Draw Box2D
 frameAt tau = frameAtStage Nothing (stageAt tau) tau
@@ -448,7 +448,7 @@ frameAtShowcase tau = do
   (zc, us, vsInterior, pNorth, pSouth, surf) <- buildEversionSurfaceRes 32 18 Nothing s
   let uvCurves = buildUvCurvesScaled 8 5 0.72 s zc us vsInterior pNorth pSouth
   rawBox <- renderScene view vp (surf <> uvCurves)
-  transformBox (transformCompact { btTriMode = TriKeepRaw }) rawBox
+  transformBox (transformLines rdoGrid rdoRim) rawBox
 
 runShowcase :: FilePath -> Int -> IO ()
 runShowcase dir count = do
@@ -458,7 +458,7 @@ runShowcase dir count = do
     mapM_ (\k -> withScope ReleaseAll $ do
       let tau = fromIntegral k / fromIntegral (count - 1)
       box <- frameAtShowcase tau
-      shipoutSvg (dir ++ "/" ++ printf "frame-%03d.svg" k) box)
+      shipoutSvg (dir ++ "/" ++ printf "frame-%03d.svg" k) animationSvgSpec box)
       [0 .. count - 1]
   case res of
     Left err -> die ("showcase export failed: " ++ show err)
@@ -492,7 +492,7 @@ mainMdva args = do
         res <- runMathDraw sock $ withScope ReleaseAll $ do
           box <- frameAtStage (Just path) sVal ph
           _ <- shipoutPdf (dir ++ "/" ++ name ++ "_" ++ tag ++ ".pdf") defaultPdfSpec box
-          shipoutSvg (dir ++ "/" ++ name ++ "_" ++ tag ++ ".svg") box
+          shipoutSvg (dir ++ "/" ++ name ++ "_" ++ tag ++ ".svg") defaultSvgSpec box
         case res of
           Left err -> die ("static keyframe export failed: " ++ show err)
           Right () -> pure ()

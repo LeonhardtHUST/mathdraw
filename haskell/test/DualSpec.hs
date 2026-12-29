@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Control.Monad (void)
+import TransformSpec (testFrameBudget, testTransform)
 import TextSpec (testText, testTextSocket)
 import qualified Data.ByteString as BS
 import MathDraw.Core
@@ -57,6 +58,7 @@ translateMat4 (tx, ty, tz) =
 
 runLiveIntegration :: FilePath -> FilePath -> IO ()
 runLiveIntegration sockPath outDir = do
+  testTransform sockPath outDir
   testTextSocket sockPath outDir
   let pdfPath = outDir ++ "/core_v3_test.pdf"
       svgPath = outDir ++ "/core_v3_test.svg"
@@ -117,7 +119,7 @@ runLiveIntegration sockPath outDir = do
     panel2d <- renderOverlay (Viewport 48.0 28.0) ovLayer
     let composed = hcat [panel3d, strutX 8.0, vcat [panel2d, strutY 4.0]]
     void (shipoutPdf pdfPath (PdfSpec PdfOutlines Nothing) composed)
-    shipoutSvg svgPath composed
+    shipoutSvg svgPath defaultSvgSpec composed
     shipoutGlb glbPath scene
     ssiStrict <- intersectSurfaces
       (P.defaultSsi { ssiGridRes = 16, ssiRequireSymbolic = True })
@@ -271,6 +273,10 @@ testHiddenPens = do
 
 main :: IO ()
 main = do
+  let large = MpArr (replicate 65536 MpNil)
+      single = decodeMp (BS.pack [0xca, 0x3f, 0, 0, 0])
+  assertTrue "wire float32 and 32-bit array lengths"
+    (single == Right (MpFloat 0.5) && decodeMp (encodeMp large) == Right large)
   testHiddenPens
   let pen = (P.strokeSolid P.black 1.35) { strokeLineJoin = JoinBevel, strokeLineCap = CapSquare, strokeMiterLimit = 20 }
   assertTrue "default stroke" (P.strokeSolid P.black 1 == StrokeStyle P.black 1 [] JoinRound CapRound 4)
@@ -280,6 +286,7 @@ main = do
         && lookup "miter_limit" fields == Just (MpFloat 20))
     _ -> assertTrue "stroke wire map" False
   testText
+  testFrameBudget
   let eps = Tol.arcLengthMin
   -- 1. Dual Eq/Ord and pole protection.
   assertTrue "Dual Eq ignores derivative" (Dual pi 1.0 == Dual pi 0.0)

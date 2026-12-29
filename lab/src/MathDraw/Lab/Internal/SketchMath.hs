@@ -1,7 +1,7 @@
 -- Pure mathematical kernel for MathDraw.Lab.Sketch:
 -- SplitMix64 deterministic PRNG, continuous 2D spatial wobble field,
 -- Rough.js-style bowed/multi-pass segment sketching, adaptive Bezier flattening,
--- rotated even-odd scanline hachure/cross-hatch/zigzag filling, and 3D curve jitter.
+-- rotated even-odd scanline hachure/cross-hatch/zigzag filling.
 module MathDraw.Lab.Internal.SketchMath
   ( SketchFillStyle (..)
   , GlyphSketchMode (..)
@@ -23,7 +23,7 @@ module MathDraw.Lab.Internal.SketchMath
   , pathBounds
   , hachureFillRings
   , hachureFillPath
-  , sketchCurve3DPt
+  , sketchStrokeCmds
   ) where
 
 import Data.Bits (shiftR, xor)
@@ -167,54 +167,73 @@ wobbleField2D seed freq amp (x, y)
 -- Rough.js-Style Segment & Polyline Sketching
 -- ============================================================================
 
-sketchSegmentOnce :: SketchStyle -> Word64 -> C.Pt2 -> C.Pt2 -> [C.PathCmd]
-sketchSegmentOnce st s0 p0@(x0, y0) p1@(x1, y1) =
-  let len = dist2 p0 p1
-      r   = max 0.0 (skRoughness st)
-  in if len <= 1.0e-9 || r <= 1.0e-9
-       then [C.MoveTo p0, C.LineTo p1]
-       else let maxOff = min (len * 0.125) (1.65 * r)
-                dx = x1 - x0
-                dy = y1 - y0
-                tx = dx / len
-                ty = dy / len
-                nx = -ty
-                ny = tx
-                (u1, s1) = randSigned s0
-                (u2, s2) = randSigned s1
-                (u3, s3) = randSigned s2
-                (u4, s4) = randSigned s3
-                (ub, s5) = randSigned s4
-                (uc, s6) = randSigned s5
-                (ud, _)  = randSigned s6
-                ov = skOvershoot st * len * min 1.0 r
-                a0 = (x0 + maxOff * 0.55 * u1 - ov * tx, y0 + maxOff * 0.55 * u2 - ov * ty)
-                a1 = (x1 + maxOff * 0.55 * u3 + ov * tx, y1 + maxOff * 0.55 * u4 + ov * ty)
-                bow = skBowing st * maxOff * 0.90 * ub
-                c1x = fst a0 + 0.35 * (fst a1 - fst a0) + bow * nx + 0.35 * maxOff * uc
-                c1y = snd a0 + 0.35 * (snd a1 - snd a0) + bow * ny + 0.35 * maxOff * ud
-                c2x = fst a0 + 0.72 * (fst a1 - fst a0) + bow * 0.85 * nx - 0.30 * maxOff * ud
-                c2y = snd a0 + 0.72 * (snd a1 - snd a0) + bow * 0.85 * ny + 0.30 * maxOff * uc
-            in [C.MoveTo a0, C.CubicTo (c1x, c1y) (c2x, c2y) a1]
+-- A pass follows the source arc, including across visibility splits.
+sketchStrokeCmds :: SketchStyle -> Int -> (C.Endpoint, C.Endpoint)
+                 -> Maybe (Double, Double) -> [C.PathCmd] -> [[C.PathCmd]]
+sketchStrokeCmds st tag tips domain cmds
+  | null cmds = []
+  | skRoughness st <= 0 = replicate count cmds
+  | otherwise = [concatMap (draw p) subs | p <- [0 .. count - 1]]
+  where
+    count = max 1 (skStrokePasses st)
+    subs = zip [0 :: Int ..] (flattenPathCmds 1.6 cmds)
+    draw p (i,(pts,closed)) =
+      let seed = fromIntegral (hashSeed (skSeed st) (tag * 997 + p * 131 + i))
+      in traceStroke st seed tips domain closed pts
+
+traceStroke :: SketchStyle -> Int -> (C.Endpoint, C.Endpoint) -> Maybe (Double, Double)
+            -> Bool -> [C.Pt2] -> [C.PathCmd]
+traceStroke st seed (firstTip,lastTip) domain closed points
+  | length points < 2 || total <= 0 = []
+  | closed = C.MoveTo (head ink) : strokes ++ [C.ClosePath]
+  | otherwise = C.MoveTo (head ink) : strokes
+  where
+    pts = if closed && last points /= head points then points ++ take 1 points else points
+    arcs = scanl (+) 0 (zipWith dist2 pts (tail pts))
+    total = last arcs
+    along s = case domain of
+      Just (a,b) -> a + (b-a) * (s/total)
+      Nothing -> s
+    rough = skRoughness st
+    amplitude = min (0.125 * total) (0.8 * rough)
+    wobble s (x,y) =
+      let (u,v) = wobbleField2D seed (skNoiseFreq st) amplitude (along s,0)
+      in (x+u,y+v)
+    tip kind s pt@(x,y) (u,v)
+      | kind /= C.NaturalEnd = pt
+      | otherwise =
+          let (a,b) = wobble s pt
+              k = skOvershoot st * min 1 rough
+          in (a + k*(x-u), b + k*(y-v))
+    adjust s p
+      | closed && s == total = wobble 0 p
+      | closed = wobble s p
+      | s == 0 = tip firstTip s p (pts !! 1)
+      | s == total = tip lastTip s p (pts !! (length pts - 2))
+      | otherwise = wobble s p
+    ink = zipWith adjust arcs pts
+    strokes = [bowed st seed (along s) a b | (s,a,b) <- zip3 arcs ink (tail ink), a /= b]
+
+bowed :: SketchStyle -> Int -> Double -> C.Pt2 -> C.Pt2 -> C.PathCmd
+bowed st seed s a@(x,y) b@(u,v)
+  | len * skNoiseFreq st <= 1 || skBowing st == 0 || skRoughness st == 0 = C.LineTo b
+  | otherwise = C.CubicTo (control (1/3)) (control (2/3)) b
+  where
+    len = dist2 a b
+    dx = u-x
+    dy = v-y
+    (w,_) = wobbleField2D (seed + 31) (skNoiseFreq st) (skBowing st * skRoughness st) (s+len/2,0)
+    control t = (x + t*dx - w*dy/len, y + t*dy + w*dx/len)
 
 sketchSegmentCmds :: SketchStyle -> Int -> C.Pt2 -> C.Pt2 -> [[C.PathCmd]]
-sketchSegmentCmds st tag p0 p1 =
-  let passes = max 1 (skStrokePasses st)
-  in [sketchSegmentOnce st (hashSeed (skSeed st) (tag * 31 + p)) p0 p1 | p <- [0 .. passes - 1]]
+sketchSegmentCmds st tag p0 p1 = sketchPolylineCmds st tag False [p0,p1]
 
 sketchPolylineCmds :: SketchStyle -> Int -> Bool -> [C.Pt2] -> [[C.PathCmd]]
-sketchPolylineCmds st tag closed pts
-  | length pts < 2 = []
-  | otherwise =
-      let segs = if closed
-                   then zip pts (drop 1 pts ++ take 1 pts)
-                   else zip pts (drop 1 pts)
-          passes = max 1 (skStrokePasses st)
-          mkPass pIdx = concat
-            [ sketchSegmentOnce st (hashSeed (skSeed st) (tag * 997 + pIdx * 131 + i)) a b
-            | (i, (a, b)) <- zip [0 :: Int ..] segs
-            ]
-      in [mkPass p | p <- [0 .. passes - 1]]
+sketchPolylineCmds st tag closed (p:ps@(_:_)) =
+  sketchStrokeCmds st tag (C.NaturalEnd,C.NaturalEnd) Nothing
+    (C.MoveTo p : map C.LineTo ps ++ [C.ClosePath | closed])
+sketchPolylineCmds _ _ _ _ = []
+
 
 -- ============================================================================
 -- Path Flattening, Coherent Wobble & Affine Transforms
@@ -234,6 +253,33 @@ evalCubic (x0, y0) (x1, y1) (x2, y2) (x3, y3) t =
       b3 = t * t * t
   in (b0 * x0 + b1 * x1 + b2 * x2 + b3 * x3, b0 * y0 + b1 * y1 + b2 * y2 + b3 * y3)
 
+-- Convert SVG endpoint arcs to center form. The last knot is the original
+-- endpoint, so roundoff cannot move an occlusion contact or an arrow joint.
+arcSamples :: Double -> C.Pt2 -> Double -> Double -> Double -> Bool -> Bool -> C.Pt2 -> [C.Pt2]
+arcSamples spacing a@(x0,y0) rx ry degrees large sweep b@(x1,y1)
+  | a == b = []
+  | rx == 0 || ry == 0 = [b]
+  | otherwise = [at (start + delta * fromIntegral i / fromIntegral n) | i <- [1..n-1]] ++ [b]
+  where
+    phi = degrees * pi / 180
+    (x,y) = rot2 (-phi) ((x0-x1)/2,(y0-y1)/2)
+    scale = max 1 (sqrt ((x/rx)*(x/rx) + (y/ry)*(y/ry)))
+    u = abs rx * scale
+    v = abs ry * scale
+    r2 = (x/u)*(x/u) + (y/v)*(y/v)
+    factor = (if large == sweep then -1 else 1) * sqrt (max 0 ((1-r2)/r2))
+    cx = factor * u * (y/v)
+    cy = -factor * v * (x/u)
+    start = atan2 ((y-cy)/v) ((x-cx)/u)
+    diff = atan2 ((-y-cy)/v) ((-x-cx)/u) - start
+    delta | sweep && diff < 0 = diff + 2*pi
+          | not sweep && diff > 0 = diff - 2*pi
+          | otherwise = diff
+    n = max 2 (ceiling (abs delta * max u v / spacing) :: Int)
+    at th = let (dx,dy) = rot2 phi (cx + u*cos th,cy + v*sin th)
+            in ((x0+x1)/2 + dx,(y0+y1)/2 + dy)
+
+
 -- Flatten PathCmd list into subpaths (points, isClosed) using chord-based subdivision.
 flattenPathCmds :: Double -> [C.PathCmd] -> [([C.Pt2], Bool)]
 flattenPathCmds tol cmds = reverse (finalize curSub accSubs)
@@ -250,16 +296,17 @@ flattenPathCmds tol cmds = reverse (finalize curSub accSubs)
       go start p (p : cur) acc rest
     go start curPt cur acc (C.QuadTo c p : rest) =
       let segLen = dist2 curPt c + dist2 c p
-          n = max 2 (min 24 (ceiling (segLen / stepTol) :: Int))
+          n = max 2 (ceiling (segLen / stepTol) :: Int)
           pts = [evalQuad curPt c p (fromIntegral i / fromIntegral n) | i <- [1 .. n]]
       in go start p (reverse pts ++ cur) acc rest
     go start curPt cur acc (C.CubicTo c1 c2 p : rest) =
       let segLen = dist2 curPt c1 + dist2 c1 c2 + dist2 c2 p
-          n = max 3 (min 32 (ceiling (segLen / stepTol) :: Int))
+          n = max 3 (ceiling (segLen / stepTol) :: Int)
           pts = [evalCubic curPt c1 c2 p (fromIntegral i / fromIntegral n) | i <- [1 .. n]]
       in go start p (reverse pts ++ cur) acc rest
-    go start _ cur acc (C.ArcTo _ _ _ _ _ p : rest) =
-      go start p (p : cur) acc rest
+    go start curPt cur acc (C.ArcTo rx ry phi large sweep p : rest) =
+      let pts = arcSamples stepTol curPt rx ry phi large sweep p
+      in go start p (reverse pts ++ cur) acc rest
     go start _ cur acc (C.ClosePath : rest) =
       let acc' = if length cur >= 2 then (reverse cur, True) : acc else acc
       in go start start [] acc' rest
@@ -330,58 +377,74 @@ rot2 rad (x, y) =
       s = sin rad
   in (c * x - s * y, s * x + c * y)
 
-scanlineCrossings :: Double -> [([C.Pt2], Bool)] -> [Double]
-scanlineCrossings y rings = sort (concatMap ringCross rings)
-  where
-    ringCross (pts, _)
-      | length pts < 3 = []
-      | otherwise =
-          let edges = zip pts (drop 1 pts ++ take 1 pts)
-          in [ x0 + (y - y0) * (x1 - x0) / (y1 - y0)
-             | ((x0, y0), (x1, y1)) <- edges
-             , (y0 <= y && y < y1) || (y1 <= y && y < y0)
-             ]
+type Interval = (Double, Double)
+type Edge = (C.Pt2, C.Pt2)
 
-pairEvenOdd :: [Double] -> [(Double, Double)]
-pairEvenOdd (a : b : rest) = (a, b) : pairEvenOdd rest
-pairEvenOdd _              = []
+-- Half-open edge crossings count each vertex once.
+scanIntervals :: Double -> [Edge] -> [Interval]
+scanIntervals y edges = pairs (sort crossings)
+  where
+    crossings = [x0 + (y-y0) * (x1-x0) / (y1-y0)
+                | ((x0,y0),(x1,y1)) <- edges, (y0 <= y) /= (y1 <= y)]
+    pairs (a:b:rest) = [(a,b) | a < b] ++ pairs rest
+    pairs _ = []
+
+-- Project the candidate connector onto [0,1]. It must be covered in full
+-- by the even-odd interior or a collinear piece of the boundary.
+contained :: [Edge] -> C.Pt2 -> C.Pt2 -> Bool
+contained edges a@(x,y) b@(u,v)
+  | a == b = False
+  | otherwise = covered 0 (sort (boundary ++ scanIntervals 0 projected))
+  where
+    dx = u-x
+    dy = v-y
+    project (px,py) = (((px-x)*dx+(py-y)*dy)/(dx*dx+dy*dy), dx*(py-y)-dy*(px-x))
+    projected = [(project p,project q) | (p,q) <- edges]
+    boundary = [(min s t,max s t) | ((s,0),(t,0)) <- projected]
+    covered end _ | end >= 1 = True
+    covered end ((lo,hi):rest) = lo <= end && covered (max end hi) rest
+    covered _ [] = False
+
+-- All components use the same physical origin. Skip gaps between their
+-- vertical extents without building a table proportional to page height.
+rows :: Double -> [[C.Pt2]] -> [Integer]
+rows gap rings = emit (sort (map extent rings))
+  where
+    extent pts = let ys = map snd pts
+                     index y = ceiling (y/gap - 0.5)
+                 in (index (minimum ys),index (maximum ys))
+    emit [] = []
+    emit ((lo,hi):rest) = [lo .. hi-1] ++ emitAfter hi rest
+    emitAfter _ [] = []
+    emitAfter prev ((lo,hi):rest) =
+      [max prev lo .. hi-1] ++ emitAfter (max prev hi) rest
 
 hachurePass :: SketchStyle -> Int -> Double -> [[C.Pt2]] -> [C.PathCmd]
-hachurePass st tag angleDeg rawRings =
-  let validRings = [r | r <- rawRings, length r >= 3]
-  in if null validRings
-       then []
-       else let rad = angleDeg * pi / 180.0
-                rotRings = [(map (rot2 (-rad)) r, True) | r <- validRings]
-                allYs = [y | (r, _) <- rotRings, (_, y) <- r]
-                yMin = minimum allYs
-                yMax = maximum allYs
-                gap  = max 1.0e-3 (skHachureGap st)
-                spanY = yMax - yMin
-                nLines = min 400 (max 1 (floor (spanY / gap) :: Int))
-                ys = [yMin + (fromIntegral i + 0.5) * gap | i <- [0 .. nLines - 1], yMin + (fromIntegral i + 0.5) * gap < yMax]
-                stOne = st { skStrokePasses = 1, skOvershoot = 0.0, skRoughness = 0.65 * skRoughness st }
-                segsAt (lineIdx, y) =
-                  let xs = pairEvenOdd (scanlineCrossings y rotRings)
-                  in [ (lineIdx * 17 + j, rot2 rad (xa, y), rot2 rad (xb, y))
-                     | (j, (xa, xb)) <- zip [0 :: Int ..] xs
-                     , xb - xa > 1.0e-3
-                     ]
-                allSegs = concatMap segsAt (zip [0 :: Int ..] ys)
-            in case skFillStyle st of
-                 SketchFillZigZag -> zigzagCmds stOne tag allSegs
-                 _ -> concat
-                   [ sketchSegmentOnce stOne (hashSeed (skSeed st) (tag * 1009 + k)) p0 p1
-                   | (k, p0, p1) <- allSegs
-                   ]
+hachurePass st tag angleDeg rawRings
+  | not (gap > 0) || isInfinite gap = []
+  | otherwise = render Nothing (concatMap scan (rows gap rings))
+  where
+    gap = skHachureGap st
+    rad = angleDeg * pi / 180
+    rings = [map (rot2 (-rad)) r | r <- rawRings, length r >= 3]
+    edges = concatMap (\r -> zip r (tail r ++ take 1 r)) rings
+    zig = skFillStyle st == SketchFillZigZag
+    scan i =
+      let y = (fromInteger i + 0.5) * gap
+          spans = scanIntervals y edges
+          oriented = if zig && odd i then [(b,a) | (a,b) <- reverse spans] else spans
+      in [(i,(a,y),(b,y)) | (a,b) <- oriented]
+    one = st {skStrokePasses = 1, skOvershoot = 0, skRoughness = 0.65 * skRoughness st}
+    draw i p q =
+      let seed = fromIntegral (hashSeed (skSeed st) (tag * 1009 + fromInteger i))
+          a = rot2 rad p
+          b = rot2 rad q
+      in [C.MoveTo a, bowed one seed (fst p) a b]
+    join (Just (j,p)) i a | zig && j+1 == i && contained edges p a = draw i p a
+    join _ _ _ = []
+    render _ [] = []
+    render prev ((i,a,b):rest) = join prev i a ++ draw i a b ++ render (Just (i,b)) rest
 
-zigzagCmds :: SketchStyle -> Int -> [(Int, C.Pt2, C.Pt2)] -> [C.PathCmd]
-zigzagCmds _ _ [] = []
-zigzagCmds st tag segs =
-  let oriented = [if even i then (k, a, b) else (k, b, a) | (i, (k, a, b)) <- zip [0 :: Int ..] segs]
-      stroke (k, a, b) = sketchSegmentOnce st (hashSeed (skSeed st) (tag * 1009 + k)) a b
-      conn ((k, _, b), (_, c, _)) = sketchSegmentOnce st (hashSeed (skSeed st) (tag * 2017 + k)) b c
-  in concatMap stroke oriented ++ concatMap conn (zip oriented (drop 1 oriented))
 
 hachureFillRings :: SketchStyle -> Int -> [[C.Pt2]] -> [C.PathCmd]
 hachureFillRings st tag rings =
@@ -397,17 +460,3 @@ hachureFillPath :: SketchStyle -> Int -> [C.PathCmd] -> [C.PathCmd]
 hachureFillPath st tag cmds =
   let rings = [pts | (pts, isClosed) <- flattenPathCmds 1.2 cmds, isClosed && length pts >= 3]
   in hachureFillRings st tag rings
-
--- ============================================================================
--- Deterministic 3D Curve Jitter (Pure Lab 3D Sketch Experiment)
--- ============================================================================
-
-sketchCurve3DPt :: SketchStyle -> Int -> Double -> C.Pt3 -> C.Pt3
-sketchCurve3DPt st tag amp (x, y, z)
-  | amp <= 1.0e-12 || skRoughness st <= 1.0e-9 = (x, y, z)
-  | otherwise =
-      let s0 = hashSeed (skSeed st) (tag * 409 + 17)
-          freq = max 0.5 (skNoiseFreq st * 18.0)
-          (dx, dy) = wobbleField2D (fromIntegral s0) freq (amp * skRoughness st) (x + 0.7 * z, y - 0.5 * z)
-          (dz, _)  = wobbleField2D (fromIntegral (s0 + 97)) freq (amp * skRoughness st * 0.8) (z + 0.4 * x, x - y)
-      in (x + dx, y + dy, z + dz)

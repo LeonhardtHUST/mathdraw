@@ -1,12 +1,10 @@
--- | Five-panel Excalidraw / Rough.js orthogonal contour & glyph sketching poster
---   powered by MathDraw.Lab.Sketch, including a complex Lab-only 3D hidden-line
---   experiment to probe Core's 3D-to-2D silhouette exposure boundary.
+-- | Hand-drawn shapes, glyphs and projected ink on one five-panel poster.
 module SketchShowcase
   ( figure
   ) where
 
 import qualified MathDraw.Core as C
-import MathDraw.Core.Dual (Dual, constD)
+import BoxTransformShowcase (torusView, knotView, penWash)
 import MathDraw.Lab
 import System.Directory (doesFileExist)
 import System.IO.Unsafe (unsafePerformIO)
@@ -144,7 +142,7 @@ buildMasthead = do
   t1 <- stampText fontSansBold 18.0 29.0 15.0 wht
           "SKETCH & EXCALIDRAW  |  ORTHOGONAL CONTOUR & GLYPH TRANSFORMER"
   t2 <- stampText fontSansReg  18.0 11.5  9.4 sub
-          "MathDraw.Lab.Sketch: deterministic Rough.js strokes, even-odd hachure, arbitrary font outlines, and 3D hidden-line probe"
+          "MathDraw.Lab.Sketch: deterministic Rough.js strokes, even-odd hachure, arbitrary font outlines, and projected ink"
   renderOverlayBox fullW bannerH navy [C.OverlayPath bar, t1, t2]
 
 buildCardHeader :: Double -> C.Color -> String -> String -> Figure
@@ -424,109 +422,18 @@ panelManifoldSketch = do
            diag
 
 -- ============================================================================
--- Panel 05: Complex Hand-Drawn 3D Hidden-Line Experiment (Pure Lab Probe)
+-- Panel 05: the exact surfaces supply visibility, then a local pen edits the result.
 -- ============================================================================
 
--- Low-frequency deterministic wobble added directly in 3D surface equations
--- so Core's real 3D hidden-line silhouette itself looks hand-drawn.
-torusSurfDual :: Dual -> Dual -> (Dual, Dual, Dual)
-torusSurfDual u v =
-  let bigR = constD 1.18 + constD 0.045 * sin (constD 3.0 * u + constD 0.4) + constD 0.025 * cos (constD 5.0 * u - constD 1.1)
-      litR = constD 0.44 + constD 0.028 * sin (constD 2.0 * v + constD 1.3 * u) + constD 0.018 * cos (constD 4.0 * v - constD 2.0 * u)
-      rRad = bigR + litR * cos v
-  in (rRad * cos u, rRad * sin u, litR * sin v)
-
-torusPt :: Double -> Double -> C.Pt3
-torusPt u v =
-  let bigR = 1.18 + 0.045 * sin (3.0 * u + 0.4) + 0.025 * cos (5.0 * u - 1.1)
-      litR = 0.44 + 0.028 * sin (2.0 * v + 1.3 * u) + 0.018 * cos (4.0 * v - 2.0 * u)
-      rRad = bigR + litR * cos v
-  in (rRad * cos u, rRad * sin u, litR * sin v)
-
-panel3DHiddenLineLeft :: Figure
-panel3DHiddenLineLeft = do
-  let vp    = C.Viewport (cardW) 208.0
-      st3   = (sketchExcalidraw 101) { skRoughness = 1.0, skNoiseFreq = 0.14 }
-      torus = paramSurfaceDual torusSurfDual (0.0, 2.0 * pi) (0.0, 2.0 * pi) (44, 24) (True, True)
-      -- Cutting plane intersecting the torus (true 3D mutual occlusion!)
-      cutPlane = paramSurfaceDual
-                   (\u v -> (u, v, constD (-0.12) + constD 0.18 * u + constD 0.04 * sin (constD 2.5 * u)))
-                   (-1.75, 1.75) (-1.35, 1.35) (16, 16) (False, False)
-      paperMat = (matteMaterial (rgba 0.985 0.980 0.968 1.0)) { C.matShading = C.Faceted, C.matCelBands = Just 2 }
-      planeMat = (matteMaterial (rgba 0.90 0.94 0.98 0.72))
-        { C.matBackColor = Just (rgba 0.86 0.90 0.95 0.72), C.matTransparency = C.WholeObjectGroup }
-      silVis = C.SilhouetteSpec
-        (Just (strokeOf (rgb 0.10 0.12 0.16) 1.35))
-        (Just (C.AboveFills (dashedStroke (rgba 0.48 0.52 0.58 0.55) 0.55 [3.0, 3.0])))
-      silPln = silhouetteOutline 0.85
-      -- Perturbed 3D latitude & longitude ribs via sketchCurve3D
-      ribStroke = strokeOf (rgba 0.42 0.46 0.52 0.58) 0.55
-      uRibs = [ line3d ribStroke (sketchCurve3D st3 (10 + i) 0.020 (\v -> torusPt (2.0 * pi * fromIntegral i / 12.0) v) (0.0, 2.0 * pi) 44)
-              | i <- [0 :: Int .. 11] ]
-      vRibs = [ line3d ribStroke (sketchCurve3D st3 (40 + j) 0.020 (\u -> torusPt u (2.0 * pi * fromIntegral j / 6.0)) (0.0, 2.0 * pi) 56)
-              | j <- [0 :: Int .. 5] ]
-      cam = cameraFrom (3.35, -3.55, 2.35) (0.0, 0.0, -0.10) 34.0
-      lit = C.LightingSpec (0.4, -0.5, 0.75) 0.55 0.45
-      ren = C.RenderSpec C.HiddenLine C.HiddenLine (Just (rgb 0.996 0.995 0.992)) Nothing
-  render3d (C.ViewSpec cam lit ren Nothing) vp $
-    scene3d ( [ solid paperMat silVis torus
-              , solid planeMat silPln cutPlane
-              ] ++ uRibs ++ vRibs
-              ++ [ label3d (0.0, -1.65, -0.78) (0.0, -4.0) (rgb 0.16 0.18 0.24) "$T^2 \\cap P$ (wobbled mesh + 3D hidden-line)" ]
-            )
-
-trefoilPt :: Double -> C.Pt3
-trefoilPt t =
-  let x = 0.56 * (sin t + 2.0 * sin (2.0 * t))
-      y = 0.56 * (cos t - 2.0 * cos (2.0 * t))
-      z = -0.52 * sin (3.0 * t)
-  in (x, y, z)
-
-wobblySphereDual :: Dual -> Dual -> (Dual, Dual, Dual)
-wobblySphereDual u v =
-  let r = constD 0.88 + constD 0.032 * sin (constD 3.0 * u) * sin (constD 2.0 * v)
-            + constD 0.022 * cos (constD 4.0 * v + u)
-  in (r * sin v * cos u, r * sin v * sin u, r * cos v)
-
-wobblySpherePt :: Double -> Double -> C.Pt3
-wobblySpherePt u v =
-  let r = 0.88 + 0.032 * sin (3.0 * u) * sin (2.0 * v) + 0.022 * cos (4.0 * v + u)
-  in (r * sin v * cos u, r * sin v * sin u, r * cos v)
-
-panel3DHiddenLineRight :: Figure
-panel3DHiddenLineRight = do
-  let vp     = C.Viewport (cardW) 208.0
-      st3    = (sketchExcalidraw 202) { skRoughness = 1.0, skNoiseFreq = 0.16 }
-      sph    = paramSurfaceDual wobblySphereDual (0.0, 2.0 * pi) (0.006, pi - 0.006) (36, 22) (True, False)
-      sphMat = (matteMaterial (rgba 0.96 0.97 0.99 0.86))
-        { C.matBackColor = Just (rgba 0.92 0.94 0.97 0.86), C.matTransparency = C.WholeObjectGroup }
-      silSph = C.SilhouetteSpec
-        (Just (strokeOf (rgb 0.12 0.14 0.18) 1.30))
-        (Just (C.AboveFills (dashedStroke (rgba 0.50 0.54 0.60 0.50) 0.50 [3.0, 3.0])))
-      ribSt  = strokeOf (rgba 0.46 0.50 0.58 0.52) 0.50
-      merids = [ line3d ribSt (sketchCurve3D st3 (70 + i) 0.016 (\v -> wobblySpherePt (pi * fromIntegral i / 5.0) v) (0.08, pi - 0.08) 36)
-               | i <- [0 :: Int .. 4] ]
-      parals = [ line3d ribSt (sketchCurve3D st3 (90 + j) 0.016 (\u -> wobblySpherePt u (pi * fromIntegral j / 5.0)) (0.0, 2.0 * pi) 44)
-               | j <- [1 :: Int .. 4] ]
-      -- Double-pass sketched trefoil knot weaving in front of & behind the sphere!
-      knot1  = line3d (strokeOf (rgb 0.10 0.28 0.66) 2.15)
-                 (sketchCurve3D st3 301 0.028 trefoilPt (0.0, 2.0 * pi) 120)
-      knot2  = line3d (strokeOf (rgba 0.10 0.28 0.66 0.65) 1.25)
-                 (sketchCurve3D st3 302 0.042 trefoilPt (0.0, 2.0 * pi) 120)
-      cam = cameraFrom (3.40, -3.50, 2.15) (0.0, 0.0, -0.12) 34.0
-      lit = C.LightingSpec (0.45, -0.50, 0.72) 0.52 0.48
-      ren = C.RenderSpec C.HiddenLine C.HiddenLine (Just (rgb 0.996 0.995 0.992)) Nothing
-  render3d (C.ViewSpec cam lit ren Nothing) vp $
-    scene3d ([ solid sphMat silSph sph, knot1, knot2 ] ++ merids ++ parals
-             ++ [ label3d (0.0, -1.65, -0.82) (0.0, -4.0) (rgb 0.16 0.18 0.24) "$S^2$ + double-pass trefoil knot (3D occlusion)" ])
-
-panel3DProbe :: Figure
-panel3DProbe =
-  wrapCard fullW (rgb 0.26 0.22 0.56)
-           "05  COMPLEX 3D HIDDEN-LINE SKETCH PROBE (ZERO CORE CHANGES)"
-           "Wobbled Dual meshes + sketchCurve3D ribs under Core HiddenLine occlusion — probing what Core lacks"
-           "Lab-only 3D probe: real occlusion works, but Core silhouette cannot yet export 2D [PathCmd] for double-stroke / 2D hatch"
-           (hstackSepM gapPt [panel3DHiddenLineLeft, panel3DHiddenLineRight])
+projectedInk :: Figure
+projectedInk =
+  let vp = C.Viewport cardW 208
+      draw source = source >>= C.transformBox (penWash ((sketchPencil 917) {skRoughness=1.2}))
+  in wrapCard fullW (rgb 0.26 0.22 0.56)
+       "05  PROJECTED INK"
+       "Hand-drawn visible outlines and curves over the original shading"
+       "Left: a torus and a glass section. Right: two dashed pens on opposite sides of the transparent fill."
+       (hstackSepM gapPt [draw (torusView vp), draw (knotView vp (-pi/3))])
 
 -- ============================================================================
 -- Full Five-Panel Poster Assembly
@@ -538,5 +445,5 @@ figure =
     [ buildMasthead
     , hstackSepM gapPt [panelPrimitives, panelTypography]
     , hstackSepM gapPt [panelArchitecture, panelManifoldSketch]
-    , panel3DProbe
+    , projectedInk
     ]

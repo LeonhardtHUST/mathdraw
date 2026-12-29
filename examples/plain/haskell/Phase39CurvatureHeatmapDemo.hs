@@ -271,7 +271,7 @@ buildDemo = do
 
   let page = grid2D 10.0 10.0 [[p1, p2], [p3, p4]]
   pdf "review/phase39_curvature_heatmap_demo.pdf" page
-  shipoutSvg "review/phase39_curvature_heatmap_demo.svg" page
+  shipoutSvg "review/phase39_curvature_heatmap_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

@@ -70,8 +70,9 @@ frame useRdo baseMesh t = do
   if useRdo
     then do
       shadowBox <- renderOverlay vp (shadowLayer b)
-      mugBox    <- transformBox (transformCompact { btTriMode = TriIsoBands (IsoBandSpec 16 0.88 ChannelLuminance 1.5 wash) }) rawMain
-      stackBoxes [shadowBox, mugBox]
+      let bands = makeBands (roles [SurfaceRole]) (IsoBandSpec 16 0.88 ChannelLuminance 1.5 wash)
+          program = keepOnly (exceptFor (roles [FrameRole])) <> bands <> transformLines rdoGrid rdoRim
+      stackBoxes [shadowBox, rawMain] >>= transformBox program
     else pure rawMain
   where
     wash = RdoProfile 0.9 1.0 0.045
@@ -116,7 +117,7 @@ main = do
         base0 <- initBaseMesh
         box0  <- frame useRdo base0 0.0
         _ <- shipoutPdf (dir ++ "/" ++ name ++ "_frame0.pdf") defaultPdfSpec box0
-        shipoutSvg (dir ++ "/" ++ name ++ "_frame0.svg") box0
+        shipoutSvg (dir ++ "/" ++ name ++ "_frame0.svg") defaultSvgSpec box0
       case res of
         Left err -> die ("static export failed: " ++ show err)
         Right () -> pure ()

@@ -281,7 +281,7 @@ buildDemo = do
 
   let page = hcat [pLeft, strutX 12.0, pRight]
   void (shipoutPdf "review/phase39_path_arrow_demo.pdf" (PdfSpec PdfOutlines Nothing) page)
-  shipoutSvg "review/phase39_path_arrow_demo.svg" page
+  shipoutSvg "review/phase39_path_arrow_demo.svg" defaultSvgSpec page
 
 renderPreview :: IO ()
 renderPreview = do

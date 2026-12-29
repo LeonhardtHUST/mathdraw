@@ -37,7 +37,7 @@ python3 -B scripts/render_demos.py --skip-haskell
 ### 2. 渲染 Lab 样例（`lab/demos/`）
 
 ```sh
-# 渲染全部 22 个 Lab 主图件到 review/lab/
+# 渲染注册表中的全部 Lab 图件到 review/lab/
 python3 -B scripts/render_lab.py
 
 # 同时把三个 Lab 文字样例和一页字形定位对照渲染到 review/text/
@@ -59,6 +59,10 @@ python3 -B scripts/render_animations.py --profile full --filter sphere-eversion
 # 渲染后调用 Node.js 校验 MDVA 播放器解码
 python3 -B scripts/render_animations.py --verify-player
 ```
+
+`box-transform` 的 20 帧动画与 Lab 的 29f 使用同一场景。用 `python3 -B scripts/assemble_review.py --only lab --filter box_transform --strict -o review/transform_box_six.pdf` 合并 29a 至 29f。`scripts/audits/check_transform_ink.py` 接收 LabSpec 输出目录，对照 PDF、SVG 和离线播放器。
+
+马克杯 20 帧短片分别统计 MDVA 和含播放器的 HTML。每种格式都以同次 Rust 文件的 1.8 倍为参考，打印超出的字节数，额外允许 11 KiB。该规则只用于两端的马克杯短样片。
 
 ### 4. 更新 README 首页展示动画
 
@@ -82,7 +86,9 @@ python3 -B scripts/render_stress.py --full
 # 指定图号与格式（如 10 号十二面体 SVG 动画、13 号 2400 帧 MP4、14 号极限描边）
 python3 -B scripts/render_stress.py --figure 10 --format svg
 python3 -B scripts/render_stress.py --figure 13 --format mp4 --timeout 900
+python3 -B scripts/render_stress.py --figure 14 --format pdf
 python3 -B scripts/render_stress.py --figure 14 --format svg
+python3 -B scripts/audits/check_stroke_exports.py
 ```
 
 ### 5. 组装带书签的审阅合册（门面脚本）

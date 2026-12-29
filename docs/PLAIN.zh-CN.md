@@ -369,14 +369,17 @@ extrudeAsset       :: ExtrudeSpec -> Double -> Asset2D -> Draw Mesh3D
 rdoWash           :: RdoProfile
 rdoGrid           :: RdoProfile
 rdoRim            :: RdoProfile
-transformCompact  :: BoxTransformSpec
-transformBalanced :: BoxTransformSpec
-transformContours :: Int -> StrokeStyle -> BoxTransformSpec
+transformLines    :: RdoProfile -> RdoProfile -> BoxTransform
+transformCompact  :: BoxTransform
+transformBalanced :: BoxTransform
+transformContours :: Int -> StrokeStyle -> BoxTransform
+animationSvgSpec  :: SvgSpec
 animSpecCompact   :: Int -> MdvaSpec
 ```
 
-- `rdoWash`、`rdoGrid`、`rdoRim` 为面向色带填充、网格/多边形边线与轮廓线的 RDO 化简预设。
-- `transformCompact` 与 `transformBalanced` 为 `transformBox` 提供 16 阶与 24 阶 `TriIsoBands` 矢量等值带及配套 RDO 预设；`transformContours levels st` 按给定描边 `st` 提取 `levels` 级亮度等值线。
+- [MathDraw.Plain](../haskell/src/MathDraw/Plain.hs) 的 `rdoWash`、`rdoGrid`、`rdoRim` 分别取 `RdoProfile 0.65 0.5 0.035`、`RdoProfile 0.45 0.5 0.025`、`RdoProfile 0.25 0.25 0.01`。前两项是几何误差上限和坐标量化步长，单位为 pt。第三项是编码代价权重。
+- `transformLines grid rim` 分别化简空间曲线与网格边、轮廓线。`transformCompact` 与 `transformBalanced` 对曲面做 16 级与 24 级色带，再化简线条。两者的主成分方差占比要求均为 0.96，指数分别为 0.86 和 0.90，最小区域为 2 和 1 pt²。`transformContours levels st` 生成指定笔样的亮度等值线。用 `transformBox program panel` 执行，`<>` 按从左到右的顺序组合。
+- `shipoutSvg "page.svg" defaultSvgSpec panel` 保持原精度。`animationSvgSpec = SvgSpec 0.075 2` 允许动画网格附加位移不超过 0.075 pt，每个 RGB8 分量最多变化 2 级。静态导出和动画参数均由调用者显式传入。
 - `animSpecCompact fps` 构造帧率为 `fps` 的纯矢量循环 `MdvaSpec`，采用 `CoordI32PlanarDelta`、`mdvaCoordScale = 16.0`（量化步长 `1 / 16 pt`，与 daemon 默认值一致）及 `mdvaGopSize = 60`。
 
 ## 3. 示例集对照

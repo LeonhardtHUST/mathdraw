@@ -71,7 +71,7 @@ buildCsgDemo outPdf outSvg outGlb = do
 
   let page = hcatSep 12.0 [pUnion, pInter, pCut]
   pdf outPdf page
-  shipoutSvg outSvg page
+  shipoutSvg outSvg defaultSvgSpec page
   shipoutGlb outGlb cutScene
 
 renderPreview :: IO ()

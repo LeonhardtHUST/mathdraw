@@ -8,8 +8,29 @@ use crate::mesh::TriMesh3D;
 use crate::types::{ColorRgba, TuningSpec};
 use crate::{CameraSpec, VisibilityContext};
 
+/// Why a projected interval ends. Only natural tips may overshoot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Endpoint {
+    #[default]
+    Natural,
+    Closed,
+    Clipped,
+    Occluded,
+    Arrow,
+    Join,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StrokeSpan {
+    pub chain: usize,
+    pub arc: [f64; 2],
+    pub start: Endpoint,
+    pub end: Endpoint,
+}
+
 #[derive(Clone, Debug)]
 pub struct CurveSegment2D {
+    pub span: StrokeSpan,
     /// Projected arc length before this fragment in the same stroke run.
     pub dash_offset_pt: f64,
     pub points: Vec<DVec2>,
@@ -376,7 +397,13 @@ pub(crate) fn chain_curve_pieces(pieces: Vec<HlrColorPiece>) -> Vec<CurveSegment
     for (a, b, visible, col_pair) in pieces {
         if !try_append_piece(&mut polylines, a, b, visible, col_pair) {
             let colors = col_pair.map(|(ca, cb)| vec![ca, cb]);
-            polylines.push(CurveSegment2D { points: vec![a, b], colors, visible, dash_offset_pt: 0. });
+            polylines.push(CurveSegment2D {
+                span: StrokeSpan::default(),
+                points: vec![a, b],
+                colors,
+                visible,
+                dash_offset_pt: 0.,
+            });
         }
     }
     polylines

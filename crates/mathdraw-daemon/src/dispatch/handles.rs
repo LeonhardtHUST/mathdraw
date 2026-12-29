@@ -39,20 +39,38 @@ fn scene(scene: &mut Scene3DRef, map: &mut Map<'_>) -> Result<(), EngineError> {
     scene.overlays_2d.iter_mut().try_for_each(|l| overlay(l, map))
 }
 
-fn diagram(diagram_ref: &mut Diagram2DRef, map: &mut Map<'_>) -> Result<(), EngineError> {
-    let mut work = vec![diagram_ref];
-    while let Some(node) = work.pop() {
-        match node {
-            Diagram2DRef::Panel { id, .. } => {
-                let mut handle = GeomHandle(*id);
-                map(&mut handle)?;
-                *id = handle.0;
+// Both handle translation and publication visit panel *occurrences* in
+// layout order. Repeated handles are independent positions.
+pub(super) fn panels(
+    node: &mut Diagram2DRef,
+    path: &mut Vec<usize>,
+    visit: &mut impl FnMut(&[usize], (f64, f64), &mut GeomHandle) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    use Diagram2DRef::*;
+    match node {
+        Panel { id, width_pt, height_pt } => {
+            let mut handle = GeomHandle(*id);
+            visit(path, (*width_pt, *height_pt), &mut handle)?;
+            *id = handle.0;
+        }
+        HCat { items } | VCat { items } => {
+            for (i, child) in items.iter_mut().enumerate() {
+                path.push(i);
+                panels(child, path, visit)?;
+                path.pop();
             }
-            Diagram2DRef::HCat { items } | Diagram2DRef::VCat { items } => work.extend(items.iter_mut()),
-            Diagram2DRef::StrutX { .. } | Diagram2DRef::StrutY { .. } => {}
+        }
+        StrutX { width_pt: x } | StrutY { height_pt: x } => {
+            if !x.is_finite() {
+                return Err(EngineError::new("INVALID_PANEL", "nonfinite strut"));
+            }
         }
     }
     Ok(())
+}
+
+fn diagram(d: &mut Diagram2DRef, map: &mut Map<'_>) -> Result<(), EngineError> {
+    panels(d, &mut vec![], &mut |_, _, id| map(id))
 }
 
 fn unwrap(
@@ -126,7 +144,8 @@ pub(crate) fn request(req: &mut RpcRequest, map: &mut Map<'_>) -> Result<(), Eng
             diagram(d, map)
         }
         Render2DOverlay { layer, .. } => overlay(layer, map),
-        TransformBox { diagram: d, .. } => diagram(d, map),
+        TransformBox { action: TransformAction::Start { diagram: d, .. } } => diagram(d, map),
+        TransformBox { action: TransformAction::Resume { .. } } => Ok(()),
         StackBoxes { diagrams } => {
             for d in diagrams {
                 diagram(d, map)?;
@@ -177,7 +196,8 @@ pub(crate) fn response(resp: &mut RpcResponse, map: &mut Map<'_>) -> Result<(), 
             map(negative)?;
             map(positive)
         }
-        Diagram { diagram: d } => diagram(d, map),
+        Diagram { diagram: d } | Done { diagram: d } => diagram(d, map),
+        Items { .. } => std::result::Result::Ok(()),
         PdfReport { .. }
         | AnimSession { .. }
         | AnimReport { .. }

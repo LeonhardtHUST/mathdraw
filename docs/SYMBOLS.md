@@ -7,6 +7,10 @@ For everyday drawing, import `MathDraw.Plain`. It re-exports Core and defines th
 | 符号 · Symbol | 签名 · Signature | 用途 · Purpose |
 | --- | --- | --- |
 | `runMathDrawDefault` | `Draw a -> IO (Either DrawError a)` | 用环境变量 `MATHDRAW_SOCKET` 或默认套接字运行。Run a session with the configured socket. |
+| `transformLines` | `RdoProfile -> RdoProfile -> BoxTransform` | 分别简化网格与曲线、轮廓。Fit paths and outlines with separate error budgets. |
+| `transformCompact`, `transformBalanced` | `BoxTransform` | 组合色带和笔迹简化。Combine colour bands with path fitting. |
+| `transformContours` | `Int -> StrokeStyle -> BoxTransform` | 生成等亮度线并简化笔迹。Extract luminance contours and fit strokes. |
+| `animationSvgSpec` | `SvgSpec` | 动画面片坐标容差 0.075 pt、每通道 2 色阶。Frame precision in points and RGB8 levels. |
 | `overlayNode` | `Overlay2DLayer -> Scene3D` | 把独立叠层装入场景。Wrap a layer in a scene. |
 | `rgb` | `Double -> Double -> Double -> Color` | 由 RGB 分量构造不透明颜色。Construct an opaque color. |
 | `withAlpha` | `Double -> Color -> Color` | 设置透明度。Set alpha. |

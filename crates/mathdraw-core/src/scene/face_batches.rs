@@ -137,7 +137,7 @@ impl EdgeSweep<'_> {
             let mut start = 0_f64;
             for (end, next) in self.cuts.iter().copied().chain([(1., 1.)]) {
                 if end - start > parametric::T_DEDUP_EPS {
-                    let edge = e.span(start, end);
+                    let edge = e.span(start, end, super::Endpoint::Occluded);
                     self.work.push("clipped edges", &mut out, edge)?;
                 }
                 start = start.max(next);
@@ -252,6 +252,7 @@ mod tests {
             front_facing: true,
         };
         let shared_edge = super::super::ProjectedEdge2D {
+            trace: Default::default(),
             source_face: 0,
             a: DVec2::new(0.0, 0.0),
             b: DVec2::new(100.0, 0.0),

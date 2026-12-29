@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "text_audit"))
 from stroke_audit.pdf import read, triangles
 from lifecycle import VIEW, asset, reject, shape
-from session import CORE_RPC_VERSION, daemon, overlay_layer, stamp
+from session import SVG_SPEC, CORE_RPC_VERSION, daemon, overlay_layer, stamp
 
 ROOT = Path("target/stroke-audit")
 OUT = Path("review/stroke")
@@ -63,7 +63,7 @@ def export(rpc, diagram, base):
         pdf_spec={"text_mode": "PdfPreferEmbedded"},
     )
     path = base.with_suffix(".svg")
-    rpc("ExportSvg", diagram=diagram, path=str(path.resolve()))
+    rpc("ExportSvg",svg_spec=SVG_SPEC, diagram=diagram, path=str(path.resolve()))
     return ET.parse(path).getroot()
 
 
@@ -80,7 +80,7 @@ def paths(svg, width):
 
 def check_matrix():
     pdf = [s for s in read(STRESS / "14-matrix.pdf") if s.get("w") == 24.0]
-    svg = paths(ET.parse(STRESS / "14-matrix.svg"), 24.0)
+    svg = paths(ET.parse(STRESS / "14-matrix.svg").getroot(), 24.0)
     assert len(pdf) == len(svg) == 9
     for (cap, join), p, s in zip(product(CAPS, JOINS), pdf, svg):
         assert (p["J"], p["j"], p["M"]) == (CAPS.index(cap), JOINS.index(join), 4.0)

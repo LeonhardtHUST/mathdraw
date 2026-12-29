@@ -136,7 +136,7 @@ fn base_projected_mesh(tris: Vec<ProjectedTri2D>, shading: ShadingMode, alpha: f
         camera: CameraSpec::orthographic(DVec3::Z * 5.0, DVec3::ZERO, 2.0),
         tuning: TuningSpec::default(),
     };
-    let mut m = scene.render_2d((200.0, 200.0)).unwrap().meshes.pop().unwrap();
+    let mut m = scene.render_2d((200.0, 200.0)).unwrap().meshes().last().unwrap().clone();
     m.front_tris = tris;
     m.back_tris.clear();
     m.front_clip_contours.clear();
@@ -147,9 +147,7 @@ fn base_projected_mesh(tris: Vec<ProjectedTri2D>, shading: ShadingMode, alpha: f
 }
 
 fn make_scene(meshes: Vec<ProjectedMesh2D>, w: f64, h: f64) -> RenderedScene2D {
-    let mut s = RenderedScene2D::empty((w, h));
-    s.meshes = meshes;
-    s
+    RenderedScene2D::from_meshes((w, h), meshes, Default::default())
 }
 
 fn check_quad_readback(pts: [DVec2; 4], bits: CoordBits, corrupt_decode_dx: f64) -> Result<(f64, bool), String> {
@@ -314,7 +312,13 @@ fn b0_b2_contiguous_opaque_merging_and_barrier_isolation() {
 
     let mut b0 = base_projected_mesh(vec![t0], ShadingMode::Gouraud, 1.0);
     b0.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(ColorRgba::rgb(0.0, 0.0, 0.0), 1.0)));
-    b0.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a: pts[0], b: pts[2], depth_key: [0.; 2] });
+    b0.front_mesh_edges.push(ProjectedEdge2D {
+        trace: Default::default(),
+        source_face: 0,
+        a: pts[0],
+        b: pts[2],
+        depth_key: [0.; 2],
+    });
     let barrier = make_scene(vec![b0, base_projected_mesh(vec![t1], ShadingMode::Gouraud, 1.0)], 400.0, 400.0);
     let (pdf_barrier, _) = write_vector_pdf_with_options(
         400.0,
@@ -340,10 +344,11 @@ fn stacking_a_background_preserves_opaque_runs_and_paint_barriers() {
         let rgb = points.map(|v| ColorRgba::rgb(v.x as f32 / 100., 0.5, 0.75));
         base_projected_mesh(vec![ProjectedTri2D::from_display(points, rgb)], ShadingMode::Gouraud, 1.)
     };
-    let mut drawing = make_scene(vec![mesh([a, b, c]), mesh([a, c, d])], 100., 100.);
+    let mut meshes = vec![mesh([a, b, c]), mesh([a, c, d])];
     let mut background = make_scene(Vec::new(), 100., 100.);
-    background.background = Some(ColorRgba::rgb(0.5, 0.5, 0.5));
+    background.set_background(ColorRgba::rgb(0.5, 0.5, 0.5));
     for n in [1, 2] {
+        let drawing = make_scene(meshes.clone(), 100., 100.);
         let stack = mathdraw_export::stack_scenes(&[&background, &drawing]).unwrap();
         let mut reference = None;
         for scene in [&drawing, &stack] {
@@ -358,9 +363,15 @@ fn stacking_a_background_preserves_opaque_runs_and_paint_barriers() {
                 reference = Some(data);
             }
         }
-        let first = &mut drawing.meshes[0];
+        let first = &mut meshes[0];
         first.material.mesh_edge = Some(MeshEdge::TriangleEdges(StrokeStyle::solid(color, 1.)));
-        first.front_mesh_edges.push(ProjectedEdge2D { source_face: 0, a, b: c, depth_key: [0.; 2] });
+        first.front_mesh_edges.push(ProjectedEdge2D {
+            trace: Default::default(),
+            source_face: 0,
+            a,
+            b: c,
+            depth_key: [0.; 2],
+        });
     }
 }
 
@@ -407,7 +418,7 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
             300.0,
             300.0,
         );
-        intact.background = Some(bg);
+        intact.set_background(bg);
         write_pdf_file(&out.join(format!("quad_intact_{bg_name}.pdf")), &intact, opts);
 
         let mut split = make_scene(
@@ -418,7 +429,7 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
             300.0,
             300.0,
         );
-        split.background = Some(bg);
+        split.set_background(bg);
         write_pdf_file(&out.join(format!("quad_split_{bg_name}.pdf")), &split, opts);
     }
 
@@ -435,16 +446,16 @@ fn b0_b1_b2_dump_audit_pdfs_when_requested() {
     );
     let mut ab =
         make_scene(vec![base_projected_mesh(vec![ta.clone(), tb.clone()], ShadingMode::Gouraud, 1.0)], 300.0, 300.0);
-    ab.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
+    ab.set_background(ColorRgba::rgb(1.0, 1.0, 1.0));
     write_pdf_file(&out.join("overlap_ab.pdf"), &ab, opts);
     let mut ba = make_scene(vec![base_projected_mesh(vec![tb, ta], ShadingMode::Gouraud, 1.0)], 300.0, 300.0);
-    ba.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
+    ba.set_background(ColorRgba::rgb(1.0, 1.0, 1.0));
     write_pdf_file(&out.join("overlap_ba.pdf"), &ba, opts);
 
     // Unstroked circle at each supported coordinate precision.
     let disc = make_disc_tris(150.0, 150.0, 100.0, 64, ColorRgba::rgb(0.15, 0.35, 0.70));
     let mut disc_scene = make_scene(vec![base_projected_mesh(disc, ShadingMode::Gouraud, 1.0)], 300.0, 300.0);
-    disc_scene.background = Some(ColorRgba::rgb(1.0, 1.0, 1.0));
+    disc_scene.set_background(ColorRgba::rgb(1.0, 1.0, 1.0));
     write_pdf_file(&out.join("disc_clipped.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits24 });
     write_pdf_file(&out.join("disc_bits16.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits16 });
     write_pdf_file(&out.join("disc_bits32.pdf"), &disc_scene, PdfExportOptions { coord_bits: CoordBits::Bits32 });
@@ -606,7 +617,7 @@ fn creases_split_even_without_area_overlap_in_meshes_and_raw_overlays() {
     ];
     let mesh = make_scene(vec![base_projected_mesh(tris.clone(), ShadingMode::Gouraud, 1.)], 100., 100.);
     let mut overlay = make_scene(vec![], 100., 100.);
-    overlay.overlays_2d.push(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(tris)]));
+    overlay.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(tris)]));
     for scene in [&mesh, &overlay] {
         let panel = ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene };
         let (pdf, _) = mathdraw_export::write_vector_pdf(100., 100., &[panel], PdfTextMode::PdfOutlines).unwrap();
