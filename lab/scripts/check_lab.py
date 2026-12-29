@@ -38,7 +38,7 @@ def check_public_api():
         raise AssertionError("Cabal library and Lab source module sets differ")
     entry = files["MathDraw.Lab"].read_text()
     exported = set(re.findall(r"\bmodule (MathDraw\.Lab\.\w+)", entry))
-    if exported != public - {"MathDraw.Lab", "MathDraw.Lab.Formula", "MathDraw.Lab.Runner"}:
+    if exported != public - {"MathDraw.Lab", "MathDraw.Lab.Formula", "MathDraw.Lab.Runner", "MathDraw.Lab.Picture"}:
         raise AssertionError("Unexpected Lab umbrella module list")
     api = (LAB_ROOT / "API_REFERENCE.md").read_text()
     headings = set(re.findall(r"^## \d+\. `(MathDraw\.Lab\.\w+)`", api, re.M))

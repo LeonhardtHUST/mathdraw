@@ -13,6 +13,7 @@ import qualified MathDraw.Lab.Internal.LabelPlacer as LP
 import MathDraw.Lab.Internal.Diagnostic
 import MathDraw.Lab.Internal.Mat4
 import MathDraw.Lab.Internal.Plot2D
+import qualified MathDraw.Lab.Picture as Pic
 import MathDraw.Lab.Runner (daemonSocketFromEnv, defaultMdvaSpec, exportAnimMdva, exportAnimMdvaPar, exportFigure, wrapMdvaHtml)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.Exit (exitFailure)
@@ -131,6 +132,7 @@ runLiveDaemonTests sock = do
     runInkTests sock dir
     runMeshAndFrameTests sock dir
     runFieldTests sock
+    runPictureLiveTests sock dir
 
 runScopeTests :: FilePath -> FilePath -> IO ()
 runScopeTests sock dir = do
@@ -394,6 +396,123 @@ runFieldTests sock = do
   case resBudget of
     Left (C.DrawError code _) -> assertEq "Field3D rejects >128MiB budget client-side" "FIELD_BUDGET_EXCEEDED" code
     Right _ -> hPutStrLn stderr "  [FAIL] Field3D unexpectedly accepted 512^3 budget" >> exitFailure
+
+
+runPictureLiveTests :: FilePath -> FilePath -> IO ()
+runPictureLiveTests sock dir = do
+  putStrLn "Running live-daemon MathDraw.Lab.Picture tests..."
+  let scene = do
+        Pic.surface [Pic.domain2 (-1.5, 1.5) (-1.5, 1.5), Pic.fill Pic.teal] (\x y -> 0.35 * x * y)
+        Pic.plane [Pic.glass 0.45, Pic.fill Pic.skyBlue, Pic.extent 1.8] (0, 0, 0) (0, 0, 1)
+        Pic.draw [Pic.red, Pic.thick, Pic.arrow] $ (0, 0, 0) Pic..-- (1.2, 0.8, 1.0)
+        Pic.sphere [Pic.fill Pic.orange] (0, 0, 0.7) 0.28
+        Pic.cylinder [Pic.fill Pic.blue] (0.8, -0.6, 0.0) (0.8, -0.6, 0.9) 0.14
+        Pic.curve [Pic.navy, Pic.dashed, Pic.domain (0, pi), Pic.samples 36]
+          (\t -> (cos t, sin t, 0.25 * sin (2 * t)))
+        Pic.node (0, 0, 1.25) "$z = 0.35xy$"
+        Pic.textNode [] (1.25, 0.85, 1.05) "v"
+        Pic.rawShape [Pic.fill Pic.green, Pic.matte] (sphereAt (-0.8, -0.8, 0.3) 0.2 12 8)
+      checkPdfOk name opts = do
+        let out = dir ++ name ++ ".pdf"
+        res <- exportFigure sock out (Pic.picture3d (Pic.size 220 170 : Pic.view 55 28 : opts) scene)
+        case res of
+          Left err -> fail ("Picture PDF " ++ name ++ " failed: " ++ show err)
+          Right () -> do
+            bytes <- BS.readFile out
+            pure (BS.take 5 bytes == BS.pack [37, 80, 68, 70, 45] && BS.length bytes > 1500)
+  okNative   <- checkPdfOk "pic_native" []
+  okWash     <- checkPdfOk "pic_pen_and_wash" [Pic.penAndWash]
+  okEngrave  <- checkPdfOk "pic_engraving" [Pic.engraving]
+  okSketch   <- checkPdfOk "pic_sketch_only" [Pic.sketchOnly]
+  okCompact  <- checkPdfOk "pic_compact_iso" [Pic.compactIso 6]
+  okPost     <- checkPdfOk "pic_postprocess" [Pic.postProcess mempty]
+  assertTrue "Picture PDF native valid and non-empty" okNative
+  assertTrue "Picture PDF penAndWash valid and non-empty" okWash
+  assertTrue "Picture PDF engraving valid and non-empty" okEngrave
+  assertTrue "Picture PDF sketchOnly valid and non-empty" okSketch
+  assertTrue "Picture PDF compactIso valid and non-empty" okCompact
+  assertTrue "Picture PDF postProcess valid and non-empty" okPost
+
+  let svgOut = dir ++ "pic_surface_num.svg"
+      numFig = Pic.picture3d [Pic.size 200 160, Pic.view 45 25] $ do
+        Pic.surfaceNum [Pic.domain2 (-1, 1) (-1, 1), Pic.fill Pic.amber] (\x y -> 0.25 * (x * x - y * y))
+        Pic.nodeWith [Pic.fontSize 10, Pic.offset2d 4 4, Pic.ink] (0, 0, 0.4) "$x^2 - y^2$"
+  svgRes <- exportFigure sock svgOut numFig
+  case svgRes of
+    Left err -> fail ("Picture SVG surfaceNum failed: " ++ show err)
+    Right () -> do
+      bytes <- BS.readFile svgOut
+      assertTrue "Picture SVG non-empty" (BS.length bytes > 500)
+
+  badSize <- C.runMathDraw sock (Pic.picture3d [Pic.size (-10) 100] (Pic.sphere [] (0, 0, 0) 0.5))
+  assertTrue "Picture rejects negative viewport size with LAB_INVALID_PICTURE" $ case badSize of
+    Left (C.DrawError "LAB_INVALID_PICTURE" msg) -> "LabSpec.hs" `isInfixOf` msg
+    _ -> False
+
+  badGlass <- C.runMathDraw sock (Pic.picture3d [Pic.size 160 120] (Pic.plane [Pic.glass 1.5] (0, 0, 0) (0, 0, 1)))
+  assertTrue "Picture rejects out-of-range glass opacity with LAB_INVALID_PICTURE" $ case badGlass of
+    Left (C.DrawError "LAB_INVALID_PICTURE" _) -> True
+    _ -> False
+
+
+  let pdf2dOut = dir ++ "pic2d_monograph.pdf"
+      fig2d = Pic.picture2d
+        [ Pic.size 280 205, Pic.monograph
+        , Pic.xrange (-3.5, 3.5), Pic.yrange (-1.15, 1.15)
+        , Pic.xticks [-3, -2, -1, 1, 2, 3], Pic.yticks [-1, -0.5, 0.5, 1]
+        ] $ do
+        Pic.plot [] (\x -> exp (-0.35 * x * x) * sin (3 * x))
+        Pic.plot [] (\x -> exp (-0.35 * x * x))
+        Pic.plot [] (\x -> negate (exp (-0.35 * x * x)))
+        Pic.shade [Pic.fill Pic.blue, Pic.opacity 0.15, Pic.domain (0, 1)] (\x -> exp (-0.35 * x * x) * sin (3 * x))
+        Pic.point2d [Pic.red, Pic.width 2.2] (0.0, 0.0)
+        Pic.node2d (-3.48, 0.90) "$f(x) = e^{-0.35x^2}\\sin 3x$"
+        Pic.node2dWith [Pic.offset2d 4 4] (1.20, 0.72) "$+e^{-0.35x^2}$"
+  res2d <- exportFigure sock pdf2dOut fig2d
+  case res2d of
+    Left err -> fail ("Picture2D PDF failed: " ++ show err)
+    Right () -> do
+      bytes <- BS.readFile pdf2dOut
+      assertTrue "Picture2D PDF valid header" (BS.take 5 bytes == BS.pack [37, 80, 68, 70, 45])
+      assertTrue "Picture2D PDF non-empty" (BS.length bytes > 1500)
+
+  let c2dOut = dir ++ "pic_canvas2d.pdf"
+      c2dSketchOut = dir ++ "pic_canvas2d_sketch.pdf"
+      c2dScene = do
+        Pic.circle [Pic.dashed, Pic.gray, Pic.thin] (0, 0) 1.0
+        Pic.polygon [Pic.fill Pic.teal, Pic.opacity 0.2, Pic.stroke Pic.ink] [(-0.8, -0.5), (0.8, -0.5), (0, 0.9)]
+        Pic.arc [Pic.fill Pic.orange, Pic.opacity 0.25, Pic.stroke Pic.red] (0, 0) 0.35 0 60
+        Pic.draw2d [Pic.red, Pic.thick, Pic.arrow] [(0, 0), (0.7, 0.6)]
+        Pic.dot2d [Pic.ink, Pic.width 2.5] (0, 0)
+        Pic.label2d (0.0, 1.05) "$O$"
+        Pic.label2dWith [Pic.offset2d 6 0] (0.7, 0.6) "v"
+  c2dRes <- exportFigure sock c2dOut (Pic.canvas2d [Pic.size 220 180] c2dScene)
+  case c2dRes of
+    Left err -> fail ("Canvas2D PDF failed: " ++ show err)
+    Right () -> do
+      bytes <- BS.readFile c2dOut
+      assertTrue "Canvas2D PDF valid header" (BS.take 5 bytes == BS.pack [37, 80, 68, 70, 45])
+      assertTrue "Canvas2D PDF non-empty" (BS.length bytes > 1000)
+  c2dSkRes <- exportFigure sock c2dSketchOut (Pic.canvas2d [Pic.size 220 180, Pic.handDrawn] c2dScene)
+  case c2dSkRes of
+    Left err -> fail ("Canvas2D handDrawn PDF failed: " ++ show err)
+    Right () -> do
+      bytes <- BS.readFile c2dSketchOut
+      assertTrue "Canvas2D handDrawn PDF non-empty" (BS.length bytes > 1500)
+  badCirc <- C.runMathDraw sock (Pic.canvas2d [Pic.size 160 120] (Pic.circle [] (0, 0) (-1.0)))
+  assertTrue "Canvas2D rejects non-positive circle radius with LAB_INVALID_PICTURE" $ case badCirc of
+    Left (C.DrawError "LAB_INVALID_PICTURE" _) -> True
+    _ -> False
+
+  badXRange <- C.runMathDraw sock (Pic.picture2d [Pic.xrange (2.0, 1.0)] (Pic.plot [] sin))
+  assertTrue "Picture2D rejects inverted xrange with LAB_INVALID_PICTURE" $ case badXRange of
+    Left (C.DrawError "LAB_INVALID_PICTURE" _) -> True
+    _ -> False
+
+  badRadius <- C.runMathDraw sock (Pic.picture3d [Pic.size 160 120] (Pic.sphere [] (0, 0, 0) (-0.5)))
+  assertTrue "Picture rejects non-positive sphere radius with LAB_INVALID_PICTURE" $ case badRadius of
+    Left (C.DrawError "LAB_INVALID_PICTURE" _) -> True
+    _ -> False
 
 runGroup4PureTests :: IO ()
 runGroup4PureTests = do

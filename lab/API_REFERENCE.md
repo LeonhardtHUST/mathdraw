@@ -8,9 +8,10 @@
 import MathDraw.Lab
 import qualified MathDraw.Core as C
 import qualified MathDraw.Lab.Formula as F
+import qualified MathDraw.Lab.Picture as Pic
 ```
 
-包共公开 19 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 16 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`、`DiffusionCurves`、`Manifold` 和 `Sketch`。公式会话和批量导出分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
+包共公开 20 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 16 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`、`DiffusionCurves`、`Manifold` 和 `Sketch`。公式会话、批量导出和声明式作图分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`、`MathDraw.Lab.Picture`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
 
 ---
 
@@ -414,3 +415,48 @@ drawRims panel =
 ```
 
 内核保持裁剪、父组透明度、虚线相位和原画序。完整案例见 [BoxTransformShowcase](demos/BoxTransformShowcase.hs) 和[六页验收表](../docs/ARCHITECTURE.md#投影变换六例)。
+
+---
+
+## 19. `MathDraw.Lab.Picture` — 声明式二维与三维作图 EDSL（需显式导入）
+
+面向入门与快速构图的 TikZ 风格声明式作图模块，同时提供 `picture3d`（`Pic3D ()`）、`picture2d`（`Pic2D ()`）与无坐标轴自由画布 `canvas2d`（`Canvas2D ()`），不从 `MathDraw.Lab` 重导出，以避免与底层 `Style`/`Geometry`/`Calculus` 同名符号冲突。用户文件只需 `import MathDraw.Lab.Picture`，无需任何 `LANGUAGE` 扩展声明。
+
+| 分类 | 接口 | 说明 |
+| :--- | :--- | :--- |
+| 入口与导出 | `Figure`、`Pic3D`、`picture3d`、`Pic2D`、`picture2d`、`Canvas2D`、`canvas2d`、`savePdf`、`saveSvg` | `picture3d :: [SceneOpt] -> Pic3D () -> Figure`；`picture2d :: [PlotOpt] -> Pic2D () -> Figure`；`canvas2d :: [CanvasOpt] -> Canvas2D () -> Figure`；`savePdf` / `saveSvg` 读取 `MATHDRAW_SOCKET` 导出成品。 |
+| 共享与三维场景选项 | `SceneCanvasOpt`、`size`、`postProcess`、`SceneOpt`、`LightPreset`、`HiddenStyle`、`view`、`eyeAt`、`camRadius`、`autoFit`、`lighting`、`studio`、`soft`、`dramatic`、`flat`、`background`、`hiddenLine`、`autoHidden`、`dashedHidden`、`noHidden`、`penAndWash`、`engraving`、`sketchOnly`、`compactIso` | `size` 与 `postProcess` 同时适用于 `picture3d`、`picture2d` 与 `canvas2d`；其余选项控制三维视角、自动取景、预设光照、隐线策略及 `Core.transformBox` 风格预设。 |
+| 二维绘图选项 | `PlotOpt`、`textbook`、`monograph`、`scientific`、`xrange`、`yrange`、`xticks`、`yticks`、`showGrid`、`plotTitle`、`axisLabels`、`asymptotes`、`showLegend` | 映射 `MathDraw.Lab.Theme` 出版主题与坐标范围、刻度、网格、标题、渐近线及图例开关。 |
+| 三维原语与逃生口 | `SurfaceResult`、`surface`、`surfaceNum`、`plane`、`sphere`、`cylinder`、`draw`、`curve`、`node`、`nodeWith`、`mathNode`、`textNode`、`rawItem`、`rawShape` | `surface` 通过多态 `Dual` 自动微分求精确法向；`surfaceNum` 接受普通 `Double` 函数；`node` 自动识别 `$...$` 数学公式与普通文本；`rawItem`/`rawShape` 直接嵌入底层 `Item3D`/`Shape3D`。 |
+| 二维原语与逃生口 | `plot`、`shade`、`point2d`、`node2d`、`node2dWith`、`rawPlot` | `plot []` 自动沿用主题线型/墨色层级（支持 `monograph` 实线/虚线/点线自动递增），也可显式传颜色、线宽、虚线和 `legendLabel`；`shade` 填充积分阴影，`point2d` 标点，`node2d`/`node2dWith` 放置内联 LaTeX 标签，`rawPlot` 透传底层 `Plot2D` 组合子。 |
+| 自由二维画布选项 | `CanvasOpt`、`bounds`、`padding`、`canvasBg`、`handDrawn` | 无坐标轴自由二维矢量画布；默认按几何内容自动等比取景（保证圆不变形），`handDrawn` 一键切换为手绘排线风格同时保留清晰公式。 |
+| 自由二维原语与逃生口 | `draw2d`、`circle`、`arc`、`polygon`、`dot2d`、`label2d`、`label2dWith`、`rawOverlay` | 支持折线/箭头、圆、圆弧/扇形、多边形、标点、自动识别 `$...$` 的 LaTeX/文本标签及底层 `OverlayNode` 逃生口。 |
+| 路径拼接 | `Path3`、`ToPath3`、`(.--)`、`polyline`、`closed` | 用 `(0,0,0) .-- (1,0,0) .-- (1,1,0)` 链式构造三维折线或闭合多边形。 |
+| 分域选项与类型约束 | `Target`、`OptKind`、`Allows`、`Opt`、`fill`、`stroke`、`thin`、`medium`、`thick`、`veryThick`、`width`、`dashed`、`dotted`、`dashPattern`、`arrow`、`bothArrows`、`matte`、`glossy`、`glass`、`opacity`、`grid`、`noOutline`、`outlineWidth`、`domain`、`domain2`、`samples`、`samples2`、`extent`、`hiddenDashed`、`noHiddenStroke`、`fontSize`、`offset2d`、`legendLabel` | 编译期按目标原语校验合法选项组合，误配选项会输出可读的 `TypeError` 提示。 |
+| 调色板与颜色 | `ColorLike`、`rgb`、`rgba`、`red`、`blue`、`teal`、`skyBlue`、`orange`、`amber`、`green`、`navy`、`gray`、`ink`、`white` | 既可直接作为选项传入，也可作为 `fill`/`stroke` 的颜色参数。 |
+
+```haskell
+pictureDemo :: Figure
+pictureDemo = Pic.picture3d [Pic.view 60 30, Pic.lighting Pic.studio, Pic.engraving] $ do
+  Pic.surface [Pic.domain2 (-2, 2) (-2, 2), Pic.fill Pic.teal] (\x y -> 0.4 * x * y)
+  Pic.plane   [Pic.glass 0.45, Pic.fill Pic.skyBlue] (0, 0, 0) (0, 0, 1)
+  Pic.draw    [Pic.red, Pic.thick, Pic.arrow] $ (0, 0, 0) Pic..-- (1.5, 1.0, 1.2)
+  Pic.sphere  [Pic.fill Pic.orange] (0, 0, 0.8) 0.35
+  Pic.node    (0, 0, 1.45) "$z = 0.4xy$"
+
+picture2dDemo :: Figure
+picture2dDemo = Pic.picture2d [Pic.size 280 205, Pic.monograph, Pic.xrange (-3.5, 3.5), Pic.yrange (-1.15, 1.15)] $ do
+  Pic.plot [] (\x -> exp (-0.35 * x * x) * sin (3 * x))
+  Pic.plot [] (\x -> exp (-0.35 * x * x))
+  Pic.plot [] (\x -> negate (exp (-0.35 * x * x)))
+  Pic.node2d (-3.48, 0.90) "$f(x) = e^{-0.35x^2}\\sin 3x$"
+
+canvas2dDemo :: Figure
+canvas2dDemo = Pic.canvas2d [Pic.size 240 200, Pic.handDrawn] $ do
+  Pic.circle [Pic.dashed, Pic.gray, Pic.thin] (0, 0) 1.0
+  Pic.polygon [Pic.fill Pic.skyBlue, Pic.opacity 0.25, Pic.stroke Pic.blue] [(-0.8, -0.5), (0.8, -0.5), (0.0, 0.9)]
+  Pic.arc [Pic.fill Pic.orange, Pic.opacity 0.3, Pic.stroke Pic.red] (0, 0) 0.35 0 60
+  Pic.draw2d [Pic.red, Pic.thick, Pic.arrow] [(0, 0), (0.7, 0.6)]
+  Pic.dot2d [Pic.ink] (0, 0)
+  Pic.label2d (0.0, 1.05) "$O$"
+```

@@ -29,6 +29,7 @@ library
     MathDraw.Lab.DiffusionCurves
     MathDraw.Lab.Manifold
     MathDraw.Lab.Sketch
+    MathDraw.Lab.Picture
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
   other-modules:
@@ -48,6 +49,12 @@ library
     MathDraw.Lab.Internal.LabelPlacer
     MathDraw.Lab.Internal.ManifoldMath
     MathDraw.Lab.Internal.SketchMath
+    MathDraw.Lab.Internal.PictureTypes
+    MathDraw.Lab.Internal.PictureOpts
+    MathDraw.Lab.Internal.PictureGeom
+    MathDraw.Lab.Internal.PictureRender
+    MathDraw.Lab.Internal.Picture2D
+    MathDraw.Lab.Internal.PictureCanvas2D
   build-depends:
     base >= 4.14 && < 5,
     array >= 0.5,
@@ -81,6 +88,7 @@ test-suite lab-test
     MathDraw.Lab.DiffusionCurves
     MathDraw.Lab.Manifold
     MathDraw.Lab.Sketch
+    MathDraw.Lab.Picture
     MathDraw.Lab.Runner
     MathDraw.Lab.Formula
     MathDraw.Lab.Internal.Diagnostic
@@ -99,6 +107,12 @@ test-suite lab-test
     MathDraw.Lab.Internal.LabelPlacer
     MathDraw.Lab.Internal.ManifoldMath
     MathDraw.Lab.Internal.SketchMath
+    MathDraw.Lab.Internal.PictureTypes
+    MathDraw.Lab.Internal.PictureOpts
+    MathDraw.Lab.Internal.PictureGeom
+    MathDraw.Lab.Internal.PictureRender
+    MathDraw.Lab.Internal.Picture2D
+    MathDraw.Lab.Internal.PictureCanvas2D
   build-depends:
     base >= 4.14 && < 5,
     array >= 0.5,

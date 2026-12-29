@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `MathDraw.Lab.Picture` provides a TikZ-inspired declarative EDSL with zero `LANGUAGE` pragmas in user scripts across `picture3d`, `picture2d`, and the axis-free `canvas2d` (`draw2d`, `circle`, `arc`, `polygon`, `dot2d`, `label2d`). Scoped options validate primitive compatibility at compile time via custom `TypeError` hints, and presets (`penAndWash`, `engraving`, `sketchOnly`, `compactIso`, `handDrawn`) apply `transformBox` and `sketchOverlay` directly. [3D showcase](lab/demos/PictureShowcase.hs), [2D monograph replica](lab/demos/Picture2DReplica.hs), [free 2D canvas demo](lab/demos/PictureCanvasDemo.hs)
+
+
 ### Changed
 
 - Lab sketches regularized regions, shaped runs and math formulas as overlay nodes. `sketchRegion` clips full hatch strokes, `sketchText` preserves text metrics for both `PerGlyph` and `JoinedRun`, and `sketchFormula` keeps the layout of vector formula parts. [Sketch examples](lab/demos/SketchShowcase.hs)

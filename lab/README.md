@@ -43,6 +43,18 @@ Useful watch options:
 - `--on-render /path/to/hook` — invoked once per successful publish without shell expansion
 - `ghcid` remains supported as an external watcher driving single-shot `mathdraw-lab`.
 
+## Declarative 2D & 3D Pictures (`MathDraw.Lab.Picture`)
+
+For beginner-friendly, TikZ-style figures with zero `LANGUAGE` pragmas, import `MathDraw.Lab.Picture` directly (it is intentionally not re-exported from `MathDraw.Lab` to keep short names like `fill`, `stroke`, `sphere`, and `plot` collision-free). It provides three entrypoints—`picture3d`, `picture2d`, and the axis-free `canvas2d`—with compile-time option scoping and `Core.transformBox` style presets (`penAndWash`, `engraving`, `sketchOnly`, `compactIso`, `handDrawn`).
+
+```sh
+python3 -B lab/scripts/mathdraw-lab lab/demos/PictureShowcase.hs -o lab/out/picture_showcase.pdf
+python3 -B lab/scripts/mathdraw-lab lab/demos/Picture2DReplica.hs -o lab/out/picture2d_replica.pdf
+python3 -B lab/scripts/mathdraw-lab lab/demos/PictureCanvasDemo.hs -o lab/out/napoleon_canvas.pdf
+```
+
+See [Section 19 of API_REFERENCE.md](API_REFERENCE.md) for the complete symbol table and runnable examples.
+
 ## Hatching regions and sketching text
 
 [SketchShowcase](demos/SketchShowcase.hs) puts the four Boolean operations beside a multilingual lettering sheet. The final row shows the same Gaussian integral as a LaTeX original and a hand-drawn vector outline.

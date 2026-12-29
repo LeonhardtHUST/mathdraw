@@ -13,6 +13,8 @@ import MathDraw.Core.Dual (constD)
 import MathDraw.Lab
 import MathDraw.Lab.Formula
 import qualified MathDraw.Lab.Internal.Grid as G
+import qualified MathDraw.Lab.Internal.PictureGeom as PG
+import qualified MathDraw.Lab.Internal.PictureRender as PR
 import qualified MathDraw.Lab.Internal.Plot2D as P
 import MathDraw.Lab.Internal.Workers (runWorkers)
 import System.Directory (getTemporaryDirectory, removeFile)
@@ -677,9 +679,30 @@ formulaInk socket = do
       _ -> False
   either (fail . show) pure result
 
+
+pictureChecks :: [Check]
+pictureChecks =
+  let (exHi, eyHi, ezHi) = PR.sphericalEye 0.0 95.0 10.0
+      (exLo, eyLo, ezLo) = PR.sphericalEye 90.0 (-95.0) 10.0
+      rHi = sqrt (exHi * exHi + eyHi * eyHi)
+      rLo = sqrt (exLo * exLo + eyLo * eyLo)
+  in [ check "parseMathDelimiter detects single dollar math"
+         (PG.parseMathDelimiter "$z = 0.4xy$" == Just "z = 0.4xy")
+     , check "parseMathDelimiter detects double dollar math"
+         (PG.parseMathDelimiter "$$x^2 + y^2$$" == Just "x^2 + y^2")
+     , check "parseMathDelimiter leaves plain text untouched"
+         (PG.parseMathDelimiter "plain label" == Nothing)
+     , check "parseMathDelimiter ignores unclosed dollar signs"
+         (PG.parseMathDelimiter "cost $5" == Nothing)
+     , check "sphericalEye clamps north pole elevation away from 90 deg"
+         (rHi > 0.20 && ezHi > 9.9 && ezHi < 10.0)
+     , check "sphericalEye clamps south pole elevation away from -90 deg"
+         (rLo > 0.20 && ezLo < -9.9 && ezLo > -10.0)
+     ]
+
 pureRegressions :: IO ()
 pureRegressions = runChecks $ concat [geometryChecks, proofChecks, scalarChecks, domainChecks, fieldChecks, plotChecks,
-  diffusionChecks, intersectionChecks, manifoldChecks, sketchChecks,
+  diffusionChecks, intersectionChecks, manifoldChecks, sketchChecks, pictureChecks,
   [ ioCheck "animation cancellation joins all workers" workerCancellation
   , ioCheck "interrupted formula does not shift replies" formulaSession ]]
 
