@@ -30,10 +30,10 @@ mathdraw daemon
 
 ### 第 3 步：在终端 2 初始化并编译运行你的绘图项目
 
-使用安装目录附带的模板快速建工程（以 `0.1.0` 版本为例）：
+使用安装目录附带的模板快速建工程（以 `0.2.0` 版本为例）：
 
 ```bash
-share="$HOME/.local/share/mathdraw/0.1.0"
+share="$HOME/.local/share/mathdraw/0.2.0"
 cp -R "$share/template" my-drawing
 cp -R "$share/haskell" my-drawing/mathdraw
 cd my-drawing

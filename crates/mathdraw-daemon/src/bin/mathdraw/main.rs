@@ -13,10 +13,15 @@ use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CAS_PROTOCOL_VERSION: u8 = mathdraw_cas_worker::VERSION;
-const HELP: &str = "Usage: mathdraw --help | --version
-       mathdraw daemon [--socket PATH] [--max-cache-mb N] [--cas-timeout-ms N] [--cas-adapter /PATH]
+fn help() -> String {
+    format!(
+        "Usage: mathdraw --help | --version
+       mathdraw daemon {}
        mathdraw --check [--strict] [--color auto|always|never] [--cas-adapter /PATH]
-       mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]";
+       mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]",
+        mathdraw_daemon::DAEMON_OPTIONS
+    )
+}
 
 struct Options {
     strict: bool,
@@ -195,14 +200,14 @@ fn main() -> ExitCode {
     let Ok(exe) = env::current_exe() else { return ExitCode::FAILURE };
     let dir = exe.parent().unwrap();
     match args.first().map(String::as_str) {
-        Some("--help") | None if args.len() <= 1 => println!("{HELP}"),
+        Some("--help") | None if args.len() <= 1 => println!("{}", help()),
         Some("--version") if args.len() == 1 => {
             println!("MathDraw {VERSION} (Core RPC {CORE_RPC_VERSION}, CAS {CAS_PROTOCOL_VERSION})")
         }
         Some("wrap-html") => match wrap_html(&args[1..]) {
             Ok(()) => {}
             Err(e) => {
-                eprintln!("{e}\n{HELP}");
+                eprintln!("{e}\n{}", help());
                 return ExitCode::from(2);
             }
         },
@@ -214,12 +219,12 @@ fn main() -> ExitCode {
         Some("--check") => match options(&args[1..]) {
             Ok(opts) => return check(dir, opts),
             Err(e) => {
-                eprintln!("{e}\n{HELP}");
+                eprintln!("{e}\n{}", help());
                 return ExitCode::from(2);
             }
         },
         _ => {
-            eprintln!("{HELP}");
+            eprintln!("{}", help());
             return ExitCode::from(2);
         }
     }

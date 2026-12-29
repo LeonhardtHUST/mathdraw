@@ -7,16 +7,13 @@ pub use precision::SvgSpec;
 use mathdraw_core::RenderError;
 use path::{Path, Paths, MESH_GRID, PATH_GRID};
 
-use std::io::Cursor;
-
 use base64::Engine;
-use image::{ImageFormat, RgbaImage};
 use mathdraw_core::ProjectedRaster2D;
 use std::fmt::Write as FmtWrite;
 
 use mathdraw_core::clip_contour::ClipContour2D;
 use mathdraw_core::scene::ProjectedPoly2D;
-use mathdraw_core::{ColorRgba, Ink, StrokeStyle};
+use mathdraw_core::{ColorRgba, StrokeStyle};
 
 use crate::ViewportPanel;
 
@@ -98,16 +95,9 @@ fn ring_path(rings: &[Vec<glam::DVec2>], vp: SvgViewport) -> String {
     path.data
 }
 
-fn emit_svg_wrapped_polys(
-    out: &mut String,
-    polys: &[ProjectedPoly2D],
-    front_only: bool,
-    vp: SvgViewport,
-    bevel_pt: f32,
-) {
+fn emit_svg_wrapped_polys(out: &mut String, polys: &[ProjectedPoly2D], vp: SvgViewport, bevel_pt: f32) {
     let mut paths = Paths::default();
-    for poly in polys.iter().filter(|p| p.front_facing == front_only && (!p.contours.is_empty() || !p.tris.is_empty()))
-    {
+    for poly in polys.iter().filter(|p| !p.contours.is_empty() || !p.tris.is_empty()) {
         let fill = fmt_rgb(poly.color);
         if !poly.contours.is_empty() {
             let style = format!(r#"fill="{fill}" fill-opacity="{}" fill-rule="evenodd""#, poly.color.a);
@@ -215,60 +205,45 @@ fn emit_svg_curve(
     }
 }
 
-fn raster_source(rasters: &[&ProjectedRaster2D], index: usize) -> usize {
-    let wr = &rasters[index];
-    rasters[..index]
-        .iter()
-        .position(|r| {
-            r.interpolate == wr.interpolate
-                && std::sync::Arc::ptr_eq(&r.rgb, &wr.rgb)
-                && std::sync::Arc::ptr_eq(&r.alpha, &wr.alpha)
-        })
-        .unwrap_or(index)
-}
-
-fn define_raster(out: &mut String, panel_idx: usize, rasters: &[&ProjectedRaster2D], index: usize) {
-    let wr = &rasters[index];
-    let first = raster_source(rasters, index);
-    let id = format!("img_{panel_idx}_{first}");
-    if first == index {
-        define_image(out, wr, &id);
-    }
-}
-
-fn define_image(out: &mut String, wr: &ProjectedRaster2D, id: &str) {
-    let rgba =
-        wr.rgb.as_chunks::<3>().0.iter().zip(wr.alpha.iter()).flat_map(|(c, &a)| [c[0], c[1], c[2], a]).collect();
-    let Some(img) = RgbaImage::from_raw(wr.width, wr.height, rgba) else {
-        return;
-    };
-    let mut bytes = Vec::new();
-    if img.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png).is_err() {
-        return;
-    }
+fn define_image(out: &mut String, wr: &ProjectedRaster2D, id: &str) -> Result<(), RenderError> {
+    let bytes = crate::raster::png(wr)?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let mode = if wr.interpolate { "auto" } else { "pixelated" };
     let _ = writeln!(
         out,
         r#"<defs><image id="{id}" image-rendering="{mode}" width="1" height="1" preserveAspectRatio="none" href="data:image/png;base64,{b64}"/></defs>"#
     );
+    Ok(())
 }
 
-fn emit_svg_wrapped_rasters(
+fn emit_svg_wrapped_raster<'a>(
     out: &mut String,
     panel_idx: usize,
-    rasters: &[&ProjectedRaster2D],
-    index: usize,
+    rasters: &mut Vec<&'a ProjectedRaster2D>,
+    wr: &'a ProjectedRaster2D,
     vp: SvgViewport,
-) {
+) -> Result<(), RenderError> {
     let SvgViewport { ox, oy, page_h, .. } = vp;
-    let wr = &rasters[index];
-    if wr.clip_rings.is_empty() || wr.width == 0 || wr.height == 0 {
-        return;
+    if wr.clip_rings.is_empty() {
+        return Ok(());
     }
-    let first = raster_source(rasters, index);
+    let index = rasters.len();
+    let first = rasters
+        .iter()
+        .position(|r| {
+            r.width == wr.width
+                && r.height == wr.height
+                && r.interpolate == wr.interpolate
+                && std::sync::Arc::ptr_eq(&r.rgb, &wr.rgb)
+                && std::sync::Arc::ptr_eq(&r.alpha, &wr.alpha)
+        })
+        .unwrap_or(index);
     let cid = format!("rc_{panel_idx}_{index}");
     let id = format!("img_{panel_idx}_{first}");
+    if first == index {
+        define_image(out, wr, &id)?;
+    }
+    rasters.push(wr);
     let d = ring_path(&wr.clip_rings, vp);
     let x = ox + wr.bbox_min.x as f32;
     let w = (wr.bbox_max.x - wr.bbox_min.x) as f32;
@@ -278,6 +253,7 @@ fn emit_svg_wrapped_rasters(
         out,
         r##"<clipPath id="{cid}"><path d="{d}" clip-rule="evenodd"/></clipPath><g clip-path="url(#{cid})"><use href="#{id}" transform="translate({x} {y}) scale({w} {h})"/></g>"##
     );
+    Ok(())
 }
 
 fn emit_svg_panel(
@@ -288,26 +264,15 @@ fn emit_svg_panel(
     glyphs: &mut overlay::Glyphs,
     spec: SvgSpec,
 ) -> Result<(), RenderError> {
-    let rasters: Vec<_> = panel
-        .scene
-        .leaves()
-        .filter_map(|p| match &p.ink {
-            Ink::Raster(r) => Some(r.as_ref()),
-            _ => None,
-        })
-        .collect();
-    for i in 0..rasters.len() {
-        define_raster(out, idx, &rasters, i);
-    }
     let vp = SvgViewport { ox: panel.offset_x_pt, oy: panel.offset_y_pt, page_h, budget: 0 };
-    let mut drawing = overlay::Drawing { out, vp, bevel: 0., glyphs, panel: idx, rasters, next_raster: 0 };
+    let mut drawing = overlay::Drawing { out, vp, bevel: 0., glyphs, panel: idx, rasters: Vec::new() };
     for (i, layer) in panel.scene.layers.iter().enumerate() {
         drawing.bevel = layer.tuning.anti_seam_bevel_pt.max(0.);
         drawing.vp.budget = layer.tuning.visibility_budget;
         let precision = precision::Precision::new(spec, &mut drawing.vp, layer)?;
-        drawing.paint(&format!("f{idx}_{i}"), &layer.surround, None, &precision)?;
+        drawing.paint(&format!("f{idx}_{i}"), &layer.surround, &precision)?;
         let _ = writeln!(drawing.out, r#"<g clip-path="url(#vp_{idx})">"#);
-        drawing.paint(&format!("{idx}_{i}"), &layer.paint, None, &precision)?;
+        drawing.paint(&format!("{idx}_{i}"), &layer.paint, &precision)?;
         drawing.out.push_str("</g>\n");
     }
     Ok(())

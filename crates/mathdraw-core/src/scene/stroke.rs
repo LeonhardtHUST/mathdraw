@@ -110,11 +110,19 @@ impl<'a> Rims<'a> {
 }
 
 fn on_rim(p: DVec2, ring: &[DVec2]) -> bool {
-    ring.iter().zip(ring.iter().cycle().skip(1)).any(|(&a, &b)| {
-        let ab = b - a;
-        let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0., 1.);
-        p.distance(a + t * ab) <= crate::ScreenTolerancePt::CONTOUR_SNAP_PT
-    })
+    let eps_sq = crate::ScreenTolerancePt::CONTOUR_SNAP_PT.powi(2);
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .any(|(&a, &b)| crate::geometry::polyline::dist_sq_point_segment(p, a, b) <= eps_sq)
+}
+
+#[test]
+fn a_collapsed_rim_segment_has_its_endpoint_distance() {
+    let p = DVec2::new(42., 17.);
+    assert!(on_rim(p, &[p, p]));
+    assert!(!on_rim(p + DVec2::X, &[p, p]));
+    assert!(on_rim(p + DVec2::X, &[p, p, p + 2. * DVec2::X]));
+    assert!(!on_rim(p, &[]));
 }
 
 fn rect(lo: DVec2, hi: DVec2) -> [[f64; 2]; 4] {

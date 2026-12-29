@@ -9,6 +9,7 @@ use i_overlay::float::overlay::FloatOverlay;
 use i_overlay::mesh::float::{outline::offset::OutlineOffset, style::OutlineStyle};
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::polyline::dist_sq_point_segment;
 use crate::geometry::tolerance::region2 as tol;
 use crate::{Asset2D, AssetFlattenSpec, MeshVertex, PathCmd, ProfileRegion, TriMesh3D};
 
@@ -660,16 +661,6 @@ pub fn region_from_field(spec: Field2Spec, level: f64, values_le: &[u8]) -> Resu
         return Ok(Region2Data::empty());
     }
     Ok(regularize_rings(&loops, FillRule::NonZero))
-}
-
-fn dist_sq_point_segment(p: DVec2, a: DVec2, b: DVec2) -> f64 {
-    let ab = b - a;
-    let len_sq = ab.length_squared();
-    if len_sq == 0.0 {
-        return p.distance_squared(a);
-    }
-    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
-    p.distance_squared(a + ab * t)
 }
 
 fn ring_ray_crossings(ring: &[[f64; 2]], p: DVec2, eps_sq: f64) -> Option<usize> {

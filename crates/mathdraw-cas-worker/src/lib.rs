@@ -244,15 +244,17 @@ impl CasWorkerClient {
         }
         let req = self.next_request(op, Some(args), deadline)?;
         let result = self.worker.as_ref().unwrap().call(&req, deadline);
-        eprintln!(
-            "[CAS] {:?} {} id={} {} {:?} ok={}",
-            self.path,
-            self.identity,
-            self.next_id,
-            op,
-            start.elapsed(),
-            result.is_ok()
-        );
+        if std::env::var_os("MATHDRAW_PROFILE").is_some() {
+            eprintln!(
+                "[CAS] {:?} {} id={} {} {:?} ok={}",
+                self.path,
+                self.identity,
+                self.next_id,
+                op,
+                start.elapsed(),
+                result.is_ok()
+            );
+        }
         if let Err(ref err) = result {
             if err.code.is_fatal_transport() {
                 self.reset_worker();

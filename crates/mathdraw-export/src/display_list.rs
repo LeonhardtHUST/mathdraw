@@ -80,7 +80,7 @@ pub struct ResolvedPage<'a> {
 
 /// Visitor sink receiving ordered high-precision 2D draw events.
 pub trait DisplaySink {
-    type Error;
+    type Error: From<mathdraw_core::RenderError>;
 
     fn push_clip(&mut self, rule: DisplayFillRule, path: &[DisplayPathCmd]) -> Result<(), Self::Error>;
     fn pop_clip(&mut self) -> Result<(), Self::Error>;
@@ -137,7 +137,7 @@ pub struct RecordingSink {
 }
 
 impl DisplaySink for RecordingSink {
-    type Error = std::convert::Infallible;
+    type Error = mathdraw_core::RenderError;
 
     fn push_clip(&mut self, rule: DisplayFillRule, path: &[DisplayPathCmd]) -> Result<(), Self::Error> {
         self.ops.push(RecordedOp::PushClip(rule, path.to_vec()));
@@ -311,9 +311,9 @@ fn lower_panel<S: DisplaySink>(panel: &ViewportPanel<'_>, page_h: f64, sink: &mu
     let vp_rect = rect_path(xf.ox, y_top, vp_w, vp_h);
 
     for layer in &panel.scene.layers {
-        lower_items(&layer.surround, None, xf, sink)?;
+        lower_items(&layer.surround, xf, sink)?;
         sink.push_clip(DisplayFillRule::NonZero, &vp_rect)?;
-        lower_items(&layer.paint, None, xf, sink)?;
+        lower_items(&layer.paint, xf, sink)?;
         sink.pop_clip()?;
     }
     Ok(())
@@ -352,9 +352,13 @@ fn lower_chained_beziers<S: DisplaySink>(
         let p0 = xf.pt(run[0].p0.x, run[0].p0.y);
         cmds.push(DisplayPathCmd::MoveTo(p0[0], p0[1]));
         for b in run {
+            let p3 = xf.pt(b.p3.x, b.p3.y);
+            if b.is_line() {
+                cmds.push(DisplayPathCmd::LineTo(p3[0], p3[1]));
+                continue;
+            }
             let p1 = xf.pt(b.p1.x, b.p1.y);
             let p2 = xf.pt(b.p2.x, b.p2.y);
-            let p3 = xf.pt(b.p3.x, b.p3.y);
             cmds.push(DisplayPathCmd::CubicTo(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]));
         }
     }
@@ -367,12 +371,10 @@ fn lower_chained_beziers<S: DisplaySink>(
 
 fn lower_wrapped_polys<S: DisplaySink>(
     polys: &[ProjectedPoly2D],
-    front_only: bool,
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    for poly in polys.iter().filter(|p| p.front_facing == front_only && (!p.contours.is_empty() || !p.tris.is_empty()))
-    {
+    for poly in polys.iter().filter(|p| !p.contours.is_empty() || !p.tris.is_empty()) {
         if !poly.contours.is_empty() {
             let path = rings_to_path(&poly.contours, xf);
             if !path.is_empty() {
@@ -449,7 +451,8 @@ fn lower_wrapped_raster<S: DisplaySink>(
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    if wr.clip_rings.is_empty() || wr.width == 0 || wr.height == 0 {
+    crate::raster::validate(wr)?;
+    if wr.clip_rings.is_empty() {
         return Ok(());
     }
     let clip_path = rings_to_path(&wr.clip_rings, xf);
@@ -476,17 +479,12 @@ fn map_fill_rule(rule: FillRule) -> DisplayFillRule {
     }
 }
 
-fn lower_items<S: DisplaySink>(
-    items: &[Paint],
-    clip: Option<&[DisplayPathCmd]>,
-    xf: PanelTransform,
-    sink: &mut S,
-) -> Result<(), S::Error> {
+fn lower_items<S: DisplaySink>(items: &[Paint], xf: PanelTransform, sink: &mut S) -> Result<(), S::Error> {
     for p in items.iter().filter(|p| p.visible()) {
         if p.opacity < 1. {
             sink.push_group(p.opacity)?;
         }
-        lower_ink(&p.ink, clip, xf, sink)?;
+        lower_ink(&p.ink, xf, sink)?;
         if p.opacity < 1. {
             sink.pop_group()?;
         }
@@ -494,19 +492,14 @@ fn lower_items<S: DisplaySink>(
     Ok(())
 }
 
-fn lower_ink<S: DisplaySink>(
-    node: &Ink,
-    clip_path: Option<&[DisplayPathCmd]>,
-    xf: PanelTransform,
-    sink: &mut S,
-) -> Result<(), S::Error> {
+fn lower_ink<S: DisplaySink>(node: &Ink, xf: PanelTransform, sink: &mut S) -> Result<(), S::Error> {
     match node {
         Ink::Group(group) => {
             let clip = group.clip.as_deref().map(|path| path_cmds_flipped(path, xf));
             if let Some(cmds) = &clip {
                 sink.push_clip(map_fill_rule(group.rule), cmds)?;
             }
-            lower_items(&group.items, clip.as_deref(), xf, sink)?;
+            lower_items(&group.items, xf, sink)?;
             if clip.is_some() {
                 sink.pop_clip()?;
             }
@@ -518,7 +511,7 @@ fn lower_ink<S: DisplaySink>(
             let lines: Vec<_> = sheet.edges().iter().map(|e| vec![xf.pt(e.a.x, e.a.y), xf.pt(e.b.x, e.b.y)]).collect();
             sink.polyline_batch(&DisplayStroke::from_style(edge.style()), 0., &lines)
         }
-        Ink::Polys(ps) => lower_wrapped_polys(ps, ps[0].front_facing, xf, sink),
+        Ink::Polys(ps) => lower_wrapped_polys(ps, xf, sink),
         Ink::Raster(r) => lower_wrapped_raster(r, xf, sink),
         Ink::Curve(c) => lower_curve(c, xf, sink),
         Ink::Outline(o) => lower_chained_beziers(&o.paths, &o.stroke, xf, sink),
@@ -528,7 +521,7 @@ fn lower_ink<S: DisplaySink>(
         Ink::Stamp(stamp) => match &stamp.content {
             StampContent::Vector(shapes) => lower_vector_shapes(stamp.rect, shapes, xf, sink),
             StampContent::Text(text) => lower_text_asset(stamp.rect, text, xf, sink),
-            StampContent::Raster(r) => lower_overlay_raster(stamp.rect, r, clip_path, xf, sink),
+            StampContent::Raster(r) => lower_overlay_raster(stamp.rect, r, xf, sink),
         },
     }
 }
@@ -558,31 +551,20 @@ fn lower_path<S: DisplaySink>(
 fn lower_overlay_raster<S: DisplaySink>(
     rect: [f64; 4],
     r: &mathdraw_core::ProjectedRaster2D,
-    clip_path: Option<&[DisplayPathCmd]>,
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    if r.width == 0 || r.height == 0 {
-        return Ok(());
-    }
+    crate::raster::validate(r)?;
     let [x, y, w, h] = rect;
     let tx = (xf.ox + x) as f32;
     let ty = (xf.page_h - xf.oy - y - h) as f32;
-    let has_clip = clip_path.is_some_and(|cp| !cp.is_empty());
-    if let Some(cp) = clip_path.filter(|cp| !cp.is_empty()) {
-        sink.push_clip(DisplayFillRule::EvenOdd, cp)?;
-    }
     sink.draw_raster(DisplayRaster {
         raster: r,
         affine: [w as f32, 0.0, 0.0, h as f32, tx, ty],
         opacity: 1.0,
         clip_path: None,
         source_label: "overlay_raster",
-    })?;
-    if has_clip {
-        sink.pop_clip()?;
-    }
-    Ok(())
+    })
 }
 
 fn lower_text_asset<S: DisplaySink>(
@@ -591,7 +573,7 @@ fn lower_text_asset<S: DisplaySink>(
     xf: PanelTransform,
     sink: &mut S,
 ) -> Result<(), S::Error> {
-    let paths = text.paths(rect).expect("validated run and snapshot");
+    let paths = text.paths(rect).map_err(mathdraw_core::RenderError::from)?;
     for path in paths {
         if path.is_empty() {
             continue;

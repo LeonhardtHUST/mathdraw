@@ -298,7 +298,7 @@ Common `mathdraw` commands:
 ```sh
 mathdraw --version                                          # Print binary, Core RPC, and CAS protocol versions
 mathdraw --check [--strict]                                 # Verify daemon, Giac, and optional LaTeX/Typst (--strict fails on missing tools)
-mathdraw daemon [--socket PATH] [--max-cache-mb 512]        # Start the geometry & rendering daemon (default socket: /tmp/mathdraw-daemon.sock)
+mathdraw daemon [--socket PATH] [--max-cache-mb 512] [--max-transform-mb 512]  # Start the geometry & rendering daemon (default socket: /tmp/mathdraw-daemon.sock)
 mathdraw wrap-html anim.mdva anim.html [--title "My Anim"]  # Bundle an MDVA vector animation into a standalone offline HTML player
 ```
 

@@ -14,7 +14,7 @@ pub use shape::{
     MAX_TEXT_BYTES,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextError {
     pub code: &'static str,
     pub message: String,

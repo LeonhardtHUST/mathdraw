@@ -507,6 +507,7 @@ mod tests {
         ];
         let layer = Overlay2DLayerRef {
             clip_cmds: Some(clip_cmds),
+            clip_rule: mathdraw_core::FillRule::EvenOdd,
             nodes: vec![OverlayNodeRef::Stamp {
                 stamp: StampedAssetRef {
                     x_pt: 0.0,
@@ -530,6 +531,7 @@ mod tests {
             matches!(panel.leaves().next().unwrap().ink, mathdraw_core::Ink::Stamp(ref st) if matches!(st.content, mathdraw_core::StampContent::Raster(_)))
         );
         let mathdraw_core::Ink::Group(group) = &panel.layers[0].paint[0].ink else { panic!() };
+        assert_eq!(group.rule, mathdraw_core::FillRule::EvenOdd);
         assert_eq!(group.clip.as_ref().unwrap().iter().filter(|cmd| matches!(cmd, PathCmd::Close)).count(), 3);
 
         let panels = [ViewportPanel { scene: panel, offset_x_pt: 0.0, offset_y_pt: 0.0 }];
@@ -537,7 +539,7 @@ mod tests {
             write_vector_pdf(100.0, 100.0, &panels, mathdraw_export::PdfTextMode::PdfOutlines).expect("PDF export").0;
         assert!(pdf_bytes.starts_with(b"%PDF-"));
         let svg_text = write_vector_svg(100.0, 100.0, &panels, Default::default()).expect("SVG export");
-        assert!(svg_text.contains("clip-rule=\"evenodd\""));
+        assert_eq!(svg_text.matches("clip-rule=\"evenodd\"").count(), 1);
     }
 
     #[test]

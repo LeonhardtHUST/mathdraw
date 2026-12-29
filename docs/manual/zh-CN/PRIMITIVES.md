@@ -221,6 +221,7 @@ pdfDocPageCount        :: PdfDoc -> Int
 - `assetPath items` 使用数学坐标（Y 向上）。`assetSvgPath opts d fill stroke` 接受 SVG 的路径数据字符串（Y 向下）。读取完整 SVG 文件用 `assetImport AssetSvg path`。两种路径构造都会展开画笔，紧凑外框包含端帽和斜接尖端。按 `assetSizePt` 的自然尺寸贴印可保留线宽，原路径坐标原点不会作为贴印原点保存。
 - `AssetFlattenSpec` 仅有 `flattenCurveSteps` 一个字段。Haskell 的 `encFlattenSpec` 将传入的步数下限设为 2。这个参数也用于 `regionFromPath`。画笔与描边规则见[描边几何](#描边几何)。
 - `assetPixels` 接受行主序的 `RGB8` 或 `RGBA8` `ByteString`。宽高须为正，每像素分别占 3 或 4 字节，缓冲区长度须与宽高和格式匹配，最多 128 MiB。生成的素材可用于 `Overlay2DLayer` 或 `wrapOnto`。
+- 每个叠放组按 `overlayClipRule` 对所有子项统一裁剪一次，包括图像印章。默认的 `FillNonZero` 会填满同向嵌套的环。需要按嵌套奇偶挖孔时，显式选择 `FillEvenOdd`。三维贴图还保留投影后自身的可见区域。
 - `assetSizePt` 与 `pdfDocPageCount` 为纯 $O(1)$ 访问器，直接读取创建时缓存在 Haskell 句柄中的元数据（零 RPC）。
 
 ### 2.6 曲面 UV 贴图与展开
@@ -368,7 +369,7 @@ data NodeUpdate = NodeUpdate
 
 `prepareScene` 验证并持有场景与依赖。`preparedMeshNodes` 按输入网格顺序返回不透明节点 ID。每帧每个节点最多更新一次。变换是与 `nodeTransform` 同为列主序的绝对刚体姿态，材质按整条记录替换。省略字段取准备时的值。可以独立测量、渲染和重试各帧。
 
-在 `withScope ReleaseAll` 内渲染并导出，可在帧结束时回收临时面板。同一帧可共用面板输出 PDF 和 SVG。准备场景及帧面板沿用 daemon 缓存预算，回收后仍不足时返回 `CACHE_BUDGET_EXCEEDED`。默认 512 MiB，可用 `mathdraw daemon --max-cache-mb N` 调整。详见[架构手册](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output)。
+在 `withScope ReleaseAll` 内渲染并导出，可在帧结束时回收临时面板。同一帧可共用面板输出 PDF 和 SVG。准备场景及帧面板沿用 daemon 缓存预算，回收后仍不足时返回 `CACHE_BUDGET_EXCEEDED`。默认 512 MiB，可用 `mathdraw daemon --max-cache-mb N` 调整。对于原始网格和素材，缓存大小是回收目标。活跃引用仍在使用这些数据时，占用可超过该目标。详见[架构手册](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output)。
 
 ### 二维正则化区域
 
@@ -531,7 +532,7 @@ data TuningSpec = TuningSpec
   - `tunSilOpenRayBias = 0.004`、`tunSilSmoothNormBias = 0.0015`、`tunSilSmoothViewBias = 0.0004`、`tunSilCornerSplitDeg = 41.4`、`tunSilSimplifyPt = 0.35`：轮廓提取与简化容差（角度单位为度，简化阈值单位为 `pt`）。
   - `tunRasterMaxPx = 420`：栅格化辅助缓冲最大像素边长；`encTuning` 会将小于 `16` 的值静默夹紧到 `16`。
   - `tunAntiSeamBevelPt = 0.18`、`tunPanelBorderWidthPt = 0.5`：防缝斜切与面板边框线宽（单位：`pt`）。
-  - `tunVisibilityBudget = 536870912`（**单位：字节**，默认 512 MiB；线协议字段 `visibility_budget`）：单视图可见性工作区上限，`0` 表示不提供工作区。投影面排序和 PDF、SVG、`transformBox` 所需的覆盖计算分别使用该上限。预算不足或预留失败将中止操作：投影和 SVG 报告 `VISIBILITY_BUDGET_EXCEEDED`，PDF 着色错误通过 `PDF_SHADING` 携带原因。在 `MathDraw.Plain` 中可按视图覆盖，例如 `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`。
+  - `tunVisibilityBudget = 536870912`（**单位：字节**，默认 512 MiB；线协议字段 `visibility_budget`）：单视图可见性工作区上限，`0` 表示不提供工作区。投影面排序和 PDF、SVG、`transformBox` 所需的覆盖计算分别使用该上限。覆盖计算计入相交区域的临时分区、输出片段及其来源索引。预算不足或预留失败将中止操作：投影和 SVG 报告 `VISIBILITY_BUDGET_EXCEEDED`，PDF 着色错误通过 `PDF_SHADING` 携带原因。在 `MathDraw.Plain` 中可按视图覆盖，例如 `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`。
 
 
 

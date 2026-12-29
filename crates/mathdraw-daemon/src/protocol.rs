@@ -48,6 +48,8 @@ impl From<mathdraw_core::RenderError> for EngineError {
         use mathdraw_core::RenderError;
         let code = match &error {
             RenderError::Transform(_) => "INVALID_TRANSFORM",
+            RenderError::Text(e) => return Self::new(e.code, &e.message),
+            RenderError::InvalidRaster(_) => "INVALID_RASTER",
             RenderError::Uv(code) => return Self::new(code, "unable to recover target UV on this host"),
             RenderError::VisibilityBudgetExceeded { .. } => "VISIBILITY_BUDGET_EXCEEDED",
             RenderError::InvalidVisibilityRegion => "INVALID_VISIBILITY_REGION",

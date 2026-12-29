@@ -20,7 +20,7 @@ impl Default for PdfExportOptions {
 
 use crate::ViewportPanel;
 use mathdraw_core::TransparencyMode;
-use mathdraw_core::{Ink, Paint, PathCmd};
+use mathdraw_core::{Ink, Paint};
 use pdf_writer::{Content, Filter, Name, Pdf, Rect, Ref};
 
 use self::drawing::{
@@ -97,13 +97,7 @@ fn paint_curve(
     }
 }
 
-fn paint_sequence(
-    content: &mut Content,
-    items: &[Paint],
-    clip: Option<&[PathCmd]>,
-    frame: PdfPanelFrame,
-    ctx: &mut PdfRenderCtx,
-) {
+fn paint_sequence(content: &mut Content, items: &[Paint], frame: PdfPanelFrame, ctx: &mut PdfRenderCtx) {
     let mut run = OpaqueRun::default();
     for p in items.iter().filter(|p| p.visible()) {
         match &p.ink {
@@ -115,7 +109,7 @@ fn paint_sequence(
             Ink::Triangles(tris) => overlay::emit_tri_batch(&mut run, content, tris, frame, ctx),
             ink => {
                 flush_opaque_run(&mut run, content, frame, ctx);
-                paint_ink(content, ink, p.opacity, clip, frame, ctx);
+                paint_ink(content, ink, p.opacity, frame, ctx);
             }
         }
         if ctx.failure.is_some() {
@@ -125,29 +119,21 @@ fn paint_sequence(
     flush_opaque_run(&mut run, content, frame, ctx);
 }
 
-fn paint_ink(
-    content: &mut Content,
-    ink: &Ink,
-    opacity: f32,
-    clip: Option<&[PathCmd]>,
-    frame: PdfPanelFrame,
-    ctx: &mut PdfRenderCtx,
-) {
+fn paint_ink(content: &mut Content, ink: &Ink, opacity: f32, frame: PdfPanelFrame, ctx: &mut PdfRenderCtx) {
     let PdfPanelFrame { ox, oy, vp } = frame;
     if opacity < 1. {
         composite(content, opacity, ox, oy, vp, ctx, |form, ctx| {
-            paint_ink(form, ink, 1., clip, PdfPanelFrame { ox: 0., oy: 0., vp }, ctx);
+            paint_ink(form, ink, 1., PdfPanelFrame { ox: 0., oy: 0., vp }, ctx);
         });
         return;
     }
     match ink {
         Ink::Group(group) => {
             content.save_state();
-            let path = group.clip.as_deref().map(Vec::as_slice);
-            if let Some(cmds) = path {
+            if let Some(cmds) = &group.clip {
                 overlay::apply_clip(content, cmds, group.rule, ox, oy);
             }
-            paint_sequence(content, &group.items, path, frame, ctx);
+            paint_sequence(content, &group.items, frame, ctx);
             content.restore_state();
         }
         Ink::Surface(sheet) => {
@@ -164,7 +150,7 @@ fn paint_ink(
                 overlay::emit_path_item(content, &band.path, ox, oy, ctx);
             }
         }
-        Ink::Stamp(stamp) => overlay::emit_stamp(content, stamp, clip, ox, oy, ctx),
+        Ink::Stamp(stamp) => overlay::emit_stamp(content, stamp, ox, oy, ctx),
         Ink::Polys(polys) => {
             for poly in polys.iter() {
                 draw_filled_poly_stream(content, poly, ox, oy, vp, ctx);
@@ -202,12 +188,12 @@ fn draw_viewport_panel(content: &mut Content, panel: &ViewportPanel<'_>, ctx: &m
     for layer in &panel.scene.layers {
         ctx.anti_seam_bevel_pt = layer.tuning.anti_seam_bevel_pt.max(0.);
         ctx.visibility_budget = layer.tuning.visibility_budget;
-        paint_sequence(content, &layer.surround, None, frame, ctx);
+        paint_sequence(content, &layer.surround, frame, ctx);
         content.save_state();
         content.rect(ox, oy, vp.0, vp.1);
         content.clip_nonzero();
         content.end_path();
-        paint_sequence(content, &layer.paint, None, frame, ctx);
+        paint_sequence(content, &layer.paint, frame, ctx);
         content.restore_state();
     }
 }
@@ -247,6 +233,9 @@ pub fn write_vector_pdf_with_options(
 
     let mut forms = std::collections::HashMap::new();
     for (panel, source) in panels.iter().zip(crate::repeated_panels(panels)) {
+        if ctx.failure.is_some() {
+            break;
+        }
         let Some(id) = source else {
             draw_viewport_panel(&mut page_content, panel, &mut ctx);
             continue;

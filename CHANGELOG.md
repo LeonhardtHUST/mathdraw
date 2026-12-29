@@ -13,8 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Aligned Rust packages at 0.2.0 and the Haskell library, Lab and examples at 0.2.0.0. Core RPC stays at v14 and CAS at v2.
+- Rust display sinks propagate export failures through `DisplaySink::Error: From<RenderError>`. `RecordingSink` uses `RenderError`, which now includes text and invalid raster errors.
+
 - Unified visibility workspace budget naming to `visibility_budget` (`VISIBILITY_BUDGET_DEFAULT` in Rust, `tunVisibilityBudget` / `visibilityBudgetDefault` in Haskell, wire key `"visibility_budget"` in Core RPC v14; byte units, default 512 MiB) to align with `withTransformBudget`.
-- Reorganized documentation into bilingual `docs/manual/{en,zh-CN}/` (English default) and pure-English `docs/dev/`, added the read-only core consistency audit (`docs/dev/CORE_AUDIT.md`), updated `README.md` with a 4×4 gallery and four-tier frontend guide, and documented the multi-`MoveTo` brush convention.
+- Reorganized documentation into bilingual `docs/manual/{en,zh-CN}/` (English default) and pure-English `docs/dev/`, documented the [core audit and its regression checks](docs/dev/CORE_AUDIT.md), updated `README.md` with a 4×4 gallery and four-tier frontend guide, and documented the multi-`MoveTo` brush convention.
 - Lab sketches regularized regions, shaped runs and math formulas as overlay nodes. `sketchRegion` clips full hatch strokes, `sketchText` preserves text metrics for both `PerGlyph` and `JoinedRun`, and `sketchFormula` keeps the layout of vector formula parts. [Sketch examples](lab/demos/SketchShowcase.hs)
 - `TriMesh3D` shares an `Arc<MeshGeometry>` across colour variants. Geometry edits use copy-on-write. The cache tracks retained buffers by capacity and counts each shared allocation once.
 - `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/dev/ARCHITECTURE.md#post-projection-transforms)
@@ -28,6 +31,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The 146-page compendium occupies 42,641,273 bytes. Its 137 matched pages decreased from 43,860,324 to 41,830,183 bytes. [Measurements and rendering conditions](docs/dev/ARCHITECTURE.md#performance-baseline)
 
 ### Fixed
+
+- Enforced the daemon transform limit for every client budget. Invalid resource references cancel only the current scope's pending transform. Both command help texts list the limit.
+- Charged partial overlap partitions and their output fragments to the visibility workspace. Degenerate rim segments use the distance to their endpoint. Translucent sheets build grid clips only for sides that draw grid strokes.
+- Applied each overlay clip rule once, including image stamps. SVG and animation retain both polygon sides and accept empty batches. Exporters report malformed images and glyphs and PDF preserves the first error.
+- Published SVG and GLB files atomically and kept routine CAS diagnostics out of unprofiled runs.
 
 - `09-gouraud-800-2048` fits the default 512 MiB cache with 331.85 MiB charged for its two meshes and panel. The PDF matches the reference byte for byte. Stress reports record the largest observed sum of owned and shared bytes in `metrics.cache_peak_bytes`.
 - Zero jitter and roughness preserve glyph placement. Joined runs merge ink before outlining, so different descenders no longer pull cursive joins apart.

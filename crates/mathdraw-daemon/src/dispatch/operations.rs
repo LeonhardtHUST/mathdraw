@@ -261,7 +261,6 @@ pub(super) fn intersect_surfaces(
     let key = cache_key(cas_client);
     if let Some(cached) = cache.lookup_op(&key, pins) {
         if let Some(hit) = cache.get_curve_branches(cached[0]).cloned() {
-            eprintln!("[CAS] ssi.singularities cache hit");
             return RpcResponse::CurveBranches {
                 branches: hit.branches,
                 singularities: hit.singularities,
@@ -279,10 +278,7 @@ pub(super) fn intersect_surfaces(
             Err(e) if params.require_symbolic => {
                 return RpcResponse::Err { error: EngineError::new("SSI_SYMBOLIC_UNAVAILABLE", e) };
             }
-            Err(e) => {
-                eprintln!("[CAS] Giac failed ({e}), using numerical SSI without anchors");
-                (Vec::new(), None, Some(e), None, false)
-            }
+            Err(e) => (Vec::new(), None, Some(e), None, false),
         };
     singularities.retain(|p| (0..3).all(|i| p[i] >= params.bbox_min[i] && p[i] <= params.bbox_max[i]));
     let sing_vecs: Vec<DVec3> = singularities.iter().map(|p| DVec3::from_array(*p)).collect();

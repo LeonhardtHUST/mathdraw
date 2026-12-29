@@ -2,12 +2,11 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufWriter, Cursor, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
-use image::{ImageFormat, RgbaImage};
 use mathdraw_core::{ColorRgba, LineCap, LineJoin};
 
 use crate::display_list::{
@@ -540,13 +539,7 @@ impl<W: Write + Seek> MdvaWriter<W> {
         if self.rasters.len() >= MAX_RASTERS {
             return Err(MdvaError::BudgetExceeded(format!("unique raster count exceeds max {MAX_RASTERS}")));
         }
-        let rgba: Vec<u8> =
-            wr.rgb.as_chunks::<3>().0.iter().zip(wr.alpha.iter()).flat_map(|(c, &a)| [c[0], c[1], c[2], a]).collect();
-        let img = RgbaImage::from_raw(wr.width, wr.height, rgba)
-            .ok_or_else(|| MdvaError::InvalidFormat("invalid raster buffer dimensions".into()))?;
-        let mut png_bytes = Vec::new();
-        img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-            .map_err(|e| MdvaError::InvalidFormat(format!("PNG encode error: {e}")))?;
+        let png_bytes = crate::raster::png(wr)?;
 
         let id = self.rasters.len() as u16;
         self.rasters.push(RasterEntry {

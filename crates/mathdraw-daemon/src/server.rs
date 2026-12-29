@@ -95,47 +95,27 @@ fn stage(req: &RpcRequest) -> &'static str {
 }
 
 fn dispatch_scoped(
-    req: RpcRequest,
+    mut req: RpcRequest,
     shared: &DaemonShared,
     pin_stack: &mut PinStack,
     anim: &mut AnimOwnership,
 ) -> RpcResponse {
-    match req {
-        RpcRequest::BeginScope => {
-            pin_stack.push();
-            RpcResponse::Ok
-        }
-        RpcRequest::EndScope { transfer } => {
-            let mut cache = shared.cache.lock().unwrap();
-            match pin_stack.pop(&mut cache, &transfer) {
-                Ok(()) => RpcResponse::Ok,
-                Err(error) => RpcResponse::Err { error },
-            }
-        }
-        RpcRequest::EndSession => {
-            anim.abort_owned(&shared.anims);
-            let mut cache = shared.cache.lock().unwrap();
-            pin_stack.release_all(&mut cache);
-            RpcResponse::Ok
-        }
-        mut other => {
-            if let Err(error) = crate::dispatch::handles::request(&mut other, &mut |lease| {
-                *lease = pin_stack.resolve(*lease)?;
-                Ok(())
-            }) {
-                return RpcResponse::Err { error };
-            }
-            let mut resp = dispatch_request(other, shared, pin_stack.top_mut(), anim);
-            let mut cache = shared.cache.lock().unwrap();
-            if let Err(error) = crate::dispatch::handles::response(&mut resp, &mut |resource| {
-                *resource = pin_stack.issue(*resource, &mut cache);
-                Ok(())
-            }) {
-                return RpcResponse::Err { error };
-            }
-            resp
-        }
+    if let Err(error) = crate::dispatch::handles::request(&mut req, &mut |lease| {
+        *lease = pin_stack.resolve(*lease)?;
+        Ok(())
+    }) {
+        pin_stack.top_mut().pending = None;
+        return RpcResponse::Err { error };
     }
+    let mut resp = dispatch_request(req, shared, pin_stack, anim);
+    let mut cache = shared.cache.lock().unwrap();
+    if let Err(error) = crate::dispatch::handles::response(&mut resp, &mut |resource| {
+        *resource = pin_stack.issue(*resource, &mut cache);
+        Ok(())
+    }) {
+        return RpcResponse::Err { error };
+    }
+    resp
 }
 
 fn handle_client(mut stream: impl Read + Write, shared: &DaemonShared) {
@@ -383,6 +363,57 @@ mod tests {
         use mathdraw_export::transform::{Edit, Reply};
         let edits = vec![Reply { id, edit: Edit::Keep }];
         RpcRequest::TransformBox { action: crate::protocol::TransformAction::Resume { token, step, edits } }
+    }
+
+    #[test]
+    fn transform_budget_is_the_lower_of_the_daemon_and_client_limits() {
+        use crate::protocol::{Diagram2DRef, TransformAction};
+        let mut shared = test_shared(DaemonCacheConfig::default());
+        shared.transform_bytes = 64 * 1024;
+        let mut pins = PinStack::new();
+        let mut call = |req| dispatch_scoped(req, &shared, &mut pins, &mut AnimOwnership::default());
+        let RpcResponse::Diagram { diagram } = call(overlay_req(0.)) else { panic!() };
+        let many = Diagram2DRef::HCat { items: vec![diagram.clone(); 1000] };
+        for limit in [None, Some(1), Some(65536), Some(usize::MAX)] {
+            let mut request = callback_start(many.clone(), 0);
+            let RpcRequest::TransformBox { action: TransformAction::Start { budget, .. } } = &mut request else {
+                panic!()
+            };
+            *budget = limit;
+            let RpcResponse::Err { error } = call(request) else { panic!("accepted limit {limit:?}") };
+            assert_eq!(error.code, "TRANSFORM_BUDGET_EXCEEDED");
+            let expected = limit.unwrap_or(65536).min(65536);
+            assert!(error.message.contains(&format!("budget={expected} ")), "{error:?}");
+        }
+        let RpcResponse::Items { token, step, .. } = call(callback_start(diagram, usize::MAX)) else { panic!() };
+        assert!(matches!(call(keep(token, step, 0)), RpcResponse::Done { .. }));
+    }
+
+    #[test]
+    fn invalid_request_lease_aborts_only_the_current_transform_scope() {
+        use crate::protocol::Diagram2DRef;
+        let shared = test_shared(DaemonCacheConfig::default());
+        let mut pins = PinStack::new();
+        let mut call = |req| dispatch_scoped(req, &shared, &mut pins, &mut AnimOwnership::default());
+        let RpcResponse::Diagram { diagram } = call(overlay_req(0.)) else { panic!() };
+        let start = || callback_start(diagram.clone(), 65536);
+        let RpcResponse::Items { token: parent, step, .. } = call(start()) else { panic!() };
+        call(RpcRequest::BeginScope);
+        let RpcResponse::Items { token: child, .. } = call(start()) else { panic!() };
+        let expired = Diagram2DRef::Panel { id: 0, width_pt: 120., height_pt: 80. };
+        assert!(matches!(call(callback_start(expired, 65536)), RpcResponse::Err { error }
+            if error.code == "INVALID_HANDLE"));
+        assert!(matches!(call(keep(child, step, 0)), RpcResponse::Err { error }
+            if error.code == "INVALID_TRANSFORM_EDIT"));
+        let RpcResponse::Items { token, .. } = call(start()) else { panic!() };
+        let invalid =
+            RpcRequest::BoundingBox { target: mathdraw_core::GeomInput::Handle(mathdraw_core::GeomHandle(0)) };
+        assert!(matches!(call(invalid), RpcResponse::Err { error } if error.code == "INVALID_HANDLE"));
+        assert!(
+            matches!(call(keep(token, step, 0)), RpcResponse::Err { error } if error.code == "INVALID_TRANSFORM_EDIT")
+        );
+        call(RpcRequest::EndScope { transfer: vec![] });
+        assert!(matches!(call(keep(parent, step, 0)), RpcResponse::Done { .. }));
     }
 
     #[test]

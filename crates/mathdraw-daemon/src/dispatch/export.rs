@@ -18,13 +18,7 @@ use std::sync::{Arc, Mutex};
 use super::scene::{build_scene_from_ref, scene_inputs};
 
 fn write_output_bytes(path: &str, bytes: &[u8]) -> RpcResponse {
-    let out_path = Path::new(path);
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() && fs::create_dir_all(parent).is_err() {
-            return RpcResponse::Err { error: EngineError::new("IO_ERROR", "failed to create output directory") };
-        }
-    }
-    match fs::write(out_path, bytes) {
+    match publish(path, bytes, None) {
         Ok(()) => RpcResponse::Ok,
         Err(e) => RpcResponse::Err { error: EngineError::new("IO_ERROR", e.to_string()) },
     }
@@ -123,9 +117,9 @@ fn stage(path: &Path, bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> 
 
 fn publish(path: &str, bytes: &[u8], tex: Option<&str>) -> std::io::Result<()> {
     let target = Path::new(path);
-    let pdf = stage(target, bytes)?;
+    let output = stage(target, bytes)?;
     let Some(source) = tex else {
-        pdf.persist(target)?;
+        output.persist(target)?;
         return Ok(());
     };
     let sidecar = format!("{path}_tex");
@@ -138,7 +132,7 @@ fn publish(path: &str, bytes: &[u8], tex: Option<&str>) -> std::io::Result<()> {
         None
     };
     labels.persist(&sidecar)?;
-    if let Err(error) = pdf.persist(target) {
+    if let Err(error) = output.persist(target) {
         match backup {
             Some(dir) => fs::rename(dir.path().join("previous"), sidecar)?,
             None => fs::remove_file(sidecar)?,
@@ -477,6 +471,24 @@ mod tests {
     use super::*;
     use mathdraw_export::{CoordMode, ExportPolicy, PlaybackMode};
     use tempfile::tempdir;
+
+    #[test]
+    fn replacing_an_export_keeps_the_previous_file_intact_for_open_readers() {
+        let dir = tempdir().unwrap();
+        for ext in ["svg", "glb"] {
+            let file = dir.path().join(format!("nested/output.{ext}"));
+            let path = file.to_str().unwrap();
+            assert!(matches!(write_output_bytes(path, b"previous"), RpcResponse::Ok));
+            let old = file.with_extension("saved");
+            fs::hard_link(&file, &old).unwrap();
+            assert!(matches!(write_output_bytes(path, b"new"), RpcResponse::Ok));
+            assert_eq!(fs::read(&file).unwrap(), b"new");
+            assert_eq!(fs::read(&old).unwrap(), b"previous");
+            fs::remove_file(old).unwrap();
+        }
+        assert!(matches!(write_output_bytes(dir.path().to_str().unwrap(), b"x"),
+            RpcResponse::Err { error } if error.code == "IO_ERROR"));
+    }
 
     fn test_spec(expected_frames: u32, export_policy: ExportPolicy) -> MdvaSpec {
         MdvaSpec {

@@ -154,65 +154,17 @@ fn mask_with_bias(f: &Face, b: &Index, bias: impl Fn(usize) -> f64, full_blocker
     result
 }
 
-fn split_layers(layers: Vec<(usize, Region)>, cover: &Region, opaque: bool) -> Vec<(usize, Region)> {
+fn split_layers(layers: Vec<(usize, Region)>, cover: &Region) -> Vec<(usize, Region)> {
     let mut out = Vec::new();
     for (rank, region) in layers {
         let remain = region.overlay(cover, OverlayRule::Difference, FillRule::NonZero);
         out.extend(remain.into_iter().map(|r| (rank, r)));
-        if !opaque {
-            let behind = region.overlay(cover, OverlayRule::Intersect, FillRule::NonZero);
-            out.extend(behind.into_iter().map(|r| (rank + 1, r)));
-        }
+        let behind = region.overlay(cover, OverlayRule::Intersect, FillRule::NonZero);
+        out.extend(behind.into_iter().map(|r| (rank + 1, r)));
     }
     out
 }
 
-fn triangulate(
-    src: &ProjectedTri2D,
-    f: &Face,
-    region: Region,
-    mut emit: impl FnMut(ProjectedTri2D) -> Result<(), RenderError>,
-) -> Result<(), RenderError> {
-    let mut coords = Vec::new();
-    let mut holes = Vec::new();
-    for ring in region {
-        if !coords.is_empty() {
-            holes.push(coords.len() / 2);
-        }
-        coords.extend(ring.into_iter().flatten());
-    }
-    let ids = earcutr::earcut(&coords, &holes, 2).map_err(|_| RenderError::InvalidVisibilityRegion)?;
-    for tri in ids.as_chunks::<3>().0 {
-        let p = tri.map(|i| DVec2::new(coords[2 * i], coords[2 * i + 1]));
-        // Overlay quantization can leave long, almost collinear ears. A bevel
-        // would promote them to visible strokes across the occluding surface.
-        let [a, b, c] = p;
-        let longest = a.distance_squared(b).max(a.distance_squared(c)).max(b.distance_squared(c));
-        let twice_area = (b - a).perp_dot(c - a);
-        if twice_area.abs() <= crate::ScreenTolerancePt::CONTOUR_SNAP_PT * longest.sqrt() {
-            continue;
-        }
-        let vertex_colors = p.map(|q| {
-            let w = f.bary(q);
-            let [a, b, c] = src.vertex_colors;
-            let channel = |x: f32, y: f32, z: f32| w.as_vec3().dot(glam::Vec3::new(x, y, z)).clamp(0., 1.);
-            ColorRgba::new(channel(a.r, b.r, c.r), channel(a.g, b.g, c.g), channel(a.b, b.b, c.b), a.a)
-        });
-        let depth_key = DVec3::from_array(p.map(|q| f.bary(q).dot(f.z)));
-        let depths = depth_key.to_array().map(|z| {
-            if z < 0. {
-                -z
-            } else if z > 0. {
-                z.recip()
-            } else {
-                src.depth
-            }
-        });
-        let depth = depths.iter().sum::<f64>() / 3.;
-        emit(ProjectedTri2D { p, depth_key, depth, vertex_colors, ..src.clone() })?;
-    }
-    Ok(())
-}
 impl ProjectedEdge2D {
     fn key_at(&self, t: f64) -> f64 {
         let [a, b] = self.depth_key;
@@ -321,56 +273,57 @@ enum Coverage {
     Order,
 }
 
-// Group nearer triangles into masks with disjoint interiors. Counting the
-// masks covering a point is then equivalent to counting individual facets.
-fn overlap_masks(
+// Keep only partial blockers in the candidate buffer. Whole coverings
+// change the local layer count without adding a boundary to the partition.
+fn partial_blockers(
     index: &Index,
     i: usize,
     ranks: &[Option<usize>],
     mode: Coverage,
     candidates: &mut Vec<usize>,
-) -> (usize, usize, BTreeMap<usize, Region>) {
-    let opaque = mode == Coverage::Visible;
+    polygon: &mut Vec<DVec3>,
+) -> (usize, usize) {
     let mut rank = 0;
     let mut covered = 0;
+    let mut partial = 0;
     let face = &index.faces[i];
-    let mut polygon = Vec::new();
-    let mut masks = BTreeMap::<usize, Region>::new();
     index.candidates(face, candidates);
-    for &j in candidates.iter().take_while(|&&j| j < i) {
+    for k in 0..candidates.len() {
+        let j = candidates[k];
+        if j >= i {
+            break;
+        }
         let Some(other_rank) = ranks[j] else { continue };
         let other = &index.faces[j];
-        if face.overlap(other, &mut polygon).is_none() {
+        if face.overlap(other, polygon).is_none() {
             continue;
         }
         rank = rank.max(other_rank + 1);
         if mode == Coverage::Order {
             continue;
         }
-        // A convex blocker containing all three vertices covers the whole
-        // triangle. Preserve its coordinates and avoid unnecessary overlays.
         if face.p.iter().all(|&q| other.bary(q).min_element() >= 0.) {
             covered += 1;
-            if opaque {
+            if mode == Coverage::Visible {
                 break;
             }
-            continue;
+        } else {
+            candidates[partial] = j;
+            partial += 1;
         }
-        let mut ring = other.p.map(|p| p.to_array());
-        if other.area < 0. {
-            ring.swap(1, 2);
-        }
-        // One union suffices for opaque coverage. Alpha must count
-        // every overlapping facet, including ones behind another facet.
-        masks.entry(if opaque { 0 } else { other_rank }).or_default().push(ring.to_vec());
     }
-    (rank, covered, masks)
+    candidates.truncate(partial);
+    (rank, covered)
 }
 
 // A single facet can be the first layer at one point and the third at
 // another. Split at the change in coverage, never at an arbitrary batch edge.
 pub(super) fn facet_layers(tris: &[ProjectedTri2D], budget: usize) -> Result<Vec<Vec<ProjectedTri2D>>, RenderError> {
-    Ok(coverage_layers(tris, false, budget)?.into_iter().map(|layer| layer.tris).collect())
+    let work = Workspace::new(budget, tris.len());
+    let layers = collect_layers(tris, Coverage::Layers, &work)?;
+    let mut out = work.vec("facet layers", layers.len())?;
+    out.extend(layers.into_iter().map(|layer| layer.tris));
+    Ok(out)
 }
 
 /// A coverage fragment retains the index of the affine colour field it samples.
@@ -382,19 +335,29 @@ pub(crate) struct CoverageLayer {
 }
 
 impl CoverageLayer {
-    fn push(&mut self, source: usize, tri: ProjectedTri2D) {
+    fn push(&mut self, source: usize, tri: ProjectedTri2D, work: &Workspace) -> Result<(), RenderError> {
+        if self.tris.len() == self.tris.capacity() {
+            // Each emitted triangle needs a matching source index. Leave
+            // room for both when the final growth approaches the budget.
+            let stride = size_of::<ProjectedTri2D>() + size_of::<usize>();
+            let extra = self.tris.len().min(work.remaining() / stride).max(1);
+            work.reserve("coverage fragments", &mut self.tris, extra)?;
+            work.reserve("coverage sources", &mut self.sources, extra)?;
+        }
         self.sources.push(source);
         self.tris.push(tri);
+        work.fragments.set(work.fragments.get() + 1);
+        Ok(())
     }
 }
 
-// Count from the eye. A whole facet has no replacement boundary. Consumers
-// can keep its original paint or interpolate the cells of a partial facet.
+// Count from the eye. Reuse the face solver's barycentric partition with
+// fixed paint order. There is no second depth test on projected ink.
 fn visit_coverage(
     points: impl ExactSizeIterator<Item = [DVec2; 3]> + DoubleEndedIterator,
     mode: Coverage,
     work: &Workspace,
-    mut emit: impl FnMut(usize, &Face, usize, Option<Region>) -> Result<bool, RenderError>,
+    mut emit: impl FnMut(usize, usize, Option<&face_partition::Cell>) -> Result<bool, RenderError>,
 ) -> Result<Vec<Option<usize>>, RenderError> {
     let opaque = mode == Coverage::Visible;
     let n = points.len();
@@ -404,28 +367,40 @@ fn visit_coverage(
     let index = Index::with_tree(faces, tree);
     let mut ranks = work.vec("coverage ranks", n)?;
     let mut candidates = work.vec("coverage candidates", n)?;
+    let mut polygon = work.vec("triangle intersection", 2 * 6)?;
+    let mut cells = Vec::new();
     for (i, face) in index.faces.iter().enumerate() {
         let source = n - 1 - i;
-        let (rank, covered, masks) = overlap_masks(&index, i, &ranks, mode, &mut candidates);
+        let (rank, covered) = partial_blockers(&index, i, &ranks, mode, &mut candidates, &mut polygon);
         if opaque && covered != 0 {
             ranks.push(None);
             continue;
         }
-        if masks.is_empty() {
-            emit(source, face, covered, None)?;
+        if candidates.is_empty() {
+            emit(source, covered, None)?;
             ranks.push(Some(rank));
             continue;
         }
-        let mut parts = vec![(covered, vec![face.p.map(|p| p.to_array()).to_vec()])];
-        for mask in masks.into_values() {
-            parts = split_layers(parts, &mask, opaque);
+        let mut boundaries = face_partition::Ranks::default();
+        for &j in &candidates {
+            boundaries.include(face, &index.faces[j], false, face_partition::Coverage::Facets, work)?;
         }
+        work.push("coverage cells", &mut cells, face_partition::Cell::whole(work)?)?;
+        boundaries.assign(face, &mut cells, work)?;
         let mut visible = false;
-        for (level, region) in parts {
-            visible |= emit(source, face, level, Some(region))?;
+        for cell in cells.drain(..) {
+            if !opaque || cell.rank == 0 {
+                visible |= emit(source, covered + cell.rank, Some(&cell))?;
+            }
+            work.release(cell.vertices);
         }
         ranks.push((!opaque || visible).then_some(rank));
     }
+    work.release(cells);
+    work.release(polygon);
+    work.release(candidates);
+    index.tree.release(work);
+    work.release(index.faces);
     Ok(ranks)
 }
 
@@ -439,7 +414,7 @@ pub fn paint_ranks(
 ) -> Result<Vec<Option<usize>>, RenderError> {
     let work = Workspace::new(budget, points.len());
     let mode = if opaque { Coverage::Visible } else { Coverage::Order };
-    let mut ranks = visit_coverage(points, mode, &work, |_, _, _, _| Ok(true))?;
+    let mut ranks = visit_coverage(points, mode, &work, |_, _, _| Ok(true))?;
     ranks.reverse();
     Ok(ranks)
 }
@@ -449,33 +424,59 @@ pub(crate) fn coverage_layers(
     opaque: bool,
     budget: usize,
 ) -> Result<Vec<CoverageLayer>, RenderError> {
-    let mut layers = BTreeMap::<usize, CoverageLayer>::new();
-    let work = Workspace::new(budget, tris.len());
     let mode = if opaque { Coverage::Visible } else { Coverage::Layers };
-    visit_coverage(tris.iter().map(|t| t.p), mode, &work, |source, face, rank, region| {
-        let dst = layers.entry(rank).or_default();
+    collect_layers(tris, mode, &Workspace::new(budget, tris.len()))
+}
+
+fn collect_layers(
+    tris: &[ProjectedTri2D],
+    mode: Coverage,
+    work: &Workspace,
+) -> Result<Vec<CoverageLayer>, RenderError> {
+    let mut layers = Vec::new();
+    let ranks = visit_coverage(tris.iter().map(|t| t.p), mode, work, |source, rank, cell| {
+        while layers.len() <= rank {
+            work.push("coverage layers", &mut layers, CoverageLayer::default())?;
+        }
+        let dst = &mut layers[rank];
         let src = &tris[source];
-        let Some(region) = region else {
-            dst.push(source, src.clone());
+        let Some(cell) = cell else {
+            dst.push(source, src.clone(), work)?;
             return Ok(true);
         };
         let start = dst.tris.len();
-        triangulate(src, face, region, |tri| {
-            dst.push(source, tri);
-            Ok(())
-        })?;
+        let face = Face::new(src.p, src.depth_key);
+        for tri in cell.triangles(src, &face) {
+            // A cut thinner than the contour grid has no distinct sides.
+            // A bevel on this sliver would paint over the foreground.
+            let [a, b, c] = tri.p;
+            let longest = a.distance_squared(b).max(a.distance_squared(c)).max(b.distance_squared(c));
+            if (b - a).perp_dot(c - a).abs() > ScreenTolerancePt::CONTOUR_SNAP_PT * longest.sqrt() {
+                dst.push(source, tri, work)?;
+            }
+        }
         Ok(dst.tris.len() != start)
     })?;
-    Ok(layers.into_values().rev().filter(|layer| !layer.tris.is_empty()).collect())
+    work.release(ranks);
+    layers.retain(|layer| !layer.tris.is_empty());
+    layers.reverse();
+    Ok(layers)
 }
 
 pub(super) fn finish(m: &mut ProjectedMesh2D) {
-    // Only grouped SVG sheets need a clip here. The PDF exporter sees the full paint run.
-    if m.material.shading == ShadingMode::Gouraud
-        && m.material.transparency == crate::TransparencyMode::PerSheetGroup
-        && m.material.base_color.a < 1.0
+    // A sheet clip confines grid strokes to the translucent fill.
+    let mat = &m.material;
+    if mat.shading != ShadingMode::Gouraud
+        || mat.transparency != crate::TransparencyMode::PerSheetGroup
+        || mat.base_color.a >= 1.0
+        || mat.mesh_edge.is_none()
     {
+        return;
+    }
+    if !m.back_mesh_edges.is_empty() {
         m.back_clip_contours = crate::clip_contour::outline(&m.back_tris);
+    }
+    if !m.front_mesh_edges.is_empty() {
         m.front_clip_contours = crate::clip_contour::outline(&m.front_tris);
     }
 }
@@ -874,7 +875,7 @@ impl DecalIndex {
 pub(super) fn rank(rings: Region, masks: &[Region]) -> BTreeMap<std::cmp::Reverse<usize>, Region> {
     let mut parts = vec![(0, rings)];
     for mask in masks {
-        parts = split_layers(parts, mask, false);
+        parts = split_layers(parts, mask);
     }
     let mut result = BTreeMap::<_, Region>::new();
     for (i, r) in parts {
@@ -891,6 +892,64 @@ mod self_intersection_tests {
         let dk = depth_key(depths, false);
         let depth = (depths[0] + depths[1] + depths[2]) / 3.0;
         ProjectedTri2D { source_face: 0, p, depth, depth_key: dk, color, vertex_colors: [color; 3], front_facing }
+    }
+
+    #[test]
+    fn partial_coverage_charges_the_live_partition_and_emitted_fragments() {
+        let red = ColorRgba::rgb(1., 0., 0.);
+        let small = |i: usize| {
+            let a = DVec2::new(1. + 2. * (i % 10) as f64, 1. + 2. * (i / 10) as f64);
+            mk_tri([a, a + DVec2::X, a + DVec2::Y], [1.; 3], true, red)
+        };
+        let mut tris: Vec<_> = (0..81).map(small).collect();
+        let index_budget = 16 * 1024;
+        let mesh_budget = 40 * 1024;
+        let ranks = |ts: &[ProjectedTri2D]| paint_ranks(ts.iter().map(|t| t.p), true, index_budget);
+        assert_eq!(ranks(&tris).unwrap().len(), 81);
+        assert_eq!(visible_sheet(&tris, mesh_budget).unwrap().len(), 81);
+        // One background face with eighty disjoint interior holes. The
+        // index is unchanged in size, only the local partition grows.
+        tris[0] = mk_tri([DVec2::ZERO, DVec2::Y * 40., DVec2::X * 40.], [2.; 3], false, red);
+        assert!(matches!(ranks(&tris), Err(RenderError::VisibilityBudgetExceeded { active_faces: 81, .. })));
+        for opaque in [true, false] {
+            assert!(matches!(
+                coverage_layers(&tris, opaque, mesh_budget),
+                Err(RenderError::VisibilityBudgetExceeded { active_faces: 81, .. })
+            ));
+            let work = Workspace::new(1024 * 1024, tris.len());
+            let mode = if opaque { Coverage::Visible } else { Coverage::Layers };
+            let mut layers = collect_layers(&tris, mode, &work).unwrap();
+            assert_eq!(layers.len(), if opaque { 1 } else { 2 });
+            let area: f64 =
+                layers.iter().flat_map(|l| &l.tris).map(|t| Face::new(t.p, t.depth_key).area.abs() * 0.5).sum();
+            let expected = if opaque { 800. } else { 840. };
+            assert!((area - expected).abs() < ScreenTolerancePt::CONTOUR_SNAP_PT, "{area}");
+            for layer in &layers {
+                assert_eq!(layer.tris.len(), layer.sources.len());
+                for (tri, &source) in layer.tris.iter().zip(&layer.sources) {
+                    assert!((tri.depth - tris[source].depth).abs() < ScreenTolerancePt::CONTOUR_SNAP_PT);
+                }
+            }
+            for layer in layers.drain(..) {
+                work.release(layer.tris);
+                work.release(layer.sources);
+            }
+            work.release(layers);
+            assert_eq!(work.remaining(), 1024 * 1024);
+        }
+    }
+
+    #[test]
+    fn partial_coverage_does_not_promote_a_collapsed_cut_to_a_painted_rim() {
+        let face = |size: f64| {
+            mk_tri([DVec2::ZERO, DVec2::X * size, DVec2::Y * size], [1.; 3], true, ColorRgba::rgb(1., 0., 0.))
+        };
+        let counts = |gap| {
+            let layers = coverage_layers(&[face(10.), face(10. - gap)], true, usize::MAX).unwrap();
+            layers[0].sources.iter().filter(|&&id| id == 0).count()
+        };
+        assert_eq!(counts(ScreenTolerancePt::CONTOUR_SNAP_PT / 2.), 0);
+        assert!(counts(4. * ScreenTolerancePt::CONTOUR_SNAP_PT) > 0);
     }
 
     #[test]

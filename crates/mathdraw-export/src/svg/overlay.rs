@@ -8,7 +8,7 @@ use mathdraw_core::{
     text::{FontKey, TextAsset},
     FillRule, Ink, Paint, PaintGroup, Path2DItem, PathCmd, RenderError, StampContent, StampedAsset2D,
 };
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -17,8 +17,14 @@ pub(super) struct Glyphs {
 }
 
 impl Glyphs {
-    fn paint(&mut self, out: &mut String, rect: [f64; 4], text: &TextAsset, vp: SvgViewport) {
-        let Some(place) = text.placement(rect) else { return };
+    fn paint(
+        &mut self,
+        out: &mut String,
+        rect: [f64; 4],
+        text: &TextAsset,
+        vp: SvgViewport,
+    ) -> Result<(), RenderError> {
+        let Some(place) = text.placement(rect) else { return Ok(()) };
         let run = &text.run;
         let [sx, sy] = place.scale;
         let _ = write!(
@@ -31,16 +37,20 @@ impl Glyphs {
         );
         for item in &run.items {
             let index = self.paths.len();
-            let id = self.paths.entry((run.font.key().clone(), item.gid)).or_insert_with(|| {
-                let (cmds, units) = run.font.glyph_design_outline(item.gid).expect("validated glyph and snapshot");
-                if cmds.is_empty() {
-                    return None;
+            let key = (run.font.key().clone(), item.gid);
+            let glyph = match self.paths.entry(key) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    let (cmds, units) = run.font.glyph_design_outline(item.gid)?;
+                    let value = (!cmds.is_empty()).then(|| {
+                        let d = mathdraw_core::path_cmds_to_svg_d(&cmds);
+                        let _ = write!(out, r#"<defs><path id="t{index}" d="{d}"/></defs>"#);
+                        (index, units)
+                    });
+                    *entry.insert(value)
                 }
-                let d = mathdraw_core::path_cmds_to_svg_d(&cmds);
-                let _ = write!(out, r#"<defs><path id="t{index}" d="{d}"/></defs>"#);
-                Some((index, units))
-            });
-            let Some((id, units)) = *id else { continue };
+            };
+            let Some((id, units)) = glyph else { continue };
             let [x, y] = place.point(item.origin);
             let scale = run.size_pt / f64::from(units);
             let [a, b, c, d] = item.transform.map(|v| v * scale);
@@ -54,6 +64,7 @@ impl Glyphs {
             );
         }
         out.push_str("</g>\n");
+        Ok(())
     }
 }
 
@@ -64,15 +75,13 @@ pub(super) struct Drawing<'a> {
     pub glyphs: &'a mut Glyphs,
     pub panel: usize,
     pub rasters: Vec<&'a mathdraw_core::ProjectedRaster2D>,
-    pub next_raster: usize,
 }
 
-impl Drawing<'_> {
+impl<'a> Drawing<'a> {
     pub fn paint(
         &mut self,
         prefix: &str,
-        items: &[Paint],
-        extra_clip: Option<&str>,
+        items: &'a [Paint],
         precision: &super::precision::Precision,
     ) -> Result<(), RenderError> {
         let mut fills = mesh::Batch::new(self.vp, self.bevel, format!("m{prefix}"), precision);
@@ -112,12 +121,11 @@ impl Drawing<'_> {
                 }
                 Ink::Outline(o) => super::emit_svg_chained_beziers(self.out, &mut paths, &o.paths, &o.stroke, self.vp),
                 Ink::Curve(c) => super::emit_svg_curve(self.out, &mut paths, prefix, self.vp, i, c),
-                Ink::Stamp(s) => emit_stamp(self.out, &format!("{prefix}_{i}"), s, extra_clip, self.vp, self.glyphs),
+                Ink::Stamp(s) => emit_stamp(self.out, &format!("{prefix}_{i}"), s, self.vp, self.glyphs)?,
                 Ink::Group(g) => self.group(&format!("{prefix}_{i}"), g, precision)?,
-                Ink::Polys(ps) => super::emit_svg_wrapped_polys(self.out, ps, ps[0].front_facing, self.vp, self.bevel),
-                Ink::Raster(_) => {
-                    super::emit_svg_wrapped_rasters(self.out, self.panel, &self.rasters, self.next_raster, self.vp);
-                    self.next_raster += 1;
+                Ink::Polys(ps) => super::emit_svg_wrapped_polys(self.out, ps, self.vp, self.bevel),
+                Ink::Raster(image) => {
+                    super::emit_svg_wrapped_raster(self.out, self.panel, &mut self.rasters, image, self.vp)?
                 }
             }
             if p.opacity < 1. {
@@ -148,33 +156,22 @@ impl Drawing<'_> {
     fn group(
         &mut self,
         prefix: &str,
-        group: &PaintGroup,
+        group: &'a PaintGroup,
         precision: &super::precision::Precision,
     ) -> Result<(), RenderError> {
-        let mut extra_clip = None;
-        let parity = format!("ovr_{prefix}");
         if let Some(cmds) = &group.clip {
             let cid = format!("ovc_{prefix}");
             let cd = self.vp.commands(cmds);
             let rule = if group.rule == FillRule::EvenOdd { r#" clip-rule="evenodd""# } else { "" };
             let _ = writeln!(self.out, r#"<clipPath id="{cid}"><path d="{cd}"{rule}/></clipPath>"#);
-            if group.rule != FillRule::EvenOdd && group.items.iter().any(is_raster) {
-                let _ =
-                    writeln!(self.out, r#"<clipPath id="{parity}"><path d="{cd}" clip-rule="evenodd"/></clipPath>"#);
-                extra_clip = Some(parity.as_str());
-            }
             let _ = writeln!(self.out, r#"<g clip-path="url(#{cid})">"#);
         }
-        self.paint(prefix, &group.items, extra_clip, precision)?;
+        self.paint(prefix, &group.items, precision)?;
         if group.clip.is_some() {
             self.out.push_str("</g>\n");
         }
         Ok(())
     }
-}
-
-fn is_raster(p: &Paint) -> bool {
-    matches!(&p.ink, Ink::Stamp(s) if matches!(s.content, StampContent::Raster(_)))
 }
 
 struct Tile {
@@ -272,28 +269,22 @@ fn emit_stamp(
     out: &mut String,
     prefix: &str,
     stamp: &StampedAsset2D,
-    raster_parity_clip: Option<&str>,
     vp: SvgViewport,
     glyphs: &mut Glyphs,
-) {
+) -> Result<(), RenderError> {
     match &stamp.content {
         StampContent::Vector(shapes) => emit_shapes(out, stamp.rect, shapes, vp),
-        StampContent::Text(text) => glyphs.paint(out, stamp.rect, text, vp),
+        StampContent::Text(text) => glyphs.paint(out, stamp.rect, text, vp)?,
         StampContent::Raster(r) => {
             let id = format!("overlay_{prefix}");
-            super::define_image(out, r, &id);
+            super::define_image(out, r, &id)?;
             let [x, y, w, h] = stamp.rect;
             let tx = f64::from(vp.ox) + x;
             let ty = f64::from(vp.page_h - vp.oy) - y - h;
-            if let Some(parity) = raster_parity_clip {
-                let _ = writeln!(out, r##"<g clip-path="url(#{parity})">"##);
-            }
             let _ = writeln!(out, r##"<use href="#{id}" transform="translate({tx} {ty}) scale({w} {h})"/>"##);
-            if raster_parity_clip.is_some() {
-                out.push_str("</g>\n");
-            }
         }
     }
+    Ok(())
 }
 
 fn emit_shapes(out: &mut String, [x, y, w, h]: [f64; 4], shapes: &[mathdraw_core::VectorShape2D], vp: SvgViewport) {

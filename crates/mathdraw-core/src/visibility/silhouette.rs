@@ -988,7 +988,7 @@ mod tests {
     use super::*;
     use crate::mesh::{CylinderSpec, TriMesh3D};
     #[test]
-    fn wavy_saddle() {
+    fn wavy_saddle_keeps_finite_silhouettes_and_rims_across_visibility_changes() {
         let (mut points, mut normals) = (Vec::new(), Vec::new());
         for j in 0..=48 {
             let y: f64 = -1.45 + 2.9 * j as f64 / 48.;
@@ -1015,12 +1015,11 @@ mod tests {
         let vp = (215., 185.);
         let (sv, sh) = extract_smooth_silhouettes_hlr(&mesh, &[&mesh], &cam, vp);
         let (cv, ch) = extract_crease_edges_hlr(&mesh, &[&mesh], &cam, vp);
-        for (i, group) in [sv, sh, cv, ch].iter().enumerate() {
-            for b in group {
-                if (62.0..74.).contains(&b.p0.x) && (77.0..87.).contains(&b.p0.y) {
-                    eprintln!("{i} {:?} -> {:?}", b.p0, b.p3);
-                }
-            }
+        assert!(!sv.is_empty() && !cv.is_empty());
+        assert!(!sh.is_empty() || !ch.is_empty());
+        for b in sv.iter().chain(&sh).chain(&cv).chain(&ch) {
+            assert!([b.p0, b.p1, b.p2, b.p3].into_iter().all(DVec2::is_finite));
+            assert_ne!(b.p0, b.p3);
         }
     }
     #[test]

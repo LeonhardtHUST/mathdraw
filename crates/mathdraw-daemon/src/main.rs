@@ -65,9 +65,7 @@ fn main() {
         return;
     }
     let cli = parse_args().unwrap_or_else(|e| {
-        eprintln!(
-            "{e}\nUsage: mathdraw-daemon [--socket PATH] [--max-cache-mb N] [--max-transform-mb N] [--cas-timeout-ms N] [--cas-adapter /PATH]"
-        );
+        eprintln!("{e}\nUsage: mathdraw-daemon {}", mathdraw_daemon::DAEMON_OPTIONS);
         std::process::exit(2)
     });
     let config = DaemonCacheConfig { max_bytes: cli.max_cache_mb * 1024 * 1024 };

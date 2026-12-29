@@ -12,7 +12,7 @@ import time
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from text_audit.session import CAS_PROTOCOL_VERSION, CORE_RPC_VERSION
+from text_audit.session import CAS_PROTOCOL_VERSION, COLOR, CORE_RPC_VERSION, overlay_layer
 
 
 def run(*cmd, code=0, env=None, cwd=None):
@@ -22,7 +22,30 @@ def run(*cmd, code=0, env=None, cwd=None):
     return result.stdout
 
 
-def installed_rpc(path, symbolic):
+def check_transform_ceiling(request):
+    cmds = [dict(op="MoveTo", x=1., y=1.), dict(op="LineTo", x=90., y=1.),
+            dict(op="LineTo", x=1., y=90.), dict(op="Close")]
+    layer = overlay_layer([dict(fill=COLOR, cmds=cmds)])
+    panel = request("Render2DOverlay", viewport_pt=[100., 100.], layer=layer)["diagram"]
+    op = dict(kind="Rewrite", select=dict(kind="Form", form="Fill"))
+
+    def start(diagram, budget):
+        action = dict(kind="Start", diagram=diagram, operations=[op], budget=budget)
+        return request("TransformBox", action=action)
+
+    ceiling = 1 << 20
+    for budget, expected in [(None, ceiling), (1, 1), (32 << 20, ceiling), ((1 << 64) - 1, ceiling)]:
+        result = start(dict(kind="HCat", items=[panel] * 1500), budget)
+        assert result["status"] == "Err", budget
+        assert result["error"]["code"] == "TRANSFORM_BUDGET_EXCEEDED", result
+        assert f"budget={expected} " in result["error"]["message"], result
+    result = start(panel, 32 << 20)
+    assert result["status"] == "Items" and len(result["items"]) == 1
+    resume = dict(kind="Resume", token=result["token"], step=result["step"], edits=[dict(id=0, edit=dict(kind="Keep"))])
+    assert request("TransformBox", action=resume)["status"] == "Done"
+
+
+def installed_rpc(path, symbolic, check_limit=False):
     import socket
     import struct
     import msgpack
@@ -41,6 +64,8 @@ def installed_rpc(path, symbolic):
             assert request("RequireProtocol", version=CORE_RPC_VERSION - 1)["error"]["code"] == "PROTOCOL_MISMATCH"
             assert request("RequireProtocol", version=CORE_RPC_VERSION)["status"] == "Ok"
             assert request("BeginScope")["status"] == "Ok"
+            if check_limit:
+                check_transform_ceiling(request)
             sphere = dict(center=[0., 0., 0.], radius=1., u_segs=24, v_segs=12)
             mesh = request("RegisterPrimitive", spec={"Sphere": sphere})
             assert mesh["status"] == "Handle", mesh
@@ -91,6 +116,7 @@ def installed_rpc(path, symbolic):
                 assert result["status"] == "CurveBranches" and result["backend"], result
                 assert result["completeness"] in ("exact", "candidates_only")
                 assert result["singularities"] == [[0., 0., 0.]]
+                assert request("IntersectSurfaces", **args) == result
             else:
                 assert result["status"] == "Err", result
                 assert result["error"]["code"] == "SSI_SYMBOLIC_UNAVAILABLE", result
@@ -176,14 +202,22 @@ def check_quickstart(share, root, env):
 
 def check_runtime(cli, share, root):
     socket = root / "old.sock"
-    daemon = subprocess.Popen([cli, "daemon", "--socket", socket])
+    assert "--max-transform-mb N" in run(cli, "--help")
+    run(cli, "daemon", "--socket", socket, "--max-transform-mb", "0", code=2)
+    daemon_env = os.environ.copy()
+    daemon_env.pop("MATHDRAW_PROFILE", None)
+    log_path = root / "daemon.log"
+    with log_path.open("wb") as log:
+        daemon = subprocess.Popen([cli, "daemon", "--socket", socket, "--max-transform-mb", "1"],
+                                  env=daemon_env, stderr=log)
     try:
         for _ in range(100):
             if socket.exists():
                 break
             time.sleep(0.05)
         assert socket.is_socket()
-        installed_rpc(socket, True)
+        installed_rpc(socket, True, check_limit=True)
+        assert "[CAS]" not in log_path.read_text()
         env = dict(os.environ, MATHDRAW_SOCKET=str(socket), NO_COLOR="1",
                    MATHDRAW_CAS_WORKER=str(cli.resolve().with_name("mathdraw-cas-worker")))
         log = run(cli, "--check", "--strict", "--cas-adapter", share / "cas_adapter.py", env=env)
@@ -238,7 +272,11 @@ def check_package(root, folder):
     assert parsed_manifest["core_rpc"] == CORE_RPC_VERSION
     assert parsed_manifest["cas"] == CAS_PROTOCOL_VERSION
     version_out = run(cli, "--version")
-    assert f"Core RPC {CORE_RPC_VERSION}, CAS {CAS_PROTOCOL_VERSION})" in version_out
+    assert version_out.strip() == f"MathDraw {version} (Core RPC {CORE_RPC_VERSION}, CAS {CAS_PROTOCOL_VERSION})"
+    cabal = (share / "haskell/mathdraw.cabal").read_text()
+    cabal_version, = [line.split()[1] for line in cabal.splitlines() if line.startswith("version:")]
+    assert parsed_manifest["haskell"] == cabal_version
+    assert (share / "docs/dev/CORE_AUDIT.md").is_file()
     try:
         for field in ("cas", "core_rpc"):
             tampered = dict(parsed_manifest)
@@ -268,7 +306,8 @@ def check_package(root, folder):
 def main():
     dist = Path(__file__).resolve().parents[2] / "target/dist"
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], check=True, cwd=dist)
-    archive = next(dist.glob("mathdraw-*-linux-x86_64.tar.gz"))
+    files = [dist / line.split(maxsplit=1)[1] for line in (dist / "SHA256SUMS").read_text().splitlines()]
+    archive, = [path for path in files if path.name.endswith("-linux-x86_64.tar.gz")]
     with tempfile.TemporaryDirectory(prefix="md-") as temp:
         root = Path(temp)
         os.chdir(root)

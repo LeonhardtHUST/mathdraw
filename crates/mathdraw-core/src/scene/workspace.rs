@@ -6,6 +6,8 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderError {
     Transform(TransformError),
+    Text(crate::text::TextError),
+    InvalidRaster(String),
     Uv(&'static str),
     VisibilityBudgetExceeded {
         stage: &'static str,
@@ -16,6 +18,12 @@ pub enum RenderError {
         fragments: usize,
     },
     InvalidVisibilityRegion,
+}
+
+impl From<crate::text::TextError> for RenderError {
+    fn from(error: crate::text::TextError) -> Self {
+        Self::Text(error)
+    }
 }
 
 impl From<TransformError> for RenderError {
@@ -34,6 +42,8 @@ impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transform(e) => e.fmt(f),
+            Self::Text(e) => e.fmt(f),
+            Self::InvalidRaster(message) => write!(f, "invalid raster: {message}"),
             Self::Uv(code) => f.write_str(code),
             Self::InvalidVisibilityRegion => f.write_str("could not triangulate a visible surface region"),
             Self::VisibilityBudgetExceeded { stage, used_bytes, requested_bytes, budget_bytes, active_faces, fragments } =>
@@ -59,7 +69,7 @@ impl Workspace {
     }
 
     pub fn remaining(&self) -> usize {
-        self.limit - self.used.get()
+        self.limit.saturating_sub(self.used.get())
     }
 
     fn exhausted(&self, stage: &'static str, requested_bytes: usize) -> RenderError {
@@ -83,7 +93,7 @@ impl Workspace {
         }
         let bytes = additional.checked_mul(size_of::<T>()).ok_or_else(|| self.exhausted(stage, usize::MAX))?;
         let used = self.used.get();
-        if bytes > self.limit - used || v.try_reserve_exact(extra).is_err() {
+        if bytes > self.remaining() || v.try_reserve_exact(extra).is_err() {
             return Err(self.exhausted(stage, bytes));
         }
         self.used.set(used + bytes);
@@ -95,9 +105,12 @@ impl Workspace {
         if to.capacity() == 0 {
             *to = source;
         } else {
-            self.reserve(stage, to, source.len())?;
-            to.append(&mut source);
+            let reservation = self.reserve(stage, to, source.len());
+            if reservation.is_ok() {
+                to.append(&mut source);
+            }
             self.release(source);
+            reservation?;
         }
         Ok(())
     }
@@ -110,7 +123,7 @@ impl Workspace {
 
     pub fn push<T>(&self, stage: &'static str, v: &mut Vec<T>, value: T) -> Result<(), RenderError> {
         if v.len() == v.capacity() {
-            let room = (self.limit - self.used.get()) / size_of::<T>().max(1);
+            let room = self.remaining() / size_of::<T>().max(1);
             self.reserve(stage, v, v.len().min(room).max(1))?;
         }
         v.push(value);
@@ -118,7 +131,12 @@ impl Workspace {
     }
 
     pub fn release<T>(&self, v: Vec<T>) {
-        self.used.set(self.used.get() - v.capacity() * size_of::<T>());
+        let remaining = v
+            .capacity()
+            .checked_mul(size_of::<T>())
+            .and_then(|bytes| self.used.get().checked_sub(bytes))
+            .expect("visibility buffer was not reserved by this workspace");
+        self.used.set(remaining);
     }
 }
 
@@ -143,6 +161,24 @@ mod tests {
         work.release(v);
         assert_eq!(work.used.get(), 0);
         assert_eq!(work.peak.get(), 32);
+    }
+
+    #[test]
+    fn a_failed_append_refunds_the_consumed_source_and_preserves_the_destination() {
+        let work = Workspace::new(16, 1);
+        let mut dst = work.vec("destination", 1).unwrap();
+        let mut src = work.vec("source", 1).unwrap();
+        dst.push(1_u64);
+        src.push(2_u64);
+        assert!(matches!(
+            work.append("merge", &mut dst, src),
+            Err(RenderError::VisibilityBudgetExceeded { used_bytes: 16, requested_bytes: 8, .. })
+        ));
+        assert_eq!(dst, [1]);
+        assert_eq!(work.remaining(), 8);
+        work.push("reuse", &mut dst, 3).unwrap();
+        work.release(dst);
+        assert_eq!(work.remaining(), 16);
     }
 
     #[test]

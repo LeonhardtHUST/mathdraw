@@ -30,10 +30,10 @@ By default the daemon listens on `/tmp/mathdraw-daemon.sock` (to use a custom so
 
 ### Step 3: Create and run a drawing project in Terminal 2
 
-Copy the bundled starter template from your installation directory (e.g., `0.1.0`):
+Copy the bundled starter template from your installation directory (e.g., `0.2.0`):
 
 ```bash
-share="$HOME/.local/share/mathdraw/0.1.0"
+share="$HOME/.local/share/mathdraw/0.2.0"
 cp -R "$share/template" my-drawing
 cp -R "$share/haskell" my-drawing/mathdraw
 cd my-drawing

@@ -249,6 +249,12 @@ impl fmt::Display for MdvaError {
 
 impl std::error::Error for MdvaError {}
 
+impl From<mathdraw_core::RenderError> for MdvaError {
+    fn from(error: mathdraw_core::RenderError) -> Self {
+        Self::InvalidFormat(error.to_string())
+    }
+}
+
 impl From<std::io::Error> for MdvaError {
     fn from(e: std::io::Error) -> Self {
         Self::Io(e)

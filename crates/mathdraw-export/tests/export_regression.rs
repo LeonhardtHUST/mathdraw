@@ -710,6 +710,10 @@ fn hidden_outlines_use_the_same_paint_order_in_pdf_svg_and_animation() {
             .unwrap();
         let glass = sink.ops.iter().position(|op| matches!(op, RecordedOp::PushGroup(0.5))).unwrap();
         assert_eq!(stroke < glass, before);
+        let RecordedOp::PathStroke(_, _, path) = &sink.ops[stroke] else { unreachable!() };
+        use mathdraw_export::display_list::DisplayPathCmd;
+        assert!(path.iter().any(|p| matches!(p, DisplayPathCmd::LineTo(..))));
+        assert!(!path.iter().any(|p| matches!(p, DisplayPathCmd::CubicTo(..))));
     }
 }
 
@@ -738,4 +742,217 @@ fn svg_parameter_grid_preserves_all_segments_and_the_opaque_mesh_uses_its_own_in
     assert_eq!(counts, segments);
     assert!(svg.contains(r#"stroke="currentColor""#));
     assert!(svg.contains(r#"stroke-linejoin="bevel""#));
+}
+
+fn recorded(panel: &RenderedScene2D) -> Vec<mathdraw_export::display_list::RecordedOp> {
+    use mathdraw_export::display_list::{lower_page_to_sink, RecordingSink, ResolvedPage};
+    let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: panel }];
+    let page =
+        ResolvedPage { width_pt: 100., height_pt: 100., background: ColorRgba::new(0., 0., 0., 0.), panels: &panels };
+    let mut sink = RecordingSink::default();
+    lower_page_to_sink(&page, &mut sink).unwrap();
+    sink.ops
+}
+
+fn projected_polys(mixed: bool) -> RenderedScene2D {
+    let mut panel = RenderedScene2D::empty((100., 100.));
+    let mut polys = vec![];
+    if mixed {
+        for (front_facing, x, color) in
+            [(false, 5., ColorRgba::rgb(1., 0., 0.)), (true, 35., ColorRgba::rgb(0., 0., 1.))]
+        {
+            let a = glam::DVec2::new(x, 10.);
+            let contours = vec![vec![a, a + 10. * glam::DVec2::X, a + 10. * glam::DVec2::Y]];
+            polys.push(ProjectedPoly2D { front_facing, color, contours, tris: vec![] });
+        }
+    }
+    let src = Source::new(SourceNode::Wrapped(0), PaintRole::Decal);
+    panel.layers[0].paint.push(Paint::new(src, Ink::Polys(polys.into())));
+    panel
+}
+
+#[test]
+fn svg_paints_every_projected_polygon_including_mixed_sides_and_empty_batches() {
+    for mixed in [true, false] {
+        let panel = projected_polys(mixed);
+        let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+        let svg = write_vector_svg(100., 100., &panels, Default::default()).unwrap();
+        assert_eq!(svg.contains("#ff0000"), mixed);
+        assert_eq!(svg.contains("#0000ff"), mixed);
+        if mixed {
+            assert!(svg.find("#ff0000") < svg.find("#0000ff"));
+        }
+    }
+}
+
+#[test]
+fn display_list_keeps_both_polygon_sides_and_accepts_an_empty_batch() {
+    use mathdraw_export::display_list::RecordedOp;
+    for mixed in [false, true] {
+        let colors: Vec<_> = recorded(&projected_polys(mixed))
+            .into_iter()
+            .filter_map(|op| match op {
+                RecordedOp::PathFill(_, c, _) => Some(c.rgb8()),
+                _ => None,
+            })
+            .collect();
+        let expected = if mixed { vec![[255, 0, 0], [0, 0, 255]] } else { vec![] };
+        assert_eq!(colors, expected);
+    }
+}
+
+fn red_stamp() -> StampedAsset2D {
+    let image = RasterImage2D { width: 1, height: 1, rgba: vec![255, 0, 0, 255], interpolate: true };
+    let asset = Asset2D::Raster { width_pt: 1., height_pt: 1., image };
+    StampedAsset2D::from_asset(&asset, [0., 0., 100., 100.], None)
+}
+
+#[test]
+fn the_overlay_rule_alone_clips_direct_and_nested_raster_stamps() {
+    use mathdraw_export::display_list::{DisplayFillRule, RecordedOp};
+    let square = |a, b| {
+        [
+            PathCmd::MoveTo { x: a, y: a },
+            PathCmd::LineTo { x: b, y: a },
+            PathCmd::LineTo { x: b, y: b },
+            PathCmd::LineTo { x: a, y: b },
+            PathCmd::Close,
+        ]
+    };
+    let clip = [square(10., 90.), square(30., 70.)].concat();
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let parity = usize::from(rule == FillRule::EvenOdd);
+        for nested in [false, true] {
+            let mut panel = RenderedScene2D::empty((100., 100.));
+            let mut nodes = vec![OverlayNode::Stamp(red_stamp())];
+            if nested {
+                nodes = vec![OverlayNode::Group(Overlay2DLayer::from_nodes(nodes))];
+            }
+            panel.push_overlay(Overlay2DLayer { clip_cmds: Some(clip.clone()), clip_rule: rule, nodes, opacity: 1. });
+            let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+            let svg = write_vector_svg(100., 100., &panels, Default::default()).unwrap();
+            assert!(svg.contains("<image "));
+            assert_eq!(svg.matches("clip-rule=\"evenodd\"").count(), parity);
+            let (pdf, _) = write_vector_pdf(100., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap();
+            let ops = page_ops(&pdf);
+            assert!(ops.contains(" Do"));
+            assert_eq!(ops.lines().filter(|l| *l == "W*").count(), parity);
+            let ops = recorded(&panel);
+            assert!(ops.iter().any(|op| matches!(op, RecordedOp::DrawRaster { .. })));
+            assert_eq!(
+                ops.iter().filter(|op| matches!(op, RecordedOp::PushClip(DisplayFillRule::EvenOdd, _))).count(),
+                parity
+            );
+            assert_eq!(ops.iter().filter(|op| matches!(op, RecordedOp::PushClip(..))).count(), 2);
+        }
+    }
+}
+
+fn frame_error(panels: &[ViewportPanel<'_>]) -> String {
+    use mathdraw_export::{display_list::ResolvedPage, ExportPolicy, MdvaSpec, MdvaWriter};
+    let page = ResolvedPage { width_pt: 100., height_pt: 100., background: ColorRgba::rgb(1., 1., 1.), panels };
+    let spec = MdvaSpec { expected_frames: 1, export_policy: ExportPolicy::PreserveAssets, ..Default::default() };
+    let mut writer = MdvaWriter::new(std::io::Cursor::new(Vec::new()), spec).unwrap();
+    writer.push_frame(0, &page).unwrap_err().to_string()
+}
+
+#[test]
+fn invalid_raster_buffers_cannot_leave_dangling_references() {
+    for wrapped in [false, true] {
+        for (rgb, alpha) in [(3, 0), (3, 2), (2, 1), (4, 1)] {
+            let mut panel = RenderedScene2D::empty((100., 100.));
+            let mut stamp = red_stamp();
+            let StampContent::Raster(r) = &mut stamp.content else { panic!() };
+            r.rgb = vec![255; rgb].into();
+            r.alpha = vec![255; alpha].into();
+            if wrapped {
+                let src = Source::new(SourceNode::Wrapped(0), PaintRole::Decal);
+                panel.layers[0].paint.push(Paint::new(src, Ink::Raster(r.as_ref().clone().into())));
+            } else {
+                panel.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::Stamp(stamp)]));
+            }
+            let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+            assert!(matches!(
+                write_vector_svg(100., 100., &panels, Default::default()),
+                Err(RenderError::InvalidRaster(_))
+            ));
+            let err = write_vector_pdf(100., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap_err();
+            assert_eq!(err.0, "INVALID_RASTER");
+            assert!(frame_error(&panels).contains("invalid raster"));
+        }
+    }
+}
+
+fn invalid_glyph_scene() -> RenderedScene2D {
+    use mathdraw_core::text::{shape_text, TextSpec};
+    let spec = TextSpec { font: Default::default(), shaping: Default::default(), size_pt: 12. };
+    let mut run = shape_text(&spec, "AB").unwrap();
+    run.items[1].gid = u16::MAX;
+    let asset = std::sync::Arc::new(run).asset(ColorRgba::rgb(1., 0., 0.));
+    let stamp = StampedAsset2D::from_asset(&asset, [10., 10., 20., 12.], None);
+    let mut panel = RenderedScene2D::empty((100., 100.));
+    panel.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::Stamp(stamp)]));
+    panel
+}
+
+#[test]
+fn invalid_glyph_is_an_export_error_in_svg_and_pdf() {
+    let panel = invalid_glyph_scene();
+    let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+    let err = write_vector_pdf(100., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap_err();
+    assert_eq!(err.0, "INVALID_GLYPH");
+    let err = write_vector_svg(100., 100., &panels, Default::default()).unwrap_err();
+    assert!(err.to_string().contains("INVALID_GLYPH"));
+}
+
+#[test]
+fn invalid_glyph_does_not_panic_while_lowering_a_frame() {
+    use mathdraw_export::display_list::{lower_page_to_sink, RecordingSink, ResolvedPage};
+    let panel = invalid_glyph_scene();
+    let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+    let page =
+        ResolvedPage { width_pt: 100., height_pt: 100., background: ColorRgba::rgb(1., 1., 1.), panels: &panels };
+    let result = lower_page_to_sink(&page, &mut RecordingSink::default());
+    assert!(matches!(result, Err(RenderError::Text(e)) if e.code == "INVALID_GLYPH"));
+    assert!(frame_error(&panels).contains("INVALID_GLYPH"));
+}
+
+#[test]
+fn a_translucent_sheet_only_builds_contours_for_sides_with_grid_ink() {
+    let mut scene = test_sphere_scene();
+    scene.meshes[0].material.transparency = TransparencyMode::PerSheetGroup;
+    scene.meshes[0].material.shading = ShadingMode::Gouraud;
+    for grid in [false, true] {
+        scene.meshes[0].material.mesh_edge =
+            grid.then(|| MeshEdge::ParameterGrid(StrokeStyle::solid(ColorRgba::rgb(0., 0., 0.), 1.)));
+        let panel = scene.render_2d(VP).unwrap();
+        let sheets: Vec<_> = panel
+            .leaves()
+            .filter_map(|p| match &p.ink {
+                Ink::Surface(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert!(!sheets.is_empty());
+        assert_eq!(sheets.iter().any(|s| !s.edges().is_empty()), grid);
+        for s in sheets {
+            assert_eq!(s.contours().is_empty(), s.edges().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_later_invalid_stamp_does_not_replace_an_earlier_pdf_failure() {
+    let mut over_budget = RenderedScene2D::empty((100., 100.));
+    over_budget.layers[0].tuning.visibility_budget = 1;
+    let tri = ProjectedTri2D::from_display(
+        [glam::DVec2::ZERO, glam::DVec2::X, glam::DVec2::Y],
+        [ColorRgba::rgb(1., 0., 0.), ColorRgba::rgb(0., 1., 0.), ColorRgba::rgb(0., 0., 1.)],
+    );
+    over_budget.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![tri])]));
+    let bad_stamp = invalid_glyph_scene();
+    let panels = [&over_budget, &bad_stamp].map(|scene| ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene });
+    let err = write_vector_pdf(100., 100., &panels, mathdraw_export::PdfTextMode::PdfOutlines).unwrap_err();
+    assert_eq!(err.0, "PDF_SHADING");
+    assert!(err.1.contains("budget=1"));
 }

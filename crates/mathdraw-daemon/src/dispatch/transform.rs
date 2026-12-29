@@ -82,7 +82,9 @@ impl Pending {
         let jobs = shared.active_transform_jobs.load(Ordering::Acquire).max(1);
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let empty = ops.is_empty();
-        let mut transform = Transform::new(panels, ops, limit.unwrap_or(shared.transform_bytes), cores / jobs)?;
+        let ceiling = shared.transform_bytes;
+        let limit = limit.map_or(ceiling, |client| client.min(ceiling));
+        let mut transform = Transform::new(panels, ops, limit, cores / jobs)?;
         if !empty {
             transform.budget().charge("transform inputs", bytes.len)?;
         }

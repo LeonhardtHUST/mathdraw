@@ -49,10 +49,11 @@ impl DaemonShared {
 pub(super) fn dispatch_request(
     req: RpcRequest,
     shared: &DaemonShared,
-    scope: &mut crate::scopes::Scope,
+    stack: &mut crate::scopes::PinStack,
     anim: &mut export::AnimOwnership,
 ) -> RpcResponse {
     use RpcRequest::*;
+    let scope = stack.top_mut();
     let pins = &mut scope.pins;
     match req {
         RequireProtocol { version } if version == crate::protocol::CORE_RPC_VERSION => RpcResponse::Ok,
@@ -62,7 +63,14 @@ pub(super) fn dispatch_request(
                 format!("expected MathDraw protocol {}", super::protocol::CORE_RPC_VERSION),
             ),
         },
-        BeginScope | EndScope { .. } => RpcResponse::Ok,
+        BeginScope => {
+            stack.push();
+            RpcResponse::Ok
+        }
+        EndScope { transfer } => match stack.pop(&mut shared.cache.lock().unwrap(), &transfer) {
+            Ok(()) => RpcResponse::Ok,
+            Err(error) => RpcResponse::Err { error },
+        },
 
         // Lock-free concurrent heavy compute paths
         RegisterPolyhedron { vertices, faces } => {
@@ -112,7 +120,7 @@ pub(super) fn dispatch_request(
         | AbortAnim { .. }) => dispatch_export_concurrent(req, shared, anim),
         EndSession => {
             anim.abort_owned(&shared.anims);
-            shared.cache.lock().unwrap().unpin_session(pins);
+            stack.release_all(&mut shared.cache.lock().unwrap());
             RpcResponse::Ok
         }
 

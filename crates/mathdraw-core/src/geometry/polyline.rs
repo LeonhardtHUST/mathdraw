@@ -1,5 +1,15 @@
 use glam::DVec2 as V;
 
+pub(crate) fn dist_sq_point_segment(p: V, a: V, b: V) -> f64 {
+    let ab = b - a;
+    let len_sq = ab.length_squared();
+    if len_sq == 0.0 {
+        return p.distance_squared(a);
+    }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    p.distance_squared(a + ab * t)
+}
+
 fn max_line_error(pts: &[V], p0: V, p1: V) -> (f64, usize) {
     let delta = p1 - p0;
     let denom = delta.length_squared().max(f64::EPSILON);

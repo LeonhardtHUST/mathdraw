@@ -92,27 +92,13 @@ pub(super) fn emit_path_item(content: &mut Content, item: &Path2DItem, ox: f32, 
     content.restore_state();
 }
 
-pub(super) fn emit_stamp(
-    content: &mut Content,
-    stamp: &StampedAsset2D,
-    parent_clip: Option<&[PathCmd]>,
-    ox: f32,
-    oy: f32,
-    ctx: &mut PdfRenderCtx,
-) {
+pub(super) fn emit_stamp(content: &mut Content, stamp: &StampedAsset2D, ox: f32, oy: f32, ctx: &mut PdfRenderCtx) {
     match &stamp.content {
         StampContent::Vector(shapes) => emit_shapes(content, shapes, stamp.rect, ox, oy, ctx),
-        StampContent::Raster(r) => {
-            content.save_state();
-            if let Some(path) = parent_clip {
-                apply_clip(content, path, FillRule::EvenOdd, ox, oy);
-            }
-            super::draw_wrapped_raster_stream(content, r, ox, oy, ctx);
-            content.restore_state();
-        }
+        StampContent::Raster(r) => super::draw_wrapped_raster_stream(content, r, ox, oy, ctx),
         StampContent::Text(text) => {
             if let Err(err) = super::text::draw(content, stamp, text, ox, oy, ctx) {
-                ctx.failure = Some(err);
+                ctx.failure.get_or_insert(err);
             }
         }
     }

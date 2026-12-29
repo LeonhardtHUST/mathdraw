@@ -494,7 +494,11 @@ pub(super) fn draw_wrapped_raster_stream(
     oy: f32,
     ctx: &mut PdfRenderCtx,
 ) {
-    if wr.clip_rings.is_empty() || wr.width == 0 || wr.height == 0 {
+    if let Err(e) = crate::raster::validate(wr) {
+        ctx.failure.get_or_insert_with(|| super::PdfError("INVALID_RASTER", e.to_string()));
+        return;
+    }
+    if wr.clip_rings.is_empty() {
         return;
     }
     let img_name = ctx.register_image(wr.width, wr.height, &wr.rgb, &wr.alpha, wr.interpolate);

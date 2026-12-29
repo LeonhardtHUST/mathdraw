@@ -1,6 +1,6 @@
 cabal-version: 2.4
 name:          mathdraw-lab
-version:       0.1.0.0
+version:       0.2.0.0
 synopsis:      Experimental high-level mathematical drawing library over MathDraw.Core
 license:       GPL-3.0-or-later
 author:        zongpingding
@@ -60,7 +60,7 @@ library
     array >= 0.5,
     bytestring >= 0.10,
     process >= 1.6 && < 1.7,
-    mathdraw >= 0.1.0.0 && < 0.2
+    mathdraw >= 0.2.0.0 && < 0.3
 
 test-suite lab-test
   type:             exitcode-stdio-1.0
@@ -119,4 +119,4 @@ test-suite lab-test
     bytestring >= 0.10,
     process >= 1.6 && < 1.7,
     directory >= 1.3,
-    mathdraw >= 0.1.0.0 && < 0.2
+    mathdraw >= 0.2.0.0 && < 0.3

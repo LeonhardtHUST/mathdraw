@@ -222,6 +222,7 @@ pdfDocPageCount        :: PdfDoc -> Int
 - `assetPath items` uses mathematical coordinates (Y up). `assetSvgPath opts d fill stroke` takes SVG path data (Y down). For a complete SVG file use `assetImport AssetSvg path`. Both path constructors expand the stroke, including caps and miter tips in the tight bounds. Stamp at `assetSizePt` to preserve widths. The stamp origin follows the tight bounds.
 - `AssetFlattenSpec` has a single field, `flattenCurveSteps`. The Haskell encoder `encFlattenSpec` sets a minimum of 2 steps. The same record also goes to `regionFromPath`. See [stroke geometry](#stroke-geometry).
 - `assetPixels` takes a row-major `RGB8` or `RGBA8` `ByteString`. The width and height must be positive. The buffer must match the dimensions at 3 or 4 bytes per pixel and be at most 128 MiB. Use the asset with `Overlay2DLayer` or `wrapOnto`.
+- Each overlay group applies `overlayClipRule` once to all its children, including stamps. With the default `FillNonZero`, nested rings of the same winding remain filled. Select `FillEvenOdd` to make alternate rings holes regardless of winding. A projected 3D decal also retains its own visible footprint.
 - `assetSizePt` and `pdfDocPageCount` are pure O(1) accessors reading metadata cached in the Haskell handle at creation time (zero RPCs).
 
 ### 2.6 Surface UV Wrapping & Unwrapping
@@ -369,7 +370,7 @@ data NodeUpdate = NodeUpdate
 
 `prepareScene` validates and retains the scene and its dependencies. `preparedMeshNodes` returns opaque IDs in input mesh order. Pass a node at most once per request. A supplied transform is an absolute rigid pose in the same column-major format as `nodeTransform`. A supplied material replaces the base material. Unspecified fields come from the prepared scene, so frames can be measured or rendered independently.
 
-Render and export a frame within `withScope ReleaseAll` to reclaim its temporary panel. The same panel can be exported to PDF and SVG in that scope. Memory admission for prepared scenes and frame panels uses the configured daemon cache budget and reports `CACHE_BUDGET_EXCEEDED` if reclamation cannot make enough room. The default is 512 MiB, adjustable with `mathdraw daemon --max-cache-mb N`. See [architecture guide](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output).
+Render and export a frame within `withScope ReleaseAll` to reclaim its temporary panel. The same panel can be exported to PDF and SVG in that scope. Memory admission for prepared scenes and frame panels uses the configured daemon cache budget and reports `CACHE_BUDGET_EXCEEDED` if reclamation cannot make enough room. The default is 512 MiB, adjustable with `mathdraw daemon --max-cache-mb N`. The cache size is an eviction target for raw meshes and assets. Live references can keep them above that target. See [architecture guide](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output).
 
 ### 2D Regularized Regions
 
@@ -550,7 +551,7 @@ data TuningSpec = TuningSpec
   - `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`: silhouette extraction and simplification tolerances (angles in degrees, simplification in `pt`).
   - `tunRasterMaxPx = 420`: maximum dimension in pixels for rasterized helpers; `encTuning` silently clamps values `< 16` up to `16`.
   - `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5`: anti-seam bevel and panel border stroke widths in `pt`.
-  - `tunVisibilityBudget = 536870912` (**bytes**, 512 MiB; wire field `visibility_budget`): per-view visibility workspace limit. `0` grants no workspace. Applies separately to face ordering and coverage computation for PDF, SVG, and `transformBox`. Exhaustion reports `VISIBILITY_BUDGET_EXCEEDED` (or `PDF_SHADING` for PDF shading). In `MathDraw.Plain`, override via `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`.
+  - `tunVisibilityBudget = 536870912` (**bytes**, 512 MiB; wire field `visibility_budget`): per-view visibility workspace limit. `0` grants no workspace. Applies separately to face ordering and coverage computation for PDF, SVG, and `transformBox`. Coverage includes temporary overlap partitions, emitted fragments and their source indices. Exhaustion reports `VISIBILITY_BUDGET_EXCEEDED` (or `PDF_SHADING` for PDF shading). In `MathDraw.Plain`, override via `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`.
 
 
 
