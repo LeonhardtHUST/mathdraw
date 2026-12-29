@@ -1,17 +1,20 @@
 # MathDraw
 
-MathDraw is a pure-vector 3D/2D mathematical graphics engine built on a Rust geometry and visibility kernel with a Haskell2010 frontend. It supports parametric surfaces, analytic automatic differentiation, spatial surface–surface intersection (SSI), 3D solid booleans and plane cuts, exact hidden-line removal (HLR), and surface UV wrapping. Outputs preserve full vector geometry in PDF and SVG (with native subsetted font embedding, transparent bitmaps, and LaTeX/Typst formulas) and export interactive GLB meshes.
+MathDraw is a programmable vector graphics engine for 2D and 3D creation, powered by a Rust geometry and visibility kernel and a Haskell frontend.
+
+From precise mathematical illustrations and scientific visualization to expressive hand-drawn graphics, procedural geometry, and animation, MathDraw offers multiple levels of abstraction without prescribing a particular way to create.
+
+Its native vector pipeline produces publication-quality PDF and SVG, alongside interactive GLB models, compact vector animations (MDVA and HTML), and offline video exports.
 
 [Quickstart](docs/manual/en/QUICKSTART.md) ([中文](docs/manual/zh-CN/QUICKSTART.md)) · [Cookbook](docs/manual/en/COOKBOOK.md) ([中文](docs/manual/zh-CN/COOKBOOK.md)) · [Primitives](docs/manual/en/PRIMITIVES.md) ([中文](docs/manual/zh-CN/PRIMITIVES.md)) · [Plain Format](docs/manual/en/PLAIN.md) ([中文](docs/manual/zh-CN/PLAIN.md)) · [Lab API](lab/API_REFERENCE.md) · [Architecture](docs/dev/ARCHITECTURE.md) · [Symbols](docs/dev/SYMBOLS.md) · [CAS Adapter](docs/dev/CAS_ADAPTER.md) · [Roadmap](docs/dev/ROADMAP.md) · [License](LICENSE)
+
+
+## The primitives are ours. The possibilities are yours.
 
 ```txt
 I just wanted to plot z = xy.
 
 Things escalated.
-```
-
-```txt
-The primitives are ours. The possibilities are yours.
 ```
 
 ## Gallery
@@ -133,6 +136,14 @@ All 20 items below are generated directly by MathDraw: 15 static vector renders 
 
 Rebuild the three SMIL SVG animations directly with `python3 -B scripts/render_showcase.py`.
 
+## One Kernel, Many Ways to Create
+
+MathDraw separates graphical mechanisms from the ways they are expressed. Its core provides composable primitives rather than prescribing a fixed drawing language or a particular workflow.
+
+The four frontend levels offer different balances between control and convenience. They are independent entry points into the same graphical capabilities, not mandatory stages of a learning path.
+
+Use the primitives directly, compose them functionally, build your own domain-specific libraries, or work with a declarative drawing language. No single frontend defines the limits of MathDraw.
+
 ## Four-Tier Frontend Architecture
 
 MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** (not a mandatory dependency chain — for example, `MathDraw.Lab` builds directly on `MathDraw.Core` and `MathDraw.Plain` where appropriate, and you can enter at any level):
@@ -144,12 +155,33 @@ MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** 
 | 3 | **`MathDraw.Lab`** *(`Figure` + Libraries)* | Multi-panel figure layout, publication themes (`FigureTheme`), Euclidean & hyperbolic geometry, declarative constraint solver & Wu prover, and sketching. [Lab API](lab/API_REFERENCE.md) |
 | 4 | **`MathDraw.Lab.Picture`** *(`Picture` + Libraries)* | TikZ-inspired, type-safe declarative EDSL (`picture3d`, `picture2d`, `canvas2d`) with compile-time option checking and one-line style presets. [Lab API](lab/API_REFERENCE.md) |
 
-- **Zero pragmas in user code**: `MathDraw.Core` and `MathDraw.Plain` are pure Haskell2010. User scripts written with `MathDraw.Lab.Picture` also require **zero `LANGUAGE` pragmas** (GHC type-level extensions are confined to the library internals).
+- **Zero pragmas in kernel**: `MathDraw.Core` and `MathDraw.Plain` are pure Haskell2010. User scripts written with `MathDraw.Lab.Picture` also require **zero `LANGUAGE` pragmas** (GHC type-level extensions are confined to the library internals).
 - **`Figure` vs. `Picture`**: Use `Picture` for concise, declarative single-scene 3D/2D diagrams with scoped options and style presets (`penAndWash`, `engraving`, `sketchOnly`, `handDrawn`); drop down to `Figure` + Lab libraries when composing multi-panel grids, custom algorithmic constructions, or algebraic geometry proofs.
 
 ## Minimal Examples
 
+### The `z=xy` example
+
+Save as `saddle_xy.hs`:
+
+```haskell
+import MathDraw.Lab.Picture
+
+figure :: Figure
+figure = picture3d [view 60 30] $ do
+  surface [domain2 (-2, 2) (-2, 2), fill teal]
+    (\x y -> x * y)
+```
+
+```bash
+lab/scripts/mathdraw-lab saddle_xy.hs -o saddle_xy.pdf
+```
+
+![](assets/mwe/saddle_xy.webp)
+
 ### Declarative 3D with `MathDraw.Lab.Picture` (Level 4)
+
+Save as `saddle.hs`:
 
 ```haskell
 module Main (main) where
@@ -169,7 +201,15 @@ main :: IO ()
 main = runFigure "saddle.pdf" Nothing scene
 ```
 
+```bash
+cabal --project-file=lab/cabal.project exec -- runghc -package mathdraw-lab saddle.hs
+```
+
+![](assets/mwe/saddle.webp)
+
 ### Functional Composition with `MathDraw.Plain` (Level 2)
+
+Save as `sphere.hs`:
 
 ```haskell
 module Main (main) where
@@ -191,11 +231,35 @@ main :: IO ()
 main = runMathDrawDefault example >>= either (die . show) pure
 ```
 
+```bash
+cabal exec -- runghc -package mathdraw sphere.hs
+```
+
+![](assets/mwe/sphere.webp)
+
 ## Key Capabilities
 
 - **Post-projection selection & rewriting (`transformBox`)**: Select projected ink by layout placement, input node, role, or pen, and compose line extraction, simplification, banding, and brush rewrites with `<>` inside a bounded workspace transaction. See [Primitives](docs/manual/en/PRIMITIVES.md) and [Architecture](docs/dev/ARCHITECTURE.md#post-projection-transforms).
 - **Native text & glyph geometry**: Output subsetted-font PDFs without TeX, reuse shaped metrics and outlines for curved text or 3D extrusion, and mix LTR/RTL/CJK scripts via Rustybuzz. See [Primitives](docs/manual/en/PRIMITIVES.md) and [Text Studies](lab/evidence/text-studies.md).
 - **Unified SVG & PDF visibility**: Both exporters share the same exact coverage calculation and visibility workspace budget (`visibility_budget`, default 512 MiB). PDF Type 4 gradients batch by visible bounds; SVG cancels shared equal-colour edges and reuses glyph outlines. See [PDF Type 4](docs/dev/PDF_TYPE4.md) and [SVG](docs/dev/SVG.md).
+- **Interactive 3D export (GLB)**: Export 3D scenes as portable glTF binary assets, preserving mesh geometry, vertex colours, materials, and spatial transformations for interactive inspection and integration with external 3D tools.
+- **Pure-vector animation (MDVA & HTML)**: Export high-frame-count animations as compact MDVA files or standalone interactive HTML documents. Reusable prepared scenes, shared vector resources, and compressed frame data enable efficient animation playback while preserving resolution-independent graphics.
+- **Multi-format animation output**: Export animations as native SMIL SVG, MDVA, standalone HTML, or offline-rendered MP4, covering vector-native presentation, browser-based playback, and conventional video workflows.
+- **Versatile graphics capabilities**: Powered by a Rust geometry and visibility kernel with a Haskell frontend, MathDraw supports parametric and implicit surfaces, analytic automatic differentiation, surface–surface intersection (SSI), 3D solid booleans, plane cuts, exact hidden-line removal (HLR), and surface UV wrapping. Its native vector pipeline combines geometric precision with expressive rendering, including Gouraud shading, transparency, and post-projection graphics transformations.
+
+## Output Formats
+
+MathDraw supports multiple output formats for different publication, presentation, and visualization workflows.
+
+| Format | Representation | Typical use |
+| --- | --- | --- |
+| PDF | Native vector graphics | Papers, textbooks, and print publication |
+| SVG | Scalable vector graphics | Web graphics and vector editing |
+| GLB | Interactive 3D geometry | Model inspection and external 3D workflows |
+| MDVA | Compact vector animation | High-frame-count vector sequences |
+| HTML | Standalone interactive animation | Browser-based playback and presentation |
+| SMIL SVG | Self-contained vector animation | Lightweight animated illustrations |
+| MP4 | Raster video | Conventional video playback and distribution |
 
 ## Installation & Quick Start
 
@@ -221,6 +285,23 @@ python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 
 For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and verify your environment with `mathdraw --check` (add `--strict` to also check LaTeX/Typst).
 
+## CLI & Shipped Binaries
+
+Prebuilt releases install three binaries under `<prefix>/libexec/mathdraw/<version>/` and expose the unified `mathdraw` CLI at `<prefix>/bin/mathdraw`:
+
+- **`mathdraw`** — main CLI entrypoint (the only binary users normally invoke).
+- **`mathdraw-daemon`** — rendering and geometry daemon (launched by `mathdraw daemon`, or callable directly).
+- **`mathdraw-cas-worker`** — isolated Giac symbolic worker (lazily spawned by the daemon on the first symbolic request).
+
+Common `mathdraw` commands:
+
+```sh
+mathdraw --version                                          # Print binary, Core RPC, and CAS protocol versions
+mathdraw --check [--strict]                                 # Verify daemon, Giac, and optional LaTeX/Typst (--strict fails on missing tools)
+mathdraw daemon [--socket PATH] [--max-cache-mb 512]        # Start the geometry & rendering daemon (default socket: /tmp/mathdraw-daemon.sock)
+mathdraw wrap-html anim.mdva anim.html [--title "My Anim"]  # Bundle an MDVA vector animation into a standalone offline HTML player
+```
+
 ## Repository Layout
 
 | Directory | Contents |
@@ -240,6 +321,6 @@ MathDraw is licensed under the **GNU General Public License v3.0 or later ([GPL-
 
 ## Acknowledgments
 
-- **VTK Gallery**: Some examples are inspired from [vtk-gallery](https://vtk.org/vtk-in-action/#image-gallery).
+- **VTK Gallery**: The [VTK Image Gallery](https://vtk.org/vtk-in-action/#image-gallery) served as a source of visual inspiration for several MathDraw examples.
 - **Luadraw**: Many 3D geometry and surface examples are inspired by Patrick Fradin's [luadraw](https://github.com/pfradin/luadraw) manual.
 - **Core Rust dependencies**: [Manifold](https://github.com/elalish/manifold) / [manifold-rust](https://github.com/larsbrubaker/manifold-rust) (3D booleans), [iOverlay](https://github.com/iShape-Rust/iOverlay) & [earcutr](https://github.com/frewsxcv/earcutr) (2D boolean/clipping & triangulation), [Parry](https://github.com/dimforge/parry) (spatial queries & HLR), [pdf-writer](https://github.com/typst/pdf-writer), [Rustybuzz](https://github.com/harfbuzz/rustybuzz), [subsetter](https://github.com/typst/subsetter), `ttf-parser`, `kurbo`, and Liberation Sans.
