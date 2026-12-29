@@ -59,6 +59,7 @@ impl crate::Asset2D {
                 topo.push(part.topology_id(vi) + next_topo);
             }
             next_topo += part_tcount;
+            let part = part.into_geometry();
             mesh.vertices.extend(part.vertices);
             mesh.indices.extend(part.indices.into_iter().map(|f| f.map(|i| i + base)));
         }

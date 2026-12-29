@@ -134,7 +134,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 ### 投影后的选择与变换
 
-`transformBox` 可按布局位置、输入节点、图元用途及显隐笔选择绘制内容。用 `<>` 按顺序组合线稿提取、路径简化、分带和局部改写。手绘笔法由 Lab 提供。静态 SVG 用 `shipoutSvg path defaultSvgSpec box`，动画帧可选 `animationSvgSpec`。[原语与预算](docs/PRIMITIVES.zh-CN.md) · [六组应用与核对方法](docs/mathdraw-transform-box-refactor-plan.md)
+`transformBox` 可按布局位置、输入节点、图元用途及显隐笔选择绘制内容。用 `<>` 按顺序组合线稿提取、路径简化、分带和局部改写。手绘笔法由 Lab 提供。静态 SVG 用 `shipoutSvg path defaultSvgSpec box`，动画帧可选 `animationSvgSpec`。[原语与预算](docs/PRIMITIVES.zh-CN.md) · [六组应用与核对方法](docs/ARCHITECTURE.md#投影变换六例)
 
 ## 文字与字形几何
 
@@ -169,13 +169,13 @@ cargo build --release --workspace --locked
 cabal run --offline exe:quickstart-2d-demo
 ```
 
-下列命令生成七组示例的带书签合册 `review/mathdraw_demos.pdf`，包括全尺寸压力图和动画样例关键帧。当前合册共 146 页，42,578,348 字节。第 117 页为手绘流形与映射箭头，第 118 至 123 页为已审阅的[六个投影变换示例](docs/mathdraw-transform-box-refactor-plan.md)。逐页来源见 `review/mathdraw_demos.index.tsv`。
+下列命令生成七组示例的带书签合册 `review/mathdraw_demos.pdf`，包括全尺寸压力图和动画样例关键帧。当前合册共 146 页，42,641,273 字节。第 117 页展示[区域排线、连写文字、高斯积分手绘和流形映射](lab/demos/SketchShowcase.hs)，第 118 至 123 页为已审阅的[六个投影变换示例](docs/ARCHITECTURE.md#投影变换六例)。逐页来源见 `review/mathdraw_demos.index.tsv`。
 
 ```sh
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
-全尺寸压力图 `09-gouraud-800-2048` 需要比默认值更大的面板缓存。本次单独以 `--max-cache-mb 640` 生成该页。[资源与复验记录](docs/ARCHITECTURE.md#回归与性能记录)
+全尺寸压力图 `09-gouraud-800-2048` 位于第 63 页。原网格与着色结果共享几何，连同面板计入缓存约 331.85 MiB，默认 512 MiB 即可完成。[资源与复验记录](docs/ARCHITECTURE.md#回归与性能记录)
 
 Type 4 导出按可见范围合批，完整保留轮廓、孔洞和透明画序。发布版同目录的 119 页从 49,834,432 字节缩到 30,101,108 字节（−39.60%）。[Type 4 导出与复验](docs/PDF_TYPE4.md) · [性能与审阅记录](docs/ARCHITECTURE.md#性能基线)
 

@@ -16,7 +16,9 @@ import qualified MathDraw.Lab.Internal.Grid as G
 import qualified MathDraw.Lab.Internal.Plot2D as P
 import MathDraw.Lab.Internal.Workers (runWorkers)
 import System.Directory (getTemporaryDirectory, removeFile)
+import System.Environment (lookupEnv)
 import System.IO (openBinaryTempFile, hClose)
+import System.Process (readProcess)
 import System.Timeout (timeout)
 
 type Check = (String, IO Bool)
@@ -505,7 +507,13 @@ sketchChecks =
       anyPair _ _ = True
       hasGroup (C.OverlayGroup _) = True
       hasGroup _ = False
-  in [ check "sketchPathItem is bitwise deterministic per seed and varies across seeds"
+      neutral = (sketchGlyph 7) {skGlyphJitter=0,skRoughness=0,skGlyphMode=GlyphOutlineOnly}
+      contours = [[C.MoveTo (0,y),C.LineTo (6,2),C.LineTo (8,5),C.ClosePath] | y <- [0,4]]
+      tips cs = [pt | C.MoveTo pt <- cs]
+      unchanged = [tips (C.pathCmds it) | C.OverlayPath it <- sketchGlyphOutlines neutral (0,0) 20 inkBlack contours]
+  in [ check "disabling jitter and roughness preserves glyph origins at different descents"
+         (unchanged == map tips contours)
+     , check "sketchPathItem is bitwise deterministic per seed and varies across seeds"
          (sketchPathItem st1 1 rectItem == sketchPathItem st1 1 rectItem
           && sketchPathItem st1 1 rectItem /= sketchPathItem st2 1 rectItem)
      , check "sketchSegment with zero roughness preserves exact endpoints"
@@ -533,6 +541,142 @@ sketchChecks =
          (any hasGroup (C.overlayNodes ovSk))
      ]
 
+-- Each row is rendered in a single overlay. No outline may hide a bad clip.
+regionProbe :: C.Draw (C.Box2D,Bool)
+regionProbe = do
+  let rectangle a b c d = C.regionFromPath C.FillNonZero (C.AssetFlattenSpec 12)
+        [C.MoveTo (a,b),C.LineTo (c,b),C.LineTo (c,d),C.LineTo (a,d),C.ClosePath]
+      pen = (sketchExcalidraw 35) {skHachureAngle=0,skHachureGap=4,skHachureWidth=5,
+                                  skRoughness=0.8,skBowing=1.5}
+      draw kind = sketchRegion (pen {skFillStyle=kind}) 8 (Just inkBlack) Nothing
+      example (x,op) = do
+        lhs <- rectangle (x+5) 80 (x+31) 120
+        rhs <- rectangle (x+19) 80 (x+45) 120
+        C.regionBool op lhs rhs >>= draw SketchFillZigZag
+  row <- mapM example (zip [0,54,108,162] [C.RegionUnion,C.RegionIntersect,C.RegionDifference,C.RegionXor])
+  outer <- rectangle 6 6 94 66
+  hole <- rectangle 18 18 82 54
+  island <- rectangle 34 28 66 44
+  rim <- C.regionBool C.RegionDifference outer hole
+  nested <- C.regionBool C.RegionUnion rim island >>= draw SketchFillCrossHatch
+  left <- rectangle 106 8 138 60
+  right <- rectangle 174 8 206 60
+  bridge <- rectangle 130 33 182 35
+  lobes <- C.regionBool C.RegionUnion left right
+  connected <- C.regionBool C.RegionUnion lobes bridge
+  narrow <- draw SketchFillHachure connected
+  empty <- C.regionBool C.RegionXor outer outer >>= draw SketchFillHachure
+  unpainted <- sketchRegion pen 3 Nothing Nothing connected
+  let nodes = concat row ++ nested ++ narrow
+      clipped (C.OverlayGroup (C.Overlay2DLayer (Just clip) C.FillEvenOdd 1 [C.OverlayPath hatch])) =
+        not (null clip) && not (null (C.pathCmds hatch)) && C.pathStroke hatch == Just (strokeOf inkBlack 5)
+      clipped _ = False
+  panel <- C.renderOverlay (C.Viewport 220 128) (C.Overlay2DLayer Nothing C.FillNonZero 1 nodes)
+  pure (panel, length nodes == 6 && all clipped nodes && null empty && null unpainted)
+
+regionOutput :: FilePath -> IO Bool
+regionOutput socket = do
+  out <- lookupEnv "MATHDRAW_LAB_ARTIFACTS"
+  result <- C.runMathDraw socket $ C.withScope C.ReleaseAll $ do
+    (panel,ok) <- regionProbe
+    case out of
+      Nothing -> pure ()
+      Just dir -> do
+        let path ext = dir ++ "/regions." ++ ext
+        _ <- C.shipoutPdf (path "pdf") (C.PdfSpec C.PdfPreferEmbedded Nothing) panel
+        C.shipoutSvg (path "svg") C.defaultSvgSpec panel
+    pure ok
+  either (fail . show) pure result
+
+-- Use the installed face index as well as the file for CJK collections.
+fixtureFont :: String -> IO C.FontSpec
+fixtureFont family = do
+  match <- readProcess "fc-match" ["-f","%{file}\n%{index}",family ++ ":style=Bold"] ""
+  case lines match of
+    [path,idx] -> pure (C.FontSpec (C.FontFile path) (read idx) [])
+    _ -> fail ("Missing font for " ++ family)
+
+neutralPen :: SketchStyle
+neutralPen = (sketchGlyph 28) {skGlyphMode=GlyphOutlineOnly,skGlyphJitter=0,skRoughness=0}
+
+shapedText :: FilePath -> IO Bool
+shapedText socket = do
+  cjk <- fixtureFont "Noto Sans CJK SC"
+  hebr <- fixtureFont "Noto Sans Hebrew"
+  let spec face script dir = C.TextSpec face (C.ShapingSpec [] Nothing (Just script) (Just dir)) 20
+      latin = spec (C.FontSpec C.BundledFont 0 []) "Latn" C.LeftToRight
+      checkGlyphs (ts,msg) = do
+        run <- C.shapeText ts msg
+        paths <- C.glyphRunOutlines run
+        (metrics,nodes) <- sketchText neutralPen PerGlyph ts (0,0) inkBlack msg
+        let actual = [C.pathCmds it | C.OverlayPath it <- nodes]
+        pure (not (null actual) && actual == filter (not . null) paths && metrics == C.glyphRunMetrics run)
+  result <- C.runMathDraw socket $ do
+    glyphs <- mapM checkGlyphs [(latin,"  gyp "), (spec cjk "Hans" C.LeftToRight,"手绘数学"),
+                               (spec hebr "Hebr" C.RightToLeft,"מתמטיקה")]
+    blank <- sketchText neutralPen JoinedRun latin (12,14) inkBlack "   "
+    let (metrics,nodes) = blank
+    pure (and glyphs && null nodes && C.inkBounds metrics == Nothing && fst (C.textAdvancePt metrics) > 0)
+  either (fail . show) pure result
+
+joinedArabic :: FilePath -> IO Bool
+joinedArabic socket = do
+  face <- fixtureFont "Noto Naskh Arabic"
+  let spec script = C.TextSpec face (C.ShapingSpec [] (Just "ar") script (Just C.RightToLeft)) 20.5
+      phrase = "الرياضيات والهندسة"
+      arabic = spec (Just "Arab")
+      pen = (sketchTitleHatch 72) {skStrokePasses=1,skHachureGap=1.5}
+      draw st ts = sketchText st JoinedRun ts (10,30) inkBlack
+      checkRun msg = do
+        run <- C.shapeText arabic msg
+        let metrics = C.glyphRunMetrics run
+            (l,b,_,t) = maybe (0,0,0,0) id (C.inkBounds metrics)
+        asset <- C.assetGlyphRun inkBlack run
+        parts <- C.regionFromAsset (t-b) asset >>= C.regionComponents
+        let rings = concatMap (\r -> C.profileOuter r : C.profileHoles r) parts
+            positions = [(10+(l+x),30+(b+y)) | ring <- rings, (x,y) <- ring]
+        shaped <- draw neutralPen arabic msg
+        auto <- draw neutralPen (spec Nothing) msg
+        let neutral = case snd shaped of
+              [C.OverlayPath it] -> C.pathFillRule it == C.FillEvenOdd
+                && [q | c <- C.pathCmds it, q <- endpoints c] == positions
+                && length (filter (== C.ClosePath) (C.pathCmds it)) == length rings
+              _ -> False
+        pure (neutral && auto == shaped && fst shaped == metrics && not (null parts)
+              && not (null (concatMap C.profileHoles parts)))
+      endpoints (C.MoveTo p) = [p]
+      endpoints (C.LineTo p) = [p]
+      endpoints _ = []
+  result <- C.runMathDraw socket $ do
+    runs <- mapM checkRun [phrase,unwords (replicate 8 phrase),"  السَّلَامُ  "]
+    (_,nodes) <- draw pen arabic phrase
+    let clipsMatch = case nodes of
+          [C.OverlayGroup layer,C.OverlayPath outline] ->
+            C.overlayClip layer == Just (C.pathCmds outline) && C.overlayClipRule layer == C.FillEvenOdd
+              && not (null (C.overlayNodes layer))
+          _ -> False
+    pure (and runs && clipsMatch)
+  either (fail . show) pure result
+
+formulaInk :: FilePath -> IO Bool
+formulaInk socket = do
+  let ts = C.TextSpec (C.FontSpec C.BundledFont 0 []) (C.ShapingSpec [] Nothing Nothing Nothing) 18
+      bar = C.Path2DItem [C.MoveTo (3,4),C.LineTo (24,4)] Nothing C.FillNonZero (Just (strokeOf inkBlack 1))
+  result <- C.runMathDraw socket $ do
+    run <- C.shapeText ts "0"
+    asset <- C.assetGlyphRun inkBlack run
+    let stamp = C.StampedAsset2D 2 5 16 12 asset (Just steelBlue)
+        formula = Formula (InkOnly 30 30) [FormulaGlyphs (0,18) inkBlack run,FormulaPath bar,FormulaStamp stamp]
+    nodes <- sketchFormula neutralPen (8,6) 18 formula
+    pure $ case nodes of
+      [C.OverlayPath glyph,C.OverlayPath line,C.OverlayPath ink] ->
+        not (null (C.pathCmds glyph)) && C.pathStroke line == C.pathStroke bar
+          && C.pathCmds line == [C.MoveTo (11,10),C.LineTo (32,10)]
+          && length (filter (== C.ClosePath) (C.pathCmds ink)) == 2
+          && fmap C.strokeColor (C.pathStroke ink) == Just steelBlue
+      _ -> False
+  either (fail . show) pure result
+
 pureRegressions :: IO ()
 pureRegressions = runChecks $ concat [geometryChecks, proofChecks, scalarChecks, domainChecks, fieldChecks, plotChecks,
   diffusionChecks, intersectionChecks, manifoldChecks, sketchChecks,
@@ -548,6 +692,10 @@ runRegressions socket = do
             , ioCheck "clipped automatic labels produce visible geometry" nestedLabel
             , ioCheck "sketchEuclid keeps the solid mapArrow head while hatching ordinary triangles" arrowMarker
             , ioCheck "invalid even-odd children produce a diagnostic" invalidBoundary
+            , ioCheck "Boolean hatching clips wide strokes through holes and a narrow bridge" (regionOutput socket)
+            , ioCheck "per-glyph placement preserves Latin CJK Hebrew and whitespace advance" (shapedText socket)
+            , ioCheck "joined Arabic preserves counters marks and positions under script inference and repetition" (joinedArabic socket)
+            , ioCheck "formula glyphs stroked rules and scaled stamps retain their layout and ink" (formulaInk socket)
             ]
   where
     drawing = renderEuclid . euclidScene (ptFigure themeTextbook) (-1,1,-1,1) (C.Viewport 200 200)

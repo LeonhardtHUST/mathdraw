@@ -6,7 +6,7 @@ use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::topology::TopologyMap;
-use crate::mesh::{MeshVertex, TriMesh3D};
+use crate::mesh::{MeshGeometry, MeshVertex, TriMesh3D};
 
 /// Options controlling external 3D mesh import (.obj / .stl).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -92,16 +92,10 @@ fn compute_crease_normals(
         indices.push([base, base + 1, base + 2]);
     }
 
-    TriMesh3D {
-        grid_edges: None,
-        vertices,
-        indices,
-        vertex_colors: None,
-        surfaces: Vec::new(),
-        face_sources: None,
-        topology: TopologyMap::Indexed(topo_ids),
-        edges: None,
-    }
+    TriMesh3D::from_parts(
+        MeshGeometry { vertices, indices, topology: TopologyMap::Indexed(topo_ids), ..Default::default() },
+        None,
+    )
 }
 
 fn normalize_mesh_unit(mesh: &mut TriMesh3D) {
@@ -178,16 +172,10 @@ fn finish_obj_mesh(
         .zip(out_uv)
         .map(|((pos, normal), uv)| MeshVertex { pos, normal, uv })
         .collect();
-    TriMesh3D {
-        grid_edges: None,
-        vertices,
-        indices: tris,
-        vertex_colors: None,
-        surfaces: Vec::new(),
-        face_sources: None,
-        topology: TopologyMap::Indexed(out_topo),
-        edges: None,
-    }
+    TriMesh3D::from_parts(
+        MeshGeometry { vertices, indices: tris, topology: TopologyMap::Indexed(out_topo), ..Default::default() },
+        None,
+    )
 }
 
 pub fn parse_obj_bytes(bytes: &[u8], opts: MeshImportSpec) -> Result<TriMesh3D, String> {

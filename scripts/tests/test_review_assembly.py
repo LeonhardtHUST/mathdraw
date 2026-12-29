@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from assemble_review import merge
+from render_stress import profile_metrics
 from lib.animations import check_mug_sizes, selected
 from lib.review_pdf import ReviewDocument
 from lib.review_sources import GROUPS, _build_source_maps, bookmark_title, entries
@@ -59,6 +60,18 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(sorted(name for name, module in lab.items() if module == "lab.BoxTransformShowcase.hs"),
                          [f"29{i}_box_transform_{s}.pdf" for i, s in zip("abcdef", (
                              "lines", "rdo", "wash", "sketch", "hatch", "animation"))])
+
+    def test_stress_cache_uses_one_peak_snapshot_and_sums_request_costs(self):
+        metrics = profile_metrics("""profile entries=1 own_bytes=60 shared_bytes=10 root_pins=1 local_pins=0
+profile request_bytes=37 dispatch_us=17
+profile entries=3 own_bytes=40 shared_bytes=80 root_pins=2 local_pins=1
+profile request_bytes=59 dispatch_us=8
+profile entries=3 own_bytes=40 shared_bytes=80 root_pins=2 local_pins=1
+profile entries=1 own_bytes=5 shared_bytes=90 root_pins=0 local_pins=0""")
+        self.assertEqual((metrics["own_bytes"], metrics["shared_bytes"]), (40, 80))
+        self.assertEqual(metrics["cache_peak_bytes"], 120)
+        self.assertEqual((metrics["entries"], metrics["root_pins"], metrics["local_pins"]), (3, 2, 1))
+        self.assertEqual((metrics["request_bytes"], metrics["dispatch_us"]), (96, 25))
 
     def test_stress_bookmarks_follow_registered_panels(self):
         maps = _build_source_maps()

@@ -1,6 +1,5 @@
-use crate::geometry::mesh::{MeshVertex, TriMesh3D};
+use crate::geometry::mesh::{MeshGeometry, MeshVertex, TriMesh3D};
 use crate::geometry::tolerance::WorldTolerance;
-use crate::geometry::topology::TopologyMap;
 use crate::primitives::expr::{NumericFunction, NumericWorkspace, ScalarFunction};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -367,16 +366,7 @@ fn assemble_mesh_from_tris(
         }
     }
     patch_zero_normals(&mut vertices, &indices);
-    Ok(TriMesh3D {
-        vertices,
-        indices,
-        edges: None,
-        grid_edges: None,
-        topology: TopologyMap::Identity,
-        surfaces: Vec::new(),
-        face_sources: None,
-        vertex_colors: None,
-    })
+    Ok(TriMesh3D::from_parts(MeshGeometry { vertices, indices, ..Default::default() }, None))
 }
 
 fn decode_index(spec: Field3Spec, idx: usize) -> (usize, usize, usize) {

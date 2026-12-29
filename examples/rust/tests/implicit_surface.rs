@@ -128,7 +128,7 @@ fn sphere_error_decreases_and_closed_surfaces_share_crossings() {
         previous = error;
         assert!(is_watertight_mesh(&mesh));
         assert!(mesh.vertices.iter().all(|v| v.normal.dot(v.pos) > 0.));
-        for face in mesh.indices {
+        for &face in &mesh.indices {
             let [x, y, z] = face.map(|i| mesh.vertices[i].pos);
             assert!((y - x).cross(z - x).dot(x) > 0.);
         }
@@ -216,7 +216,7 @@ fn compare_unambiguous_cube_cases() {
         );
         assert!(is_watertight_mesh(&mesh));
         assert!(error < 4. / (n * n) as f64);
-        for face in mesh.indices {
+        for &face in &mesh.indices {
             let [a, b, c] = face.map(|j| mesh.vertices[j].pos);
             assert!((b - a).cross(c - a).dot(a) > 0.);
         }

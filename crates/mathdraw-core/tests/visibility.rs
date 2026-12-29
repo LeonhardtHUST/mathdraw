@@ -648,7 +648,7 @@ fn grid_provenance_survives_reflection_and_excludes_caps() {
         v_segs: 2,
         capped: true,
     });
-    let masks = cyl.grid_edges.unwrap();
+    let masks = cyl.grid_edges.as_ref().unwrap();
     assert_eq!(masks.len(), cyl.indices.len());
     assert!(masks.iter().rev().take(48).all(|&mask| mask == 0));
 }

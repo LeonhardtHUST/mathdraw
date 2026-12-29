@@ -6,7 +6,7 @@ Experimental high-level Haskell library and CLI built strictly on top of `MathDr
 
 - GHC and the dependencies listed in [mathdraw-lab.cabal](mathdraw-lab.cabal) and [mathdraw.cabal](../haskell/mathdraw.cabal). Both `cabal` and GHC's bundled Cabal library use these manifests. When running without the `cabal` executable, make dependencies available to GHC via its package databases or `GHC_PACKAGE_PATH`. The CLI registers the two local libraries in `lab/.ghc-pkg-db/`.
 - Built `mathdraw-daemon` binary (`target/release/mathdraw-daemon`, or `MATHDRAW_DAEMON` env var, or `mathdraw daemon` on `PATH`)
-- Python 3.10+ (`pdfinfo` / `pdftoppm` for verification scripts)
+- Python 3.10+ and `pdfinfo`. The text checks use `fc-match` with Noto Naskh Arabic, Noto Sans Hebrew and Noto Sans CJK SC. The full pixel checks use Pillow, `pdftoppm` and `rsvg-convert`. The formula example uses LaTeX and `dvisvgm`.
 
 ## Quickstart
 
@@ -42,6 +42,16 @@ Useful watch options:
 - `--opt-level 0|1` — GHC optimization level (`-O0` for fast 2D edit loops; `-O1` for dense 3D scenes)
 - `--on-render /path/to/hook` — invoked once per successful publish without shell expansion
 - `ghcid` remains supported as an external watcher driving single-shot `mathdraw-lab`.
+
+## Hatching regions and sketching text
+
+[SketchShowcase](demos/SketchShowcase.hs) puts the four Boolean operations beside a multilingual lettering sheet. The final row shows the same Gaussian integral as a LaTeX original and a hand-drawn vector outline.
+
+```sh
+python3 -B lab/scripts/mathdraw-lab lab/demos/SketchShowcase.hs -o review/lab/28_sketch_showcase.pdf --both
+```
+
+`sketchRegion` clips the full hatch strokes, including the tip of each pen. An optional outline is drawn separately. `sketchText` returns the original shaping metrics alongside the drawing. Select `JoinedRun` for connected lettering, or `PerGlyph` for independent glyph positions and angles. `sketchFormula` applies one deformation to all parts of a formula. See the [API and examples](API_REFERENCE.md#区域和文字).
 
 ## Drawing on a projected scene
 

@@ -6,6 +6,7 @@ module SketchShowcase
 import qualified MathDraw.Core as C
 import BoxTransformShowcase (torusView, knotView, penWash)
 import MathDraw.Lab
+import qualified MathDraw.Lab.Formula as F
 import System.Directory (doesFileExist)
 import System.IO.Unsafe (unsafePerformIO)
 
@@ -177,7 +178,7 @@ wrapCard w accent title sub foot body =
 -- ============================================================================
 
 panelPrimitives :: Figure
-panelPrimitives = do
+panelPrimitives = C.withScope (C.TransferToParent C.boxResources) $ do
   let bg      = rgb 0.11 0.12 0.14
       slateF  = rgb 0.22 0.28 0.27
       mintH   = rgb 0.42 0.78 0.68
@@ -189,8 +190,8 @@ panelPrimitives = do
       divCol  = rgb 0.30 0.33 0.38
       mkOrig cmds = C.Path2DItem cmds (Just slateF) C.FillNonZero (Just (strokeOf chalk 1.25))
       mkSk cmds col = C.Path2DItem cmds (Just col) C.FillNonZero (Just (strokeOf chalk 1.35))
-      yTop = 148.0
-      yBot = 36.0
+      yTop = 218.0
+      yBot = 106.0
       sRectTop = rectCmds 20.0 yTop 74.0 54.0
       sCirTop  = circleCmds (146.0, yTop + 27.0) 29.0 48
       sTriTop  = polyCmds [(202.0, yTop), (268.0, yTop), (235.0, yTop + 54.0)]
@@ -204,40 +205,61 @@ panelPrimitives = do
       stZig   = (sketchExcalidraw 23) { skFillStyle = SketchFillZigZag, skHachureGap = 6.2, skRoughness = 1.15 }
       stSolid = (sketchExcalidraw 31) { skFillStyle = SketchFillSolid, skRoughness = 1.15 }
       origNodes = map (C.OverlayPath . mkOrig) [sRectTop, sCirTop, sTriTop, sStarTop]
-      skNodes   = map C.OverlayPath
+      skNodes   =
         (  sketchPathItem stHach  1 (mkSk sRectBot mintH)
         ++ sketchPathItem stCross 2 (mkSk sCirBot  skyH)
         ++ sketchPathItem stZig   3 (mkSk sTriBot  amberH)
         ++ sketchPathItem stSolid 4 (mkSk sStarBot (rgba 0.88 0.46 0.46 0.45))
         )
-      divider = C.OverlayPath (C.Path2DItem [C.MoveTo (18.0, 120.0), C.LineTo (372.0, 120.0)]
+      divider = C.OverlayPath (C.Path2DItem [C.MoveTo (18.0, 190.0), C.LineTo (372.0, 190.0)]
                   Nothing C.FillNonZero (Just (dashedStroke divCol 0.8 [5.0, 4.0])))
-  l1 <- stampText fontSansReg 20.0 212.0 9.5 dimTxt "Original geometry (Path2DItem)"
-  l2 <- stampText fontSansReg 20.0 102.0 9.5 dimTxt "sketchPathItem: Hachure | CrossHatch | ZigZag | Solid"
-  lA <- stampText fontMono 36.0  15.0 7.2 mintH  "Hachure"
-  lB <- stampText fontMono 120.0 15.0 7.2 skyH   "CrossHatch"
-  lC <- stampText fontMono 218.0 15.0 7.2 amberH "ZigZag"
-  lD <- stampText fontMono 314.0 15.0 7.2 coralH "Solid"
-  let body = renderOverlayBox cardW 232.0 bg (origNodes ++ [divider] ++ skNodes ++ [l1, l2, lA, lB, lC, lD])
+  l1 <- stampText fontSansReg 20.0 282.0 9.5 dimTxt "Original geometry (Path2DItem)"
+  l2 <- stampText fontSansReg 20.0 172.0 9.5 dimTxt "sketchPathItem: Hachure | CrossHatch | ZigZag | Solid"
+  lA <- stampText fontMono 36.0  85.0 7.2 mintH  "Hachure"
+  lB <- stampText fontMono 120.0 85.0 7.2 skyH   "CrossHatch"
+  lC <- stampText fontMono 218.0 85.0 7.2 amberH "ZigZag"
+  lD <- stampText fontMono 314.0 85.0 7.2 coralH "Solid"
+  regions <- regionRow
+  let nodes = origNodes ++ [divider] ++ skNodes ++ [l1,l2,lA,lB,lC,lD] ++ regions
   wrapCard cardW (rgb 0.18 0.65 0.56)
            "01  ORIGINAL VS SKETCH PRIMITIVES"
-           "Single-pass Rough.js transformation across 4 fill modes"
-           "sketchPathItem(Hachure / CrossHatch / ZigZag / Solid, passes=2)"
-           body
+           "Hachure, crosshatch, zigzag and solid fills"
+           "sketchPathItem for paths / sketchRegion for Boolean results"
+           (renderOverlayBox cardW 302 bg nodes)
+
+regionRow :: C.Draw [C.OverlayNode]
+regionRow = do
+  let palette = [rgb 0.42 0.78 0.68, rgb 0.46 0.72 0.94, rgb 0.92 0.70 0.32, rgb 0.94 0.51 0.51]
+      ops = [(C.RegionUnion,"Union"), (C.RegionIntersect,"Intersection"),
+             (C.RegionDifference,"Difference"), (C.RegionXor,"XOR")]
+      header = rgb 0.65 0.68 0.72
+      divider = C.OverlayPath (C.Path2DItem [C.MoveTo (18,69), C.LineTo (372,69)]
+                Nothing C.FillNonZero (Just (dashedStroke (rgb 0.30 0.33 0.38) 0.8 [5,4])))
+      style = (sketchPencil 24) {skHachureGap=2.8, skHachureWidth=0.8, skStrokePasses=1}
+      disk x = C.regionFromPath C.FillNonZero (C.AssetFlattenSpec 12) (circleCmds (x,32) 15.5 64)
+      example (x,ink,(op,label)) = do
+        a <- disk (x-7)
+        b <- disk (x+7)
+        region <- C.regionBool op a b
+        hatched <- sketchRegion style 12 (Just ink) (Just (strokeOf ink 1.05)) region
+        text <- stampText fontMono (x - 2.16 * fromIntegral (length label)) 5.5 7.2 ink label
+        pure (text : hatched)
+  heading <- stampText fontSansReg 20 54 9.5 header "Boolean regions with clipped hatching"
+  samples <- mapM example (zip3 [57,146,235,330] palette ops)
+  pure (divider : heading : concat samples)
 
 -- ============================================================================
 -- Panel 02: Arbitrary Font Outline Sketching (No Hand-Drawn Font File Needed)
 -- ============================================================================
 
 panelTypography :: Figure
-panelTypography = do
+panelTypography = C.withScope (C.TransferToParent C.boxResources) $ do
   let bg     = rgb 0.995 0.992 0.982
       ink    = rgb 0.12 0.14 0.20
       cobalt = rgb 0.10 0.34 0.68
       carm   = rgb 0.74 0.18 0.22
       teal   = rgb 0.08 0.48 0.44
       plum   = rgb 0.46 0.20 0.58
-      muted  = rgb 0.45 0.49 0.56
       ruleC  = rgb 0.86 0.88 0.92
       shCjk    = C.ShapingSpec [] (Just "zh-Hans") (Just "Hans") (Just C.LeftToRight)
       shArab   = C.ShapingSpec [] (Just "ar") (Just "Arab") (Just C.RightToLeft)
@@ -249,33 +271,52 @@ panelTypography = do
       tsArab   = C.TextSpec fontArab shArab 20.5
       tsHebr   = C.TextSpec fontHebr shHebr 18.5
       stWob    = (sketchGlyph 42) { skRoughness = 1.15, skGlyphJitter = 1.05, skNoiseFreq = 0.22 }
-      stArab   = (sketchGlyph 64) { skRoughness = 1.20, skGlyphJitter = 0.0,  skNoiseFreq = 0.20 }
+      stArab   = (sketchTitleHatch 64) {skRoughness=0.75, skGlyphJitter=0.90, skStrokePasses=1,
+                                        skHachureGap=1.45, skHachureWidth=0.36}
       stHat    = (sketchTitleHatch 99) { skRoughness = 1.10, skGlyphJitter = 0.90, skStrokePasses = 2, skHachureGap = 2.5, skHachureWidth = 0.60 }
       stOut    = (sketchTitleHatch 77) { skGlyphMode = GlyphOutlineOnly, skRoughness = 1.10, skGlyphJitter = 0.95, skStrokePasses = 2 }
-  lbl1   <- stampText fontMono 16.0 214.0 7.2 cobalt "A. GlyphWobble: Mixed Latin + CJK (NotoSansCJK-Bold SC)"
-  wobIts <- sketchText stWob tsCjkWob (16.0, 191.0) cobalt "Smooth 流形 & 拓扑空间 (Manifolds)"
-  lbl2   <- stampText fontMono 16.0 165.0 7.2 carm "B. GlyphHatch: Even-Odd Hole-Preserving Latin + CJK"
-  hatLat <- sketchText stHat tsLatHat (16.0, 130.0) carm "EXCALIDRAW"
-  hatCjk <- sketchText stHat tsCjkHat (246.0, 131.0) teal "手绘数学"
-  lbl3   <- stampText fontMono 16.0 105.0 7.2 plum "C. RTL Scripts: Cursive Arabic (Arab/RTL) + Hebrew (Hebr/RTL)"
-  arabIt <- sketchText stArab tsArab (20.0, 74.0) plum "الرياضيات والهندسة"
-  hebrIt <- sketchText stHat  tsHebr (232.0, 75.0) cobalt "מתמטיקה"
-  lbl4   <- stampText fontMono 16.0 47.0 7.2 ink "D. GlyphOutlineOnly: Hollow Hand-Drawn Multi-Script Poster"
-  outLat <- sketchText stOut (textSpec fontSansBold 16.5) (16.0, 19.0) ink "MATHDRAW 2026"
-  outCjk <- sketchText stOut tsCjkOut (194.0, 19.5) ink "中英与RTL手绘"
+  lbl1   <- stampText fontMono 16.0 284.0 7.2 cobalt "A. GlyphWobble: Mixed Latin + CJK (NotoSansCJK-Bold SC)"
+  (_, wobIts) <- sketchText stWob PerGlyph tsCjkWob (16.0, 261.0) cobalt "Smooth 流形 & 拓扑空间 (Manifolds)"
+  lbl2   <- stampText fontMono 16.0 235.0 7.2 carm "B. GlyphHatch: Even-Odd Hole-Preserving Latin + CJK"
+  (_, hatLat) <- sketchText stHat PerGlyph tsLatHat (16.0, 200.0) carm "EXCALIDRAW"
+  (_, hatCjk) <- sketchText stHat PerGlyph tsCjkHat (246.0, 201.0) teal "手绘数学"
+  lbl3   <- stampText fontMono 16.0 175.0 7.2 plum "C. RTL: Joined Arabic run and individual Hebrew glyphs"
+  (_, arabIt) <- sketchText stArab JoinedRun tsArab (20.0, 144.0) plum "الرياضيات والهندسة"
+  (_, hebrIt) <- sketchText stHat PerGlyph tsHebr (232.0, 145.0) cobalt "מתמטיקה"
+  lbl4   <- stampText fontMono 16.0 117.0 7.2 ink "D. GlyphOutlineOnly: Hollow Hand-Drawn Multi-Script Poster"
+  (_, outLat) <- sketchText stOut PerGlyph (textSpec fontSansBold 16.5) (16.0, 89.0) ink "MATHDRAW 2026"
+  (_, outCjk) <- sketchText stOut PerGlyph tsCjkOut (194.0, 89.5) ink "中英与RTL手绘"
+  maths <- formulaRow ruleC
   let rules =
         [ C.OverlayPath (C.Path2DItem [C.MoveTo (16.0, y), C.LineTo (374.0, y)] Nothing C.FillNonZero (Just (strokeOf ruleC 0.6)))
-        | y <- [178.0, 118.0, 60.0] ]
-      nodes = rules ++ [lbl1] ++ map C.OverlayPath wobIts
-              ++ [lbl2] ++ map C.OverlayPath (hatLat ++ hatCjk)
-              ++ [lbl3] ++ map C.OverlayPath (arabIt ++ hebrIt)
-              ++ [lbl4] ++ map C.OverlayPath (outLat ++ outCjk)
-      body = renderOverlayBox cardW 232.0 bg nodes
+        | y <- [248.0, 188.0, 130.0] ]
+      nodes = rules ++ [lbl1] ++ wobIts ++ [lbl2] ++ hatLat ++ hatCjk
+              ++ [lbl3] ++ arabIt ++ hebrIt ++ [lbl4] ++ outLat ++ outCjk ++ maths
   wrapCard cardW carm
            "02  ARBITRARY FONT OUTLINE SKETCHING"
-           "Latin, CJK (SC) & RTL (Arabic / Hebrew) via Core.Text.glyphRunOutlines"
-           "Zero hand-drawn font files: Noto CJK / Naskh Arabic / Hebrew outlines"
-           body
+           "Latin, CJK, Arabic, Hebrew and handwritten mathematics"
+           "sketchText (PerGlyph / JoinedRun) and sketchFormula"
+           (renderOverlayBox cardW 302 bg nodes)
+
+formulaRow :: C.Color -> C.Draw [C.OverlayNode]
+formulaRow ruleC = do
+  asset <- F.latex "$\\displaystyle\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}$"
+  let (w,h) = C.assetSizePt asset
+      scale = min (146 / w) (36 / h)
+      width = w * scale
+      height = h * scale
+      ink = rgb 0.10 0.34 0.68
+      y = 26 - height / 2
+      stamp = C.StampedAsset2D 0 0 width height asset (Just ink)
+      formula = F.Formula (F.InkOnly width height) [F.FormulaStamp stamp]
+      original = C.OverlayStamp stamp {C.stampXPt=100-width/2, C.stampYPt=y, C.stampColor=Just inkBlack}
+      divider = C.OverlayPath (C.Path2DItem [C.MoveTo (16,69), C.LineTo (374,69)]
+                  Nothing C.FillNonZero (Just (strokeOf ruleC 0.6)))
+      arrow = sketchArrow2D (sketchPencil 257) 1 ink 1.1 Nothing (181,26) (209,26)
+      pen = (sketchGlyph 29) {skRoughness=0.72, skGlyphJitter=0.88}
+  label <- stampText fontMono 16 55 7.2 ink "E. Gaussian integral: LaTeX to handwritten mathematics"
+  written <- sketchFormula pen (290-width/2,y) (12 * scale) formula
+  pure ([divider,label,original] ++ map C.OverlayPath arrow ++ written)
 
 -- ============================================================================
 -- Panel 03: Excalidraw Architecture Diagram (Cylinders, Cloud, Mobile, Arrows)
@@ -301,7 +342,7 @@ sketchArrow2D st tag col sw mDash p0@(x0, y0) p1@(x1, y1) =
   in [C.Path2DItem cs Nothing C.FillNonZero (Just ss) | cs <- shaftCmds]
      ++ [C.Path2DItem cs Nothing C.FillNonZero (Just (strokeOf col sw)) | cs <- headCmds]
 
-cylinderNodes :: SketchStyle -> Int -> C.Pt2 -> Double -> Double -> C.Color -> C.Color -> [C.Path2DItem]
+cylinderNodes :: SketchStyle -> Int -> C.Pt2 -> Double -> Double -> C.Color -> C.Color -> [C.OverlayNode]
 cylinderNodes st tag (cx, cy) rx h fillC inkC =
   let ry = 0.28 * rx
       bodyRect = rectCmds (cx - rx) cy (2.0 * rx) h
@@ -318,7 +359,7 @@ cylinderNodes st tag (cx, cy) rx h fillC inkC =
                  | i <- [0 :: Int .. 20], let th = pi + pi * fromIntegral i / 20.0 ]
       botStr   = [C.Path2DItem cs Nothing C.FillNonZero (Just (strokeOf inkC 1.05))
                  | cs <- sketchPolyline st (tag * 11 + 4) botArc]
-  in bodyFill ++ botFill ++ sides ++ botStr ++ topItem
+  in map C.OverlayPath (bodyFill ++ botFill ++ sides ++ botStr) ++ topItem
 
 panelArchitecture :: Figure
 panelArchitecture = do
@@ -357,15 +398,15 @@ panelArchitecture = do
       aUp  = sketchArrow2D stBox 21 blue 1.8 Nothing (195.0, 80.0) (195.0, 91.0)
       aL   = sketchArrow2D stBox 22 blue 1.6 (Just [5.0, 4.0]) (164.0, 118.0) (128.0, 138.0)
       aR   = sketchArrow2D stBox 23 blue 1.6 (Just [5.0, 4.0]) (226.0, 118.0) (254.0, 138.0)
-  tBraces <- sketchText stTxt (textSpec fontSansBold 14.0) (84.0, 165.0) (rgb 0.32 0.36 0.42) "{ }"
-  tDb1    <- sketchText stTxt (textSpec fontSansReg 10.5) (50.0, 134.0) ink "Document DB"
-  tDb2    <- sketchText stTxt (textSpec fontSansReg 10.5) (260.0, 134.0) ink "Object Storage"
-  tCloud  <- sketchText stTxt (textSpec fontSansBold 11.0) (179.0, 104.0) ink "cloud"
-  tMob    <- sketchText stTxt (textSpec fontSansReg 10.0) (179.0, 4.5) ink "Mobile"
+  (_, tBraces) <- sketchText stTxt PerGlyph (textSpec fontSansBold 14.0) (84.0, 165.0) (rgb 0.32 0.36 0.42) "{ }"
+  (_, tDb1) <- sketchText stTxt PerGlyph (textSpec fontSansReg 10.5) (50.0, 134.0) ink "Document DB"
+  (_, tDb2) <- sketchText stTxt PerGlyph (textSpec fontSansReg 10.5) (260.0, 134.0) ink "Object Storage"
+  (_, tCloud) <- sketchText stTxt PerGlyph (textSpec fontSansBold 11.0) (179.0, 104.0) ink "cloud"
+  (_, tMob) <- sketchText stTxt PerGlyph (textSpec fontSansReg 10.0) (179.0, 4.5) ink "Mobile"
   let items = outerFrame ++ db1 ++ db2 ++ icTri ++ icDia ++ icCir ++ cloudItem
-              ++ phoneOuter ++ phoneTop ++ phoneMid ++ phoneBot ++ aUp ++ aL ++ aR
+              ++ phoneOuter ++ phoneTop ++ phoneMid ++ phoneBot ++ map C.OverlayPath (aUp ++ aL ++ aR)
               ++ tBraces ++ tDb1 ++ tDb2 ++ tCloud ++ tMob
-      body = renderOverlayBox cardW 220.0 bg (map C.OverlayPath items)
+      body = renderOverlayBox cardW 220.0 bg items
   wrapCard cardW blue
            "03  EXCALIDRAW ARCHITECTURE DIAGRAM"
            "Cylinders, smoothBlob cloud, cross-hatched mobile & sketchy arrows"

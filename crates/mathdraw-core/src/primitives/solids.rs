@@ -6,7 +6,7 @@ use glam::{DMat4, DVec2, DVec3};
 use crate::geometry::edge::{EdgeConstraint, EdgeKey, EdgeReconstruction, EdgeRecord, EdgeRole, EdgeTable};
 use crate::geometry::rotation;
 use crate::geometry::topology::TopologyMap;
-use crate::mesh::{MeshVertex, ParamSurfaceGrid, TriMesh3D};
+use crate::mesh::{MeshGeometry, MeshVertex, ParamSurfaceGrid, TriMesh3D};
 use crate::surface::{FaceSource, SurfaceInstance, TransformError};
 
 /// Built-in perceptual colormaps for scalar-field per-vertex shading.
@@ -327,16 +327,17 @@ pub fn build_polyhedron(vertices: &[DVec3], faces: &[Vec<usize>]) -> Result<TriM
         out_tris.extend(tris);
     }
 
-    Ok(TriMesh3D {
-        grid_edges: None,
-        vertices: out_verts,
-        indices: out_tris,
-        vertex_colors: None,
-        surfaces,
-        face_sources: Some(face_sources),
-        topology: TopologyMap::compact(out_topo),
-        edges: None,
-    })
+    Ok(TriMesh3D::from_parts(
+        MeshGeometry {
+            vertices: out_verts,
+            indices: out_tris,
+            surfaces,
+            face_sources: Some(face_sources),
+            topology: TopologyMap::compact(out_topo),
+            ..Default::default()
+        },
+        None,
+    ))
 }
 
 /// Revolves a 2D (r, z) profile curve around the Z axis with default boundary closure options.
@@ -456,11 +457,12 @@ fn append_revolve_end_cap(
         mesh.indices.push(face);
     }
     mesh.topology = TopologyMap::Indexed(topo_vec);
+    let face_count = mesh.indices.len();
     if let Some(fs) = mesh.face_sources.as_mut() {
-        fs.resize(mesh.indices.len(), FaceSource { surface: cap_surf_idx, flipped: false });
+        fs.resize(face_count, FaceSource { surface: cap_surf_idx, flipped: false });
     }
     if let Some(ge) = mesh.grid_edges.as_mut() {
-        ge.resize(mesh.indices.len(), 0);
+        ge.resize(face_count, 0);
     }
     let table = mesh.edges.get_or_insert_with(EdgeTable::new);
     let supports = [side_support, cap_support];
@@ -686,16 +688,18 @@ pub fn build_instanced_mesh(
         }
     }
 
-    Ok(TriMesh3D {
-        grid_edges,
-        vertices: verts,
-        indices: tris,
-        vertex_colors: if has_colors { Some(vcolors) } else { None },
-        surfaces,
-        face_sources,
-        topology: if topo_ids.is_empty() { TopologyMap::Identity } else { TopologyMap::Indexed(topo_ids) },
-        edges,
-    })
+    Ok(TriMesh3D::from_parts(
+        MeshGeometry {
+            grid_edges,
+            vertices: verts,
+            indices: tris,
+            surfaces,
+            face_sources,
+            topology: if topo_ids.is_empty() { TopologyMap::Identity } else { TopologyMap::Indexed(topo_ids) },
+            edges,
+        },
+        if has_colors { Some(vcolors) } else { None },
+    ))
 }
 
 #[cfg(test)]

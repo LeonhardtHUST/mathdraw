@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::sync::Arc;
 
-use crate::mesh::{MeshVertex, TriMesh3D};
+use crate::mesh::{MeshGeometry, MeshVertex, TriMesh3D};
 use crate::split::{ImplicitCutSpec, SplitError, SplitResult};
 use crate::surface::{FaceSource, SurfaceId, SurfaceInstance};
 use crate::types::GeometrySolver;
@@ -548,21 +548,25 @@ fn build_final_manifold_mesh(
         .into_iter()
         .map(|([a, b, c], [ca, cb, cc])| [base_offsets[a] + ca, base_offsets[b] + cb, base_offsets[c] + cc])
         .collect();
-    TriMesh3D {
-        vertices,
-        indices,
-        vertex_colors: colors,
-        surfaces: out_surfaces,
-        face_sources: Some(out_face_sources),
-        grid_edges: raw.grid.as_ref().map(|g| super::source_edges::masks(&raw.tri_verts, g)),
-        topology: crate::geometry::topology::TopologyMap::Indexed(topo_ids),
-        edges: raw.edges.clone(),
-    }
+    TriMesh3D::from_parts(
+        MeshGeometry {
+            vertices,
+            indices,
+            surfaces: out_surfaces,
+            face_sources: Some(out_face_sources),
+            grid_edges: raw.grid.as_ref().map(|g| super::source_edges::masks(&raw.tri_verts, g)),
+            topology: crate::geometry::topology::TopologyMap::Indexed(topo_ids),
+            edges: raw.edges.clone(),
+        },
+        colors,
+    )
 }
 
 // A chart is required to interpret a UV. Keep each periodic triangle on one
 // continuous sheet, duplicating only attribute vertices at the parameter seam.
 fn restore_corner_uv(mesh: &mut TriMesh3D) {
+    let TriMesh3D { geometry, vertex_colors } = mesh;
+    let mesh = std::sync::Arc::make_mut(geometry);
     let Some(sources) = &mesh.face_sources else { return };
     let crate::TopologyMap::Indexed(ids) = &mut mesh.topology else { return };
     let mut assigned = vec![false; mesh.vertices.len()];
@@ -587,7 +591,7 @@ fn restore_corner_uv(mesh: &mut TriMesh3D) {
             let key = (*i, uv.x.to_bits(), uv.y.to_bits());
             *i = *copies.entry(key).or_insert_with(|| {
                 ids.push(ids[*i]);
-                if let Some(cols) = &mut mesh.vertex_colors {
+                if let Some(cols) = vertex_colors {
                     cols.push(cols[*i]);
                 }
                 mesh.vertices.push(MeshVertex { uv, ..mesh.vertices[*i] });

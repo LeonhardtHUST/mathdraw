@@ -23,13 +23,13 @@ pub struct MeshVertex {
     pub uv: DVec2,
 }
 
-#[derive(Clone, Debug)]
-pub struct TriMesh3D {
+/// Geometry and provenance are shared by all colour variants of a mesh.
+#[derive(Clone, Debug, Default)]
+pub struct MeshGeometry {
     /// Per-face source edges (bits AB, BC, CA); absent for unstructured geometry.
     pub grid_edges: Option<Vec<u8>>,
     pub vertices: Vec<MeshVertex>,
     pub indices: Vec<[usize; 3]>,
-    pub vertex_colors: Option<Vec<[f32; 3]>>,
     /// Distinct mathematical surface instances referenced by `face_sources`.
     pub surfaces: Vec<Arc<SurfaceInstance>>,
     /// Optional per-face provenance aligned with `indices`, indexing `surfaces`.
@@ -38,6 +38,26 @@ pub struct TriMesh3D {
     pub topology: TopologyMap,
     /// Optional sparse table of explicit geometric edge semantics.
     pub edges: Option<EdgeTable>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TriMesh3D {
+    pub geometry: Arc<MeshGeometry>,
+    pub vertex_colors: Option<Vec<[f32; 3]>>,
+}
+
+impl std::ops::Deref for TriMesh3D {
+    type Target = MeshGeometry;
+
+    fn deref(&self) -> &Self::Target {
+        &self.geometry
+    }
+}
+
+impl std::ops::DerefMut for TriMesh3D {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.geometry)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -338,20 +358,7 @@ fn build_param_grid_topology(
     TopologyMap::Indexed(topo)
 }
 
-impl TriMesh3D {
-    pub fn new() -> Self {
-        Self {
-            grid_edges: None,
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            vertex_colors: None,
-            surfaces: Vec::new(),
-            face_sources: None,
-            topology: TopologyMap::Identity,
-            edges: None,
-        }
-    }
-
+impl MeshGeometry {
     /// Returns the topological vertex ID for attribute vertex `vertex`.
     #[inline]
     pub fn topo_of(&self, vertex: usize) -> Option<u32> {
@@ -362,6 +369,20 @@ impl TriMesh3D {
     #[inline]
     pub(crate) fn topology_id(&self, vertex: usize) -> u32 {
         self.topology.topo_of(vertex).expect("validated attribute vertex must have a topology ID")
+    }
+}
+
+impl TriMesh3D {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_parts(geometry: MeshGeometry, vertex_colors: Option<Vec<[f32; 3]>>) -> Self {
+        Self { geometry: Arc::new(geometry), vertex_colors }
+    }
+
+    pub(crate) fn into_geometry(self) -> MeshGeometry {
+        Arc::unwrap_or_clone(self.geometry)
     }
 
     /// Validates structural, attribute, and topological invariants of this mesh.
@@ -443,50 +464,6 @@ impl TriMesh3D {
         idx
     }
 
-    pub fn estimated_surface_bytes(&self) -> usize {
-        let mut seen_surf = std::collections::HashSet::new();
-        let mut seen_geom = std::collections::HashSet::new();
-        let mut surf_bytes = 0usize;
-        for s in &self.surfaces {
-            if !seen_surf.insert(Arc::as_ptr(s) as usize) {
-                continue;
-            }
-            let clip_bytes = s.chart.as_ref().map_or(0, |c| c.clip_planes.len() * std::mem::size_of::<[f64; 4]>());
-            surf_bytes += std::mem::size_of::<SurfaceInstance>() + clip_bytes;
-            if seen_geom.insert(Arc::as_ptr(&s.geometry) as usize) {
-                surf_bytes += s.geometry.estimated_bytes();
-            }
-        }
-        surf_bytes + self.estimated_own_metadata_bytes()
-    }
-
-    /// Own non-shared metadata bytes (face sources, topology map, edge table).
-    pub fn estimated_own_metadata_bytes(&self) -> usize {
-        let fs_bytes = self.face_sources.as_ref().map_or(0, |v| v.len() * std::mem::size_of::<FaceSource>());
-        let topo_bytes = self.topology.estimated_bytes();
-        let edge_bytes = self.edges.as_ref().map_or(0, EdgeTable::estimated_bytes);
-        fs_bytes + topo_bytes + edge_bytes
-    }
-
-    /// Deduplicated `(allocation_key, estimated_bytes)` entries for shared `Arc` surface & geometry allocations.
-    /// Keys are valid while `self` (and its `Arc`s) remain alive in the cache.
-    pub fn shared_surface_allocs(&self) -> Vec<(usize, usize)> {
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for s in &self.surfaces {
-            let s_key = Arc::as_ptr(s) as usize;
-            if seen.insert(s_key) {
-                let clip_bytes = s.chart.as_ref().map_or(0, |c| c.clip_planes.len() * std::mem::size_of::<[f64; 4]>());
-                out.push((s_key, std::mem::size_of::<SurfaceInstance>() + clip_bytes));
-            }
-            let g_key = Arc::as_ptr(&s.geometry) as usize;
-            if seen.insert(g_key) {
-                out.push((g_key, s.geometry.estimated_bytes()));
-            }
-        }
-        out
-    }
-
     /// Generates a parametric cylinder with analytic lateral Frustum and planar cap sources.
     pub fn cylinder(spec: CylinderSpec) -> Self {
         crate::geometry::rotation::frustum(spec, spec.radius)
@@ -518,16 +495,18 @@ impl TriMesh3D {
             topo[iu] = north_id;
             topo[v_segs * stride + iu] = south_id;
         }
-        Self {
-            grid_edges: Some(grid_masks(&indices, stride)),
-            vertices,
-            indices,
-            vertex_colors: None,
-            surfaces: vec![surf],
-            face_sources: Some(face_sources),
-            topology: TopologyMap::Indexed(topo),
-            edges: None,
-        }
+        Self::from_parts(
+            MeshGeometry {
+                grid_edges: Some(grid_masks(&indices, stride)),
+                vertices,
+                indices,
+                surfaces: vec![surf],
+                face_sources: Some(face_sources),
+                topology: TopologyMap::Indexed(topo),
+                ..Default::default()
+            },
+            None,
+        )
     }
 
     /// Builds a parametric surface mesh from a (u_count x v_count) grid with shared GridSurface.
@@ -562,15 +541,8 @@ impl TriMesh3D {
 
         // Repair degenerate zero-length analytical normals (e.g. polar apex r == 0)
         // by averaging non-degenerate incident face normals.
-        let mut pole_accum: Vec<DVec3> = vec![DVec3::ZERO; vertices.len()];
-        let mut has_zero = false;
-        for v in &vertices {
-            if v.normal.length_squared() < angular::DIRECTION_LEN_SQ_MIN {
-                has_zero = true;
-                break;
-            }
-        }
-        if has_zero {
+        if vertices.iter().any(|v| v.normal.length_squared() < angular::DIRECTION_LEN_SQ_MIN) {
+            let mut pole_accum = vec![DVec3::ZERO; vertices.len()];
             for &[i0, i1, i2] in &indices {
                 let fnrm = (vertices[i1].pos - vertices[i0].pos)
                     .cross(vertices[i2].pos - vertices[i0].pos)
@@ -611,16 +583,18 @@ impl TriMesh3D {
 
         let topology =
             build_param_grid_topology(&mut vertices, grid.u_count, grid.v_count, grid.u_periodic, grid.v_periodic);
-        Self {
-            grid_edges: Some(grid_masks(&indices, grid.u_count)),
-            vertices,
-            indices,
-            vertex_colors: None,
-            surfaces: vec![surf],
-            face_sources: Some(face_sources),
-            topology,
-            edges: None,
-        }
+        Self::from_parts(
+            MeshGeometry {
+                grid_edges: Some(grid_masks(&indices, grid.u_count)),
+                vertices,
+                indices,
+                surfaces: vec![surf],
+                face_sources: Some(face_sources),
+                topology,
+                ..Default::default()
+            },
+            None,
+        )
     }
 
     /// Applies a validated 4x4 affine transform, transforming normals by inverse-transpose
@@ -657,22 +631,24 @@ impl TriMesh3D {
             if mirrored { self.indices.iter().map(|&[a, b, c]| [a, c, b]).collect() } else { self.indices.clone() };
         let edges = self.edges.as_ref().and_then(|e| e.remap(0, &support_map));
 
-        Ok(Self {
-            vertices,
-            indices,
-            grid_edges: self.grid_edges.as_ref().map(|masks| {
-                if mirrored {
-                    masks.iter().copied().map(reverse_mask).collect()
-                } else {
-                    masks.clone()
-                }
-            }),
-            vertex_colors: self.vertex_colors.clone(),
-            surfaces,
-            face_sources: self.face_sources.clone(),
-            topology: self.topology.clone(),
-            edges,
-        })
+        Ok(Self::from_parts(
+            MeshGeometry {
+                vertices,
+                indices,
+                grid_edges: self.grid_edges.as_ref().map(|masks| {
+                    if mirrored {
+                        masks.iter().copied().map(reverse_mask).collect()
+                    } else {
+                        masks.clone()
+                    }
+                }),
+                surfaces,
+                face_sources: self.face_sources.clone(),
+                topology: self.topology.clone(),
+                edges,
+            },
+            self.vertex_colors.clone(),
+        ))
     }
 
     pub fn translate(&self, delta: DVec3) -> Result<Self, TransformError> {
@@ -732,16 +708,17 @@ impl TriMesh3D {
             v.normal = DVec3::ZERO;
         }
         recompute_mesh_normals(&mut vertices, &self.indices, &self.vertices);
-        Ok(Self {
-            grid_edges: self.grid_edges.clone(),
-            vertices,
-            indices: self.indices.clone(),
+        Ok(Self::from_parts(
+            MeshGeometry {
+                grid_edges: self.grid_edges.clone(),
+                vertices,
+                indices: self.indices.clone(),
+                topology: self.topology.clone(),
+                edges: self.edges.clone(),
+                ..Default::default()
+            },
             vertex_colors,
-            surfaces: Vec::new(),
-            face_sources: None,
-            topology: self.topology.clone(),
-            edges: self.edges.clone(),
-        })
+        ))
     }
 
     /// Assigns per-vertex RGB colors by mapping scalar values through a perceptual colormap.
@@ -756,9 +733,8 @@ impl TriMesh3D {
         range: Option<(f64, f64)>,
         palette: crate::solids::Colormap,
     ) -> Self {
-        let mut out = self.clone();
         if scalars.len() != self.vertices.len() || scalars.is_empty() {
-            return out;
+            return self.clone();
         }
         let (s_min, s_max) = if let Some((lo, hi)) = range {
             (lo, hi)
@@ -776,23 +752,15 @@ impl TriMesh3D {
         let span = (s_max - s_min).max(scalar::COLORMAP_RANGE_MIN);
         let vcs: Vec<[f32; 3]> =
             scalars.iter().map(|&s| crate::solids::eval_colormap(palette, (s - s_min) / span)).collect();
-        out.vertex_colors = Some(vcs);
-        out
+        self.with_vertex_colors(vcs)
     }
 
     /// Assigns explicit per-vertex RGB colors [0..1] for native PDF Type 4 Gouraud shading.
     pub fn with_vertex_colors(&self, colors: Vec<[f32; 3]>) -> Self {
-        let mut out = self.clone();
-        if colors.len() == self.vertices.len() {
-            out.vertex_colors = Some(colors);
+        if colors.len() != self.vertices.len() {
+            return self.clone();
         }
-        out
-    }
-}
-
-impl Default for TriMesh3D {
-    fn default() -> Self {
-        Self::new()
+        Self { geometry: Arc::clone(&self.geometry), vertex_colors: Some(colors) }
     }
 }
 

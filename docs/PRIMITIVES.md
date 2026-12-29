@@ -319,7 +319,7 @@ bandFillRule :: BandView -> FillRule
 bandRegions :: BandView -> [ProfileRegion]
 ```
 
-Keep strokes and 3D arrows, simplifying only visible spans of the second curve. Removing an arrow leaves the interval it occluded empty.
+The `ink` selection keeps strokes and 3D arrows. Only the visible spans of the second curve are simplified. [Panel B on page 118 of the compendium](ARCHITECTURE.md#投影变换六例) shows what happens when only `linesOnly` matches are kept. The arrowhead is filtered out and the interval it covered stays empty.
 
 ```haskell
 let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
@@ -336,7 +336,7 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 - `makeBands` and `makeContours` require `MeshForm` with constant opacity per facet. Levels must be positive integers, gamma positive and minimum area nonnegative in pt². All floating inputs must be finite. `ChannelAutoPca r` takes a fraction in [0,1] and reports `SCALAR_VARIANCE_TOO_LOW` if the leading direction explains too little variance. Constant fields produce one band. `bandLevel` starts at zero, `bandLevels` gives the requested count, `bandRange` uses the source scalar units and `bandRegions` contains disjoint components with holes within one coverage layer.
 - `simplifyPaths` requires `StrokeForm`. `RdoProfile` takes finite nonnegative values for maximum geometric error (pt), coordinate step (pt, zero disables quantization) and rate weight. Bands change shading. Positive error and quantum allow nearby samples to be shared and narrow gaps to close. The fitting bound applies to geometry before export, excluding colour and output quantization.
 - `rewrite` accepts paths or bands. `Right Keep` retains an item, `Right (Replace [])` removes it and `Replace paths` inserts paths in order at the same position under the parent clip and opacity. Clipped, occluded, arrow and join endpoints are protected. Unsafe expansion raises `UNSAFE_STROKE_EXPANSION`. `Left` aborts the operation and leaves the input usable.
-- `withTransformBudget` takes bytes. The smallest limit applies, including the daemon's `--max-transform-mb` (512 MiB by default). Zero allows no workspace. Exhaustion reports `TRANSFORM_BUDGET_EXCEEDED`. A separate visibility budget applies per view. `TransformBox` submits the program with `Start`, returns `Items` only for nonempty brush batches and accepts one `Resume` per batch. `Done` publishes the layout. Each message is limited to 256 MiB. See the [six examples](mathdraw-transform-box-refactor-plan.md).
+- `withTransformBudget` takes bytes. The smallest limit applies, including the daemon's `--max-transform-mb` (512 MiB by default). Zero allows no workspace. Exhaustion reports `TRANSFORM_BUDGET_EXCEEDED`. A separate visibility budget applies per view. `TransformBox` submits the program with `Start`, returns `Items` only for nonempty brush batches and accepts one `Resume` per batch. `Done` publishes the layout. Each message is limited to 256 MiB.
 
 ### Text runs and PDF policy
 

@@ -27,10 +27,10 @@
 
 ### 投影后的改写与手绘
 
-- [x] `transformBox` 按来源、布局位置和画序选择对象，组合线稿、简化、色带和局部改写。[六组应用与验收](mathdraw-transform-box-refactor-plan.md)
+- [x] `transformBox` 按来源、布局位置和画序选择对象，组合线稿、简化、色带和局部改写。[六组应用与验收](ARCHITECTURE.md#投影变换六例)
 - [x] SVG 共用可见覆盖和源面均色。同层同色的透明面只合并互不重叠的内部区域，动画精度由 `SvgSpec` 指定。[复验结果](SVG.md#画面与动画)
-- [ ] Lab 的 `sketchRegion` 和连写文字。整段字形先求并，再对连通分量和孔洞排线。[范围与验收](mathdraw-sketch-next-steps-plan.md)
-- [ ] 检查全尺寸 `09-gouraud-800-2048` 的面板缓存占用，目标是在默认 512 MiB 内完成。[实测用量](ARCHITECTURE.md#回归与性能记录)
+- [x] Lab 的 `sketchRegion` 裁剪整笔排线。`sketchText` 支持逐字形或整段连写，`sketchFormula` 对公式的矢量墨迹统一变形。[Lab 接口与验收](../lab/API_REFERENCE.md#手绘验收)
+- [x] 全尺寸 `09-gouraud-800-2048` 的几何与着色结果共享网格，在默认 512 MiB 缓存下占用约 331.85 MiB。[实测用量](ARCHITECTURE.md#回归与性能记录)
 
 ### 3.1 准备场景与多帧导出
 

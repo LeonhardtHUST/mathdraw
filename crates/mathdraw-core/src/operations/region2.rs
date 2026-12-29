@@ -906,6 +906,7 @@ pub fn mesh_from_region(region: &Region2Data) -> Result<TriMesh3D, String> {
             topo.push(part.topology_id(vi) + next_topo);
         }
         next_topo = next_topo.checked_add(part_tcount).ok_or("region topology count overflow")?;
+        let part = part.into_geometry();
         mesh.vertices.extend(part.vertices);
         mesh.indices.extend(part.indices.into_iter().map(|f| f.map(|i| i + base)));
     }

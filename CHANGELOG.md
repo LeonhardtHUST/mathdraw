@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/mathdraw-transform-box-refactor-plan.md)
+- Lab sketches regularized regions, shaped runs and math formulas as overlay nodes. `sketchRegion` clips full hatch strokes, `sketchText` preserves text metrics for both `PerGlyph` and `JoinedRun`, and `sketchFormula` keeps the layout of vector formula parts. [Sketch examples](lab/demos/SketchShowcase.hs)
+- `TriMesh3D` shares an `Arc<MeshGeometry>` across colour variants. Geometry edits use copy-on-write. The cache tracks retained buffers by capacity and counts each shared allocation once.
+- `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/ARCHITECTURE.md#投影变换六例)
 - Core RPC v14 runs a transform as one transaction with bounded workspace. The daemon publishes the result after all edits succeed. The CLI, Haskell client and daemon use the same protocol version.
 - `shipoutSvg` takes an `SvgSpec`. Static exports keep their coordinate precision and RGB8 source colours. Animation frames can opt into bounded coordinate and colour errors. The 21-frame sphere eversion SVG occupies 2,078,946 bytes.
 - MathDraw Lab uses `Constraint` for construction, local assumptions, numerical tests and proof goals. Proof results expose explicit premises, remaining nonzero conditions and the number of exceptional cases checked. [Lab geometry API](lab/API_REFERENCE.md#数值解候选命题和证明)
@@ -16,10 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Rust `write_vector_svg` returns `Result<String, RenderError>`. SVG, PDF and contour extraction apply the scene's visibility workspace budget before allocating the coverage index.
 - Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
 - Refine the mesh used for edge sampling where neighbouring outlines or steep colour changes require it. Write coincident sampling and surface triangles once and omit shading resources for clips that collapse on the output grid.
-- The 146-page compendium occupies 42,578,348 bytes. Its 137 matched pages decreased from 43,860,324 to 41,767,258 bytes. [Measurements and rendering conditions](docs/ARCHITECTURE.md#性能基线)
+- The 146-page compendium occupies 42,641,273 bytes. Its 137 matched pages decreased from 43,860,324 to 41,830,183 bytes. [Measurements and rendering conditions](docs/ARCHITECTURE.md#性能基线)
 
 ### Fixed
 
+- `09-gouraud-800-2048` fits the default 512 MiB cache with 331.85 MiB charged for its two meshes and panel. The PDF matches the reference byte for byte. Stress reports record the largest observed sum of owned and shared bytes in `metrics.cache_peak_bytes`.
+- Zero jitter and roughness preserve glyph placement. Joined runs merge ink before outlining, so different descenders no longer pull cursive joins apart.
 - `sketchEuclid` preserves the solid tip of `mapArrow` as an annotation. The shaft follows the selected pen and ordinary filled triangles still receive the chosen hatch pattern.
 - Path edits respect occlusion boundaries and preserve dash phase. Hatching handles holes, nested islands and the full height of the selected region.
 - Check exact signs and re-evaluate the original equations where a polynomial multiplier vanishes. Euler and Simson now pass under the noncollinearity assumption, including right triangles. Fixed numerical inputs retain their supplied values.

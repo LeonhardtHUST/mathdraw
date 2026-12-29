@@ -7,6 +7,7 @@
 ```haskell
 import MathDraw.Lab
 import qualified MathDraw.Core as C
+import qualified MathDraw.Lab.Formula as F
 ```
 
 包共公开 19 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 16 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`、`DiffusionCurves`、`Manifold` 和 `Sketch`。公式会话和批量导出分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
@@ -310,26 +311,106 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
 
 ## 18. `MathDraw.Lab.Sketch` — 正交手绘轮廓风格转换器
 
-确定性、零随机漂移的 Excalidraw / Rough.js 风格轮廓转换器，基于 `SplitMix64` 纯函数 PRNG 与连续空间噪声场，支持任意 2D 路径、图层、`Euclid` 场景、任意系统字体轮廓与数学公式的一键手绘化：
+给定相同种子与几何，`Sketch` 在纸面坐标中生成可复现的描边、排线和字形。所有长度均以 pt 表示。
 
 | 用途 | 接口及说明 |
 | --- | --- |
 | 风格配置与预设 | `SketchFillStyle`（`SketchFillSolid`、`SketchFillHachure`、`SketchFillCrossHatch`、`SketchFillZigZag`）、`GlyphSketchMode`（`GlyphWobble`、`GlyphHatch`、`GlyphOutlineOnly`）、`SketchStyle` 及预设 `defaultSketchStyle`、`sketchExcalidraw`、`sketchPencil`、`sketchGlyph`、`sketchTitleHatch`。 |
 | 底层路径手绘化 | `sketchSegment`、`sketchPolyline`、`sketchPolygon`、`sketchCircle`、`sketchPath`、`sketchPathItem` 与通用带洞奇偶扫描线排线填充 `hachureFillRings`。 |
 | 正交图层与场景转换 | `sketchOverlay` 递归手绘化 `Overlay2DLayer` 中的路径与分组；`sketchEuclid` 将现有 `EuclidItem`（含 `Manifold` 图元）直接转为手绘风格。映射箭头的箭杆参与手绘，实心标记和标签保留原形。 |
-| 任意字体与公式轮廓 | `sketchGlyphOutlines`、`sketchText`（基于 `Core.Text.glyphRunOutlines`）与 `sketchFormula`（基于 `Lab.Formula.formulaToPaths`）对任意字体和 LaTeX/Typst 公式施加可控手绘微扰或排线填充。 |
+| 区域 | `sketchRegion` 对 `Region2` 的全部分量、孔与孔中岛使用同一个排线起点和矢量裁剪。 |
+| 文字 | `GlyphLayout` 的 `PerGlyph` 与 `JoinedRun` 分别用于逐字形手绘和整段连写。`sketchText` 保留原始 `TextMetrics`。`sketchGlyphOutlines` 适合已经定位的独立字形。 |
+| 数学公式 | `sketchFormula` 在公式的局部坐标中处理字形、横线和矢量素材，各部分共用一套变形。 |
 | 投影描边 | `sketchPen` 读取源笔链、弧长和端点，按 `SketchStyle` 生成可复现的笔画。 |
 | 投影排线 | `hatchShadow` 读取可见色带的外环与孔洞。暗部交叉排线，中间调单向排线，亮部留白。 |
+
+### 区域和文字
+
+[Sketch](src/MathDraw/Lab/Sketch.hs) 返回 `C.OverlayNode` 列表。把这些节点按顺序放入 `C.Overlay2DLayer`，即可保留排线的裁剪和填充之上的轮廓。这里的 `F` 指 [MathDraw.Lab.Formula](src/MathDraw/Lab/Formula.hs)。
+
+```text
+sketchRegion :: SketchStyle -> Int -> Maybe C.Color -> Maybe C.StrokeStyle
+             -> C.Region2 -> C.Draw [C.OverlayNode]
+sketchPathItem :: SketchStyle -> Int -> C.Path2DItem -> [C.OverlayNode]
+
+data GlyphLayout = PerGlyph | JoinedRun
+sketchText :: SketchStyle -> GlyphLayout -> C.TextSpec -> C.Pt2 -> C.Color
+           -> String -> C.Draw (C.TextMetrics, [C.OverlayNode])
+sketchFormula :: SketchStyle -> C.Pt2 -> Double -> F.Formula -> C.Draw [C.OverlayNode]
+```
+
+**区域。** `sketchRegion style tag fill outline region` 从 `C.Region2` 读取各分量的外环与孔。已有路径可直接交给纯函数 `sketchPathItem`。`tag` 区分同一种子下的笔迹。`fill` 与 `outline` 可分别传 `Nothing`。空区域或两者都关闭时返回空列表。
+
+实色填充沿用原区域。排线共用纸面坐标和起点，按奇偶规则保留孔与孔中岛。裁剪对完成的笔画生效，包括弯曲、端帽和折返连接。轮廓另用居中画笔绘制，笔宽可以跨过边界。`skHachureAngle` 用度，`skHachureGap` 与 `skHachureWidth` 是以 pt 计的有限正数。
+
+**文字。** `sketchText style layout spec origin ink text` 以 `origin` 为基线起点，按 `TextSpec` 的语言、脚本、特性和方向塑形一次。未指定脚本时由塑形器推断。两种布局都返回原始度量，纯空白仍有前进量且不生成墨迹。
+
+- `PerGlyph` 分别调整每个已定位字形的姿态。若已持有独立字形的轮廓，可直接调用 `sketchGlyphOutlines`。
+- `JoinedRun` 先合并整段墨迹，再沿同一条基线变形，适合连写字母和附标。参见[连写文字的几何精度](../docs/ARCHITECTURE.md#连写文字的几何精度)。
+
+`skGlyphJitter` 控制姿态变化，`skRoughness` 控制轮廓扰动。两者都取零时保持原坐标。`skGlyphMode` 可选实心、空心轮廓或带轮廓的排线。
+
+**公式。** `sketchFormula style origin em formula` 以 `origin` 为公式局部原点。`em` 为有限正数，控制变形和笔宽，公式的排版尺寸由 `formula` 决定。各部件共用同一变形，长边补入采样点，使分数线和根号横线跟随手写起伏。
+
+| 公式部件 | 手绘结果 |
+| --- | --- |
+| `FormulaGlyphs` | 使用已排版的字形段，保留位置和颜色。 |
+| `FormulaPath` | 保留原填充规则与描边。 |
+| `FormulaStamp` | 将矢量资产的填充区域合并为单色轮廓，按印章宽高与偏移放回公式。优先使用 `stampColor`，缺省用深色墨水。位图无法提取矢量区域。 |
+
+```haskell
+shadeRegion :: C.Region2 -> C.Draw [C.OverlayNode]
+shadeRegion = sketchRegion (sketchPencil 17) 1 (Just steelBlue) Nothing
+
+joinedLabel :: C.TextSpec -> String -> C.Draw (C.TextMetrics, [C.OverlayNode])
+joinedLabel spec = sketchText (sketchTitleHatch 64) JoinedRun spec (10,32) inkBlack
+
+handwrittenIntegral :: C.Draw [C.OverlayNode]
+handwrittenIntegral = do
+  asset <- F.latex "$\\displaystyle\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}$"
+  let (w,h) = C.assetSizePt asset
+      stamp = C.StampedAsset2D 0 0 w h asset (Just inkBlack)
+      formula = F.Formula (F.InkOnly w h) [F.FormulaStamp stamp]
+  sketchFormula (sketchGlyph 29) (10,12) 12 formula
+```
+
+### 手绘验收
+
+从仓库根目录运行。第一条命令检查接口示例、几何和导出结果，第二条保留[手绘海报](demos/SketchShowcase.hs)的 PDF 和同名 SVG。
+
+```sh
+python3 -B lab/scripts/check_lab.py --all
+python3 -B lab/scripts/mathdraw-lab lab/demos/SketchShowcase.hs --target figure -o review/lab/28_sketch_showcase.pdf --both
+```
+
+| 对象 | [回归测试](test/Regressions.hs)与审阅要点 |
+| --- | --- |
+| 排线连接与覆盖 | 12 × 12 pt 正方形中挖去 `[4,8] × [4,8]` 方孔，间距 4 pt 的折返线不得穿孔。10 × 500 pt 矩形按 1 pt 间距排线，末行应到达 `y = 499.5`。 |
+| 布尔区域 | `regionProbe` 核对并、交、差、异或、孔中岛和连接两块区域的 2 pt 窄桥。排线宽 5 pt、间距 4 pt。空区域和无画笔时均无墨迹。 |
+| 导出像素 | [`check_region_ink`](scripts/check_lab.py) 用 Poppler 和 librsvg 按 8 像素/pt 渲染 PDF 和 SVG，与解析矩形集合比较。排除页面外框和轮廓上 1 像素的抗锯齿带，分别检查内侧漏画和外侧溢墨。 |
+| 连写与定位 | `joinedArabic` 对 `الرياضيات والهندسة` 单句、八次重复及带附标和首尾空格的文字，比较显式脚本与自动推断的结果。零扰动时逐点核对墨迹坐标，排线裁剪与第一笔轮廓重合。`shapedText` 另查拉丁、中文、希伯来文和纯空白。 |
+| 公式与标注 | `formulaInk` 核对字形、描边和缩放印章。`mapArrow` 的实心箭头在嵌套裁剪与四种填充下均须保留。 |
+
+合订本第 117 页的第 01 栏展示四种布尔区域。第 02 栏 C 行对照连写阿拉伯文和逐字形希伯来文，E 行对照高斯积分的 LaTeX 原稿与手绘稿，重点核对上下限、指数、根号和分数线。第 04 栏的流形映射应有实心箭头。第 118 页 B 图使用另一种选择条件，见[投影变换六例](../docs/ARCHITECTURE.md#投影变换六例)。
+
+### 投影笔迹
 
 [Sketch.hs](src/MathDraw/Lab/Sketch.hs) 中两支笔均交给 `MathDraw.Core.rewrite`。`sketchPen` 选择 `StrokeForm`，`hatchShadow` 在 `makeBands` 之后选择 `BandForm`。色带按编号除以级数分档，阈值为 0.25、0.5。常量场取实际亮度。排线间距和笔宽按 pt 指定，须为有限正数。
 
 两者的签名均为 `SketchStyle -> C.PaintView -> Either C.DrawError C.Edit`。
 
+例如，`firstCurve` 只保留第二个面板中输入序号为 0 的曲线的可见描边。`drawRims` 在原位置改写可见轮廓，保留其余内容。
+
 ```haskell
+firstCurve :: C.BoxTransform
+firstCurve = C.keepOnly (C.allOf
+  [ C.atPanel [1], C.fromNode (C.CurveAt 0), C.visiblePen
+  , C.roles [C.CurveRole], C.formIs C.StrokeForm ])
+
 drawRims :: C.Box2D -> C.Draw C.Box2D
 drawRims panel =
   let rims = C.allOf [C.roles [C.OutlineRole], C.formIs C.StrokeForm, C.visiblePen]
   in C.transformBox (C.rewrite rims (sketchPen (sketchPencil 11))) panel
 ```
 
-`C` 表示 `MathDraw.Core`。裁剪、父组透明度、虚线相位和原画序由内核保持。完整案例见 [BoxTransformShowcase](demos/BoxTransformShowcase.hs)。
+内核保持裁剪、父组透明度、虚线相位和原画序。完整案例见 [BoxTransformShowcase](demos/BoxTransformShowcase.hs) 和[六页验收表](../docs/ARCHITECTURE.md#投影变换六例)。

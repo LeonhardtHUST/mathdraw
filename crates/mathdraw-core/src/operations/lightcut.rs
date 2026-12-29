@@ -580,7 +580,7 @@ pub(crate) fn cut_by_plane(mesh: &TriMesh3D, plane: [f64; 4], opts: PlaneCutSpec
     Ok(SplitResult { negative, positive })
 }
 
-fn inherit_edges(src: &TriMesh3D, dst: &mut TriMesh3D, ids: &HashMap<u32, u32>, cache: &EdgeSplitCache) {
+fn inherit_edges(src: &TriMesh3D, dst: &mut crate::MeshGeometry, ids: &HashMap<u32, u32>, cache: &EdgeSplitCache) {
     let mut originals = HashMap::new();
     for (t, f) in src.indices.iter().enumerate() {
         for k in 0..3 {
@@ -644,8 +644,9 @@ fn finish_cap(
             }
         }
     }
+    let face_count = mesh.indices.len();
     if let Some(masks) = &mut mesh.grid_edges {
-        masks.resize(mesh.indices.len(), 0);
+        masks.resize(face_count, 0);
     }
     let coords =
         crate::geometry::topology::topo_positions(&mesh).map_err(|e| SplitError::new("CAP_FAILED", e.to_string()))?;

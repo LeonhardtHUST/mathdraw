@@ -220,6 +220,10 @@ MathDraw 采用严格的前后端进程解耦架构：纯 Haskell2010 前端负�
 
 \id{runMathDraw} 管理 Unix 套接字，连接开始时校验 Core RPC v14。\id{withScope} 成功退出后可以把明确选取的资源交给直接父作用域，未交接的局部引用失效。面板、网格和素材共用规则，daemon 区分对外资源引用与缓存数据身份。默认 512~MiB 的 LRU 由 \id{--max-cache-mb} 配置。缓存命中可生成新的有效引用，同一数据留在缓存也不会恢复已过期的引用。
 
+网格的顶点、索引、来源、拓扑和边信息存放于 \id{Arc<MeshGeometry>}。每个 \id{TriMesh3D} 独立持有可选顶点色。直接赋色和标量色图共用几何，写几何时 \id{Arc::make_mut} 分离仍有其他持有者的缓冲区。
+
+缓存按向量容量计量。几何、曲面实例、曲面定义和采样网格分别按分配身份去重，最后一个持有条目释放时扣除。格点逆映射的索引留在 \id{GridSurface} 中，需要预留。求交的临时 BVH 随调用释放。面板申请新容量，逐出可回收条目后仍不够时返回 \id{CACHE_BUDGET_EXCEEDED}。缓存计费、面排序的工作区预算和进程驻留内存分别衡量不同资源。
+
 每个 Core RPC 请求帧最多 256~MiB，读取端先检查长度再分配。协议、发行清单、CLI 和 Haskell 库配套更新。外部 CAS 独立使用 JSON Lines v2（详见 \id{docs/CAS_ADAPTER.md}）。
 
 \subsection{原生文字与独立 PDF}
@@ -287,7 +291,7 @@ PDF 按实际面板收集文字，按字体实例预检权限并构建子集。�
   \begin{itemize}
     \item \id{SurfaceGeometry} 承载唯一的不可变数学定义（\id{Plane}、\id{Sphere}、\id{Frustum}、\id{Implicit(ImplicitSurface)}、\id{SampledGrid}(\id{Arc<GridSurface>})、\id{Discrete}）；\id{SurfaceKind}（\id{Discrete} / \id{Planar} / \id{SmoothCurved}）严格由 \id{SurfaceGeometry::kind()} 派生，不再手动并行维护。
     \item \id{SurfaceInstance} 记录单次空间放置的唯一运行标识 \id{id: SurfaceId}、跨切分片共享的底层支撑曲面标识 \id{support_id: SurfaceId}、可逆仿射变换 \id{placement: AffinePlacement}（校验底行 \code{[0,0,0,1]} 拒绝透视矩阵，并以尺度无关线性行列式判别奇异性）以及可选参数映射域 \id{chart: Option<ChartDomain>}（含周期范围、旋转轴、世界空间裁切半空间 \id{clip_planes} 与非平面切分标记 \id{has_nonplanar_cut}）。贴花（\id{Decal}）同时记录宿主曲面的 \id{support_id}，自遮挡豁免与布尔/切分后的宿主存活面片裁剪（\id{Cover::partition}）均按 \id{support_id}、朝向与视图射线深度邻近度判定（显式悬浮贴花走独立路径，宿主贴花要求有效的保留域），\id{primary_chart} 仅扫描 \id{face_sources} 实际引用的活跃曲面。
-    \item \id{TriMesh3D::surfaces}（\id{Vec<Arc<SurfaceInstance>>}）、可选的每面来源 \id{face_sources: Option<Vec<FaceSource>>}（含连通片的 \id{flipped} 定向）以及 \id{topology: TopologyMap}（避免布尔重建后反复按坐标重新焊接）绑定每个三角面的真实数学来源。水密性校验 \id{is_watertight_mesh} 严格要求有向孪生半边 $(u,v)$/$(v,u)$ 唯一成对且顶点邻域单连通。缓存字节估算按 \id{Arc::as_ptr} 去重统计共享曲面与隐式表达式内存。
+    \item \id{MeshGeometry::surfaces}（\id{Vec<Arc<SurfaceInstance>>}）、可选的每面来源 \id{face_sources: Option<Vec<FaceSource>>}（含连通片的 \id{flipped} 定向）以及 \id{topology: TopologyMap}（避免布尔重建后反复按坐标重新焊接）绑定每个三角面的真实数学来源。水密性校验 \id{is_watertight_mesh} 严格要求有向孪生半边 $(u,v)$/$(v,u)$ 唯一成对且顶点邻域单连通。缓存字节估算按 \id{Arc::as_ptr} 去重统计共享曲面与隐式表达式内存。
   \end{itemize}
   \item \textbf{世界空间一阶归一化隐式求值（\id{ImplicitEval}）}：对于局部到世界的可逆仿射变换 $\mathbf{p} = A\mathbf{q} + \mathbf{b}$（$\det A \ne 0$），局部逆坐标为 $\mathbf{q} = A^{-1}(\mathbf{p} - \mathbf{b})$，世界空间梯度按协变律变换：
   \begin{equation}
@@ -378,7 +382,7 @@ PDF 按实际面板收集文字，按字体实例预检权限并构建子集。�
 \subsubsection{拓扑、变换与数学计算契约}
 
 \begin{itemize}
-  \item \textbf{共享拓扑与曲面定向}：布尔重建输出在 \id{TriMesh3D::topology} 中持久化共享拓扑顶点索引，减少后续按坐标二次焊接的误差；水密性校验升级为严格有向孪生半边 + 顶点邻域单连通；同源曲面的不同连通片各自独立计算 \id{FaceSource.flipped}，平滑组按 \id{(SurfaceId, flipped)} 隔离，杜绝空腔差集的法向反转与窄条污染。
+  \item \textbf{共享拓扑与曲面定向}：布尔重建输出在 \id{MeshGeometry::topology} 中持久化共享拓扑顶点索引，减少后续按坐标二次焊接的误差；水密性校验升级为严格有向孪生半边 + 顶点邻域单连通；同源曲面的不同连通片各自独立计算 \id{FaceSource.flipped}，平滑组按 \id{(SurfaceId, flipped)} 隔离，杜绝空腔差集的法向反转与窄条污染。
   \item \textbf{仿射变换与切分域的验证}：\id{AffinePlacement::from_mat4} 显式拒绝透视矩阵并以归一化列向量行列式做尺度无关可逆性检验，\id{SurfaceInstance::with_transform} 改为可失败传播；\id{RetainedDomain::UnresolvedTrim} 显式标记无法可靠恢复的切分域，\id{primary_chart} 仅扫描活跃面；隐式求值梯度下界降至 \id{1e-300} 以保持极端缩放方程的归一化稳定性。
   \item \textbf{确定性的边界验证与回滚}：\id{operations/boundary.rs} 采用 \id{BTreeMap} 确定性遍历、局部 1-ring 边长位移上限与不动点回滚循环（避免多点同时移动引发的级联翻转），成对切分结合支撑对、空间邻桶与双向唯一性查找匹配，整片通过覆盖与接触检查后原子提交。
   \item \textbf{数值求值与符号计算}：\id{mathdraw-core::primitives::expr} 独立于几何与 CAS，提供通用有限规范 \id{Expr} AST（区分精确整数、浮点近似与命名常数 \id{pi}/\id{e}）、编译态槽索引 \id{NumericFunction} 热循环与域安全一阶 AD（拒绝负底数非常数幂的非法求导）；外部符号计算经 \id{mathdraw-cas-worker} Protocol v2（\id{expression_schema: 1}、\id{Completeness}、\id{SymbolicError}）与 \id{CasWorkerClient}（能力路由、共享总超时预算、业务错误保活、核心层奇点残差复核、守护进程按需懒启动）彻底与几何求交逻辑解耦。
@@ -573,6 +577,7 @@ Core RPC v14 的 \id{meshRegion :: Region2 -> Draw Mesh3D} 与 \id{meshExtrude :
 
 \begin{itemize}
   \item \textbf{统一二维叠层节点树（\id{Overlay2DLayer} / \id{OverlayNode}）}：采用单一递归节点树（\code{OverlayPath | OverlayStamp | OverlayGroup}）统一表达路径、贴印与带局部裁剪/透明度的子组的任意交错画序；每层保有独立的 \id{overlayClip} 与 \id{overlayOpacity}，并刻意不为 \id{Overlay2DLayer} 实现 \id{Monoid}（避免静默丢弃或误合并裁剪域；多层通过 \code{mconcat (map overlayNode layers)} 显式顺序组合），使 PDF、SVG 与 MDVA 共享唯一画序契约。
+  \item \textbf{Lab 区域、连写和公式}。\id{sketchRegion} 通过 \id{regionComponents} 取得外环和孔，在共同坐标中排线，借助 \id{OverlayGroup} 裁剪完整笔画。居中轮廓独立绘制。\id{sketchText} 保留原始度量。\id{PerGlyph} 分别调整字形姿态。\id{JoinedRun} 按字形绕向处理孔洞后合并整段墨迹，再以共用基线连续变形。\id{sketchFormula} 对定位字形、路径和矢量印章共用同一变形。
   \item \textbf{投影内容的选择和改写}。\id{transformBox} 接受 \id{BoxTransform} 与 \id{Box2D}，返回 \id{Draw Box2D}。投影、叠放、改写和导出共用按画序排列的 \id{PanelLayer} 与 \id{Paint}。原始节点、子项、面板和叠放位置、用途、当前绘制形式与消隐结果分别记录。共享资源按实际分配记账。
     \begin{itemize}
       \item \id{keepOnly} 只保留命中内容。\id{makeBands} 和 \id{makeContours} 按真实覆盖分层，主成分占比不足时报错。色带回调读取每级扣除更高级覆盖后的区域，保留孔洞与孤岛。\id{simplifyPaths} 只改描边，对量化后的折线和三次曲线核验误差。
@@ -582,6 +587,42 @@ Core RPC v14 的 \id{meshRegion :: Region2 -> Draw Mesh3D} 与 \id{meshExtrude :
   \item \textbf{语义文字与定位字形（\id{GlyphRun} / \id{shapeText} / \id{glyphRunFromPositioned}）}：若仅将文字展平为路径（outlines），会丢失字体身份与 Unicode 语义，导致 PDF 不可选中检索且多页体积膨胀；但微核又必须保持零 TeX 依赖。因此在 Core 引入带字体指纹、字形 ID 与可选 UTF-8 源码映射的 \id{GlyphRun} 句柄：\id{shapeText} 负责单段原生塑形，\id{glyphRunFromPositioned} 承接外部排版器（如 Lab 的 \id{realtime-tex}）产出的精确定位字形，并将语义一路穿透至 \id{shipoutPdf} 的字体子集嵌入（\id{PdfPreferEmbedded} / \id{PdfRequireEmbedded}），兼顾出版级可检索文字与外部公式后端解耦。
   \item \textbf{三维体场与带符号距离（\id{Field3D} / \id{SDF3D}）}：\id{meshFromField3D} 与 \id{meshFromImplicit} 先按体素数与封盖面积估算三角形上界，仅在可能超过 400 万面预算时先行无分配计数（$80^3$ 极端交替场实测峰值 RSS 由 358.9~MiB 降至 11.0~MiB，降幅 96.9\%）；等值面残差采用先按公共尺度规约再相减，避免极端 \id{f64} 动态范围下减法溢出；\id{meshFromImplicit} 在开放边界模式采用盒约束牛顿投影（0--4 步）配合一环翻面回退，保证投影顶点不越出采样盒。三维 SDF 中，\id{SdfWindingNumber} 基于分层广义绕数（阈值 0.5），不强制水密并在开放网格上平滑退化；\id{SdfPseudonormal} 强制局部拓扑水密（否则 \id{OPEN_MESH_SDF}）；查询与构建模式不一致直接返回 \id{SDF_MODE_MISMATCH}。
 \end{itemize}
+
+\subsubsection{透明画序的取样对照}
+
+在 $240\times200$~pt 的正交视图中，红色平面位于 $z=1$，不透明度为 0.5。宽 8~pt 的黑色实线位于 $y=z=0$，从 $x=-0.5$ 延伸至 $x=0.5$。关闭扰动、加粗与重复描线。用 Poppler 和 librsvg 分别将 PDF 和 SVG 渲染为 $960\times800$ 像素，比较 $(480,400)$ 的线心 RGB。
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}lYYYY@{}}
+\toprule
+隐藏笔 & 原画序 & 原位改写 PDF & 原位改写 SVG & 两格式描边置顶 \\
+\midrule
+\id{InScene} & 黑线 $\to$ 红面 & (111, 0, 0) & (112, 0, 0) & (0, 0, 0) \\
+\id{AboveFills} & 红面 $\to$ 黑线 & (0, 0, 0) & (0, 0, 0) & (0, 0, 0) \\
+\bottomrule
+\end{tabularx}\par}
+
+原位改写保留了两个格式各自直接导出的线心颜色。将笔迹统一置顶会抹去 \id{InScene} 的透射效果，因此 \id{rewrite} 在原位置替换笔画，并保留所在组的裁剪与透明度。
+
+\subsubsection{连写文字的几何精度}
+
+逐字形围绕最低点倾斜时，4~pt 的下伸差在斜率 0.065 下使接点错开 0.26~pt。\id{JoinedRun} 按各字形的非零绕数处理孔洞，在守护进程中求并集。Lab 按自然墨迹高度提取轮廓，加回 \id{inkBounds} 的左、下偏移。在同一基线上先按纵坐标水平移动，再按新横坐标垂直移动，同一接点始终映射到相同位置。
+
+取合订本第 117 页第 02 栏 C 行的阿拉伯语样句，用 Noto Naskh Arabic Bold、20.5~pt 从右向左排版，重复时句间放一个空格。关闭手绘扰动并对齐墨迹框。整段展平使用 \id{FillNonZero} 和 \id{AssetFlattenSpec 12}，逐字形展平使用文字资产的默认精度。
+
+{\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}lYYY@{}}
+\toprule
+样句份数 & 整段展平总顶点数 & 逐字形求并总顶点数 & 每份样句的对称差面积 \\
+\midrule
+1 & 1,254 & 3,669 & 1.79~pt$^2$ \\
+8 & 4,372 & 29,348 & 12.89~pt$^2$ \\
+\bottomrule
+\end{tabularx}\par}
+
+每份样句均有 19 个连通分量和 5 个孔。对称差衡量两组覆盖的差异。整段展平的容差随路径尺度增大。逐字形展平使单字精度独立于句长，代价是更多顶点与布尔运算。
 
 \subsection{纯矢量二进制动画格式 \id{MDVA} 的设计理由与编码策略}
 
@@ -637,8 +678,11 @@ Core RPC v14 的 \id{meshRegion :: Region2 -> Draw Mesh3D} 与 \id{meshExtrude :
 \endfoot
 \bottomrule
 \endlastfoot
-映射箭头的尖端几乎消失。长 0.20 的普通填充三角形经间距 0.18 的排线处理后只剩一段斜线。 & \id{mapArrow} 用 \id{EuPolygonMark} 表示实心标记，复用多边形绘制。 \id{sketchEuclid} 保留标记。\id{lab/test/Regressions.hs} 在嵌套裁剪下检查四种填充及同尺寸普通三角形。单页 PDF、SVG 与合册第 117 页在 1、2、4 倍下仅箭头尖有变化。 \\
-\id{09-gouraud-800-2048} 的面排序工作区峰值为 522,240,584 字节。另有 387,085,552 字节缓存占用，面板入缓存还需 194,561,032 字节。 & \id{scripts/render_stress.py --full --figure 9 --format pdf} 在默认 512 MiB 缓存下报告 \id{CACHE_BUDGET_EXCEEDED}。单独使用 \id{--max-cache-mb 640} 生成 2,885,008 字节的 PDF。缓存占用待查。 \\
+映射箭头的尖端几乎消失。长 0.20 的普通填充三角形经间距 0.18 的排线处理后只剩一段斜线。 & \id{mapArrow} 用 \id{EuPolygonMark} 表示实心标记，复用多边形绘制。 \id{sketchEuclid} 保留标记。\id{lab/test/Regressions.hs} 在嵌套裁剪下检查四种填充及同尺寸普通三角形。单页 PDF、SVG 与合册第 117 页的第 04 栏保留实心箭头。 \\
+排线端点在边界上，弯曲、圆端帽和笔宽仍可能使笔迹越界。 & \id{regionProbe} 使用 5~pt 宽的排线检查四种布尔结果、孔中岛和 2~pt 窄桥。 \id{check_region_ink} 在 PDF 和 SVG 上对照解析区域，仅排除一像素的抗锯齿边界。 \\
+字形各自以最低点倾斜。下伸相差 4~pt 时，接点错开 0.26~pt。零抖动仍改变位置。 & \id{joinedArabic} 和 \id{shapedText} 检查单句、八次重复、脚本推断、附标、空白和多语种坐标。\id{formulaInk} 检查字形、描边和缩放印章。手绘高斯积分见第 117 页第 02 栏。 \\
+\id{09-gouraud-800-2048} 有 128 万个面。赋色复制几何，缓存还把数组乘二估算临时 BVH。加上面板共需 581,646,584 字节。 & 网格缓存回归检查共享、写隔离、容量、最后一次释放和差一字节时拒绝面板。原始网格占 145,017,232 字节，着色增加 8,388,608 字节，面板增加 194,561,032 字节。冷、热会话的 PDF 均为 2,885,008 字节，和放宽缓存生成的参考文件逐字节相同。 \\
+压力图报告累加缓存快照，同一份内存被重复统计。 & \id{profile_metrics} 对每次请求结束时的独占字节和共享字节求和，再取最大值。\id{cache_peak_bytes} 和条目数来自同一时刻。回归测试覆盖两项各自在不同时间达到最大值的情形。 \\
 三维 SVG 按原始画序逐面写入，背面和被几个前面联合遮住的区域仍占用大量路径。 & 直接导出和叠放网格共用覆盖计算。\id{a_jointly_hidden_face_disappears_but_a_visible_corner_keeps_its_source}、\id{disjoint_paints_can_share_a_path_but_crossings_keep_their_order} 核对完整遮挡、露出一个网格的角和交叉画序。 \\
 密集网格的内部共边分别抗锯齿，低倍率时本该全黑的区域变灰。仅消掉共边还可能封住小孔。 & 同色面消去内部边，多色面按可见色铺底并整批裁剪。\id{a_hole_survives_half_edge_cancellation} 检查内外环。\id{benchmark_svg.py --check-grid} 在三种密度和三档倍率下要求中心取样区每个像素均为不透明黑。 \\
 重复的文字轮廓和描边属性占用大量 XML。直接把路径连起来会改变端帽、虚线相位和半透明叠加。 & 字形复用原始轮廓，路径共享可继承的样式。\id{repeated_letters_share_outlines_across_sizes_but_keep_each_placement_and_ink}、\id{sharing_pen_attributes_keeps_stroke_caps_dash_phases_and_independent_alpha}、\id{overlapping_glass_shares_ink_but_each_face_is_composited_in_order} 以及网格边回读检查实际绘制次数和位置。 \\
@@ -670,13 +714,38 @@ GHC 直编报找不到 \id{Network.Socket}，已安装依赖实际位于 Cabal s
 \end{longtable}
 }
 
+\subsection{投影变换六例}
+
+\textbf{合订本第 118 页 B 图右栏的箭头缺口是预期结果。} 左栏的三维锥形箭头在投影时已遮住一段红线。右栏 \textsf{All projected strokes} 仅保留 \id{OutlineRole}、\id{CurveRole}、\id{EdgeRole} 中的 \id{StrokeForm}。箭头的锥面和锥边均属 \id{MarkerRole}，因此被筛掉。\id{transformBox} 不重新计算三维可见性，被遮住的区间仍留空。要保留箭头，可选用 \code{C.keepOnly (C.anyOf [lineInk, C.roles [C.MarkerRole]])}。第 117 页第 04 栏的二维 \id{mapArrow} 使用 \id{EuPolygonMark}，手绘后应保留实心箭头。
+
+{\small
+\renewcommand{\arraystretch}{1.24}
+\begin{tabularx}{\linewidth}{@{}llY@{}}
+\toprule
+页码 & \id{review/lab/} 单页文件主名 & 核对要点 \\
+\midrule
+118 & \id{29a_box_transform_lines} & 标记筛选、隐藏笔的虚线相位和省略区间。 \\
+119 & \id{29b_box_transform_rdo} & 量化后的 0.25~pt 误差预算及端点位置。 \\
+120 & \id{29c_box_transform_wash} & 可见轮廓与空间曲线、玻璃前后的画序和原色。 \\
+121 & \id{29d_box_transform_sketch} & 比较先手绘与先简化，检查接续、遮挡和虚线。 \\
+122 & \id{29e_box_transform_hatch} & 暗部两种排线、亮部留白、孔和孤岛。 \\
+123 & \id{29f_box_transform_animation} & 第 0、5、15 帧的原始渐变与 16 级色带和拟合描边。 \\
+\bottomrule
+\end{tabularx}\par}
+
+六页示例与动画共用 \id{lab/demos/BoxTransformShowcase.hs} 中的场景。页码见 \id{review/mathdraw_demos.index.tsv}。手绘接口、复验步骤与可编译示例见 \id{lab/API_REFERENCE.md}。
+
 \subsection{性能基线}
 
 SVG 体积、加载和重绘。按\id{scripts/audits/svg_sizes.tsv}对照 \id{14e59df}。116 份单页共 250,302,126 → 64,521,732 字节（−74.22\%），与 PDF 的总字节比为 7.24 → 1.87。46 份全尺寸压力样例共 175,835,912 → 31,575,855 字节。七页在 librsvg 的含解析首次绘制中位数之和为 14,404 → 2,672 毫秒，双倍重绘为 9,535 → 2,862 毫秒。Chrome 的 15 页首次截图合计为 21,299 → 8,002 毫秒，放大截图为 5,616 → 4,899 毫秒，其中七页放大耗时增加。单文件 SMIL 另测，21 帧球面外翻重建文件为 2,078,946 字节。逐页计时与验证范围见 \id{docs/SVG.md}。
 
-本轮合订本 \id{review/mathdraw_demos.pdf} 共 146 页，42,578,348 字节。同目录的 137 页从 43,860,324 降至 41,767,258 字节（−4.77\%）。新增六张投影变换示例和三张动画关键帧。
+网格缓存。全尺寸 \id{09-gouraud-800-2048} 有 641,601 个带色顶点，输出 1 个 Type 4 流。缓存合计 347,966,872 字节，由 554.70~MiB 降至 331.85~MiB（−40.18\%），默认上限 512~MiB。面排序工作区峰值 522,240,584 字节，单独受可见性预算约束。
 
-同一视角序列下，29f 的 20 帧、10 fps 短片从 182,859 降至 47,450 字节（MDVA），含播放器的 HTML 从 261,793 降至 107,040 字节。马克杯 20 帧、1 fps 样片的 Rust 与 Haskell 输出分别为 77,677 和 145,983 字节（MDVA）、141,573 和 219,637 字节（HTML）。MDVA 超出 Rust 大小的 180\% 参考线 6,165 字节，短片单项允许额外 11 KiB。
+本轮合订本 \id{review/mathdraw_demos.pdf} 共 146 页，42,641,273 字节。同目录的 137 页从 43,860,324 降至 41,830,183 字节（−4.63\%）。新增六张投影变换示例和三张动画关键帧。第 63 页为全尺寸 Gouraud 压力图，第 117 页为 Lab 手绘示例。
+
+同一视角序列下，29f 的 20 帧、10 fps、$402\times250$~pt 短片从 182,859 降至 47,450 字节（MDVA），含播放器的 HTML 从 261,793 降至 107,040 字节。原始投影与变换后单次运行分别耗时 1.21 和 1.53 秒，客户端峰值常驻内存分别为 30,960 和 32,884 KiB，均不含守护进程内存。
+
+马克杯 20 帧、1 fps 样片的 Rust 与 Haskell 输出分别为 77,677 和 145,983 字节（MDVA）、141,573 和 219,637 字节（HTML）。MDVA 超出 Rust 大小的 180\% 参考线 6,165 字节，短片单项允许额外 11 KiB。
 
 Type 4 专项对照的 132 页 PDF 合册为 41,812,395 字节，含 101 个书签。采用发布版相同目录重建的 119 页子集为 30,101,108 字节，发布版为 49,834,432 字节。
 
@@ -739,6 +808,13 @@ python3 -B scripts/render_demos.py --skip-rust-build --filter decal-visibility
 
 各示例的输出路径由示例源码声明。脚本检查是否刷新且非空，并在测试模式下解析 PDF、SVG 根节点和 GLB 头及数据块。缺少 \id{pdfinfo} 会提示跳过 PDF 解析。\id{review/} 汇集用于检查画序、透明度和排版的输出。
 
+Lab 使用独立的 Cabal 项目。文字测试以 \id{fc-match} 选择字体，区域检查使用 Pillow、Poppler 和 librsvg。以下命令分别执行临时目录的全量验收和供人工检查的样例渲染。
+
+\begin{lstlisting}
+python3 -B lab/scripts/check_lab.py --all
+python3 -B scripts/render_lab.py --skip-rust-build
+\end{lstlisting}
+
 \subsection{MDVA 动画示例}
 
 \id{scripts/render_animations.py} 默认生成表~\ref{tab:mdva-demos} 的短样片（\id{--profile sample}），完整导出使用 \id{--profile full}。两档分别写入 \id{review/animations/sample/} 和 \id{review/animations/full/} 下的样例目录。同一目录中有自包含 HTML、配套 MDVA 及示例实际导出的关键帧。HTML 可直接在浏览器打开。
@@ -789,6 +865,7 @@ python3 -B scripts/render_stress.py --figure 10 --format svg
 python3 -B scripts/render_stress.py
 python3 -B scripts/render_stress.py --full
 python3 -B scripts/render_stress.py --figure 3 --format svg --cold 5 --warm 2
+python3 -B scripts/render_stress.py --full --figure 9 --format pdf --warm 1
 python3 -B scripts/render_stress.py --figure 14
 python3 -B scripts/render_stress.py --figure 14 --format svg
 python3 -B scripts/audits/check_stroke_exports.py
@@ -852,7 +929,7 @@ Haskell 的 \id{MathDraw.Core} 原语已冻结。实体切分在提交结果前�
   \item \textbf{显式拓扑与边语义}：\id{TriMesh3D} 携带 \id{TopologyMap}（\code{Identity | Indexed}）与稀疏确定性 \id{EdgeTable}（\id{EdgeRole}、\id{EdgeConstraint}、\id{EdgeReconstruction}、\id{ViewEdgeOrigin}）。Manifold、LightCut 与视锥裁剪统一写入边语义与视图裁剪标记（\id{ViewEdgeOrigin::ViewClip}）；\id{visibility/silhouette.rs}、\id{scene/mesh.rs} 与 \id{geometry/rotation.rs} 直接消费拓扑和边表，仅对 \id{EdgeReconstruction::Verified} 的光滑交线子链执行 Bézier 拟合，\id{Locked} / \id{Discrete} 边严格保直。
   \item \textbf{切分两半的共享界面与边界验证}：平面切分（Manifold 与 LightCut）只创建一份数学平面支撑（\id{support_id}），正负两半通过 \id{FaceSource.flipped} 记录相反定向；\id{boundary.rs} 对 Manifold 使用 27 邻桶双向唯一配对与反向片边界核对，对 LightCut 使用源边事件与有向截边检查。两条路径均检查双侧位移预算、一环法向、局部接触并原子回滚。Manifold 原始界面回滚后逐面检查双向覆盖，LightCut 在回投后共用一次封盖三角化；隐式切刀显式分类人工 AABB 闭合面并拒绝 \id{ARTIFICIAL_CLOSURE_INTERSECTION}。
   \item \textbf{仿射变换、保留域与编译后的数值求值}：\id{AffinePlacement} 全链路可失败原子校验；\id{RetainedDomain} 取代布尔标记并显式拒绝 \id{UnresolvedTrim}；生产热路径统一使用编译态 \id{NumericFunction} + 可复用 \id{NumericWorkspace} 与尺度鲁棒 \id{normalize_implicit_eval}；\id{GridSurface} 明确双线性偏导契约。参数网格与平面求交只在参数可唯一恢复且局部横截成立时提交，移动限制在唯一来源单元内。已满足残差门槛的网格边界点逐个复核相邻单元及周期接缝，可原位提交。
-  \item \textbf{共享资源记账、作用域清理与协议版本}：\id{DaemonCache} 对网格共享定义按 \id{Arc} 分配身份跨条目去重，预留惰性格点索引预算，编译程序容量计入共享字节；Haskell \id{withScope} 以 \id{mask} + \id{onException} 保证异常安全与正常清理失败可见；CLI \id{--version}、安装 \id{manifest.json}、守护进程握手与 Haskell 客户端统一对齐 \code{Core RPC 10, CAS 2}。
+  \item \textbf{共享资源记账、作用域清理与协议版本}：\id{DaemonCache} 按 \id{Arc} 分配身份去重网格几何和曲面数据，预留惰性格点索引，计入编译程序容量。Haskell \id{withScope} 以 \id{mask} + \id{onException} 保证异常安全与正常清理失败可见；CLI \id{--version}、安装 \id{manifest.json}、守护进程握手与 Haskell 客户端统一对齐 \code{Core RPC 10, CAS 2}。
 \end{itemize}
 
 \end{document}

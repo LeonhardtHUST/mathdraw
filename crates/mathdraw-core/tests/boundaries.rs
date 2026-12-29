@@ -82,7 +82,7 @@ fn both_solvers_keep_colors_and_clip_uv_geometry() {
     ] {
         let lower = pair.negative;
         let host = lower.primary_chart().unwrap().clone();
-        let colors = lower.vertex_colors.unwrap();
+        let colors = lower.vertex_colors.as_ref().unwrap();
         assert_eq!(colors.len(), lower.vertices.len());
         assert!(colors.iter().any(|c| c[0] > 0.99));
         let uv = unwrap_items(

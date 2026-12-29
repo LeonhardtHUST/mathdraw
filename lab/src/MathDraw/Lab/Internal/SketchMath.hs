@@ -18,7 +18,7 @@ module MathDraw.Lab.Internal.SketchMath
   , sketchSegmentCmds
   , sketchPolylineCmds
   , flattenPathCmds
-  , wobblePathCmds
+  , warpPathCmds
   , transformPathCmds
   , pathBounds
   , hachureFillRings
@@ -311,37 +311,30 @@ flattenPathCmds tol cmds = reverse (finalize curSub accSubs)
       let acc' = if length cur >= 2 then (reverse cur, True) : acc else acc
       in go start start [] acc' rest
 
-wobblePt :: Int -> Double -> Double -> C.Pt2 -> C.Pt2
-wobblePt seed freq amp p@(x, y) =
-  let (wx, wy) = wobbleField2D seed freq amp p
-  in (x + wx, y + wy)
-
-wobblePathCmds :: Int -> Double -> Double -> [C.PathCmd] -> [C.PathCmd]
-wobblePathCmds seed freq amp cmds = go (0.0, 0.0) (0.0, 0.0) cmds
+-- Preserve sampled edges as lines. Long edges need intermediate points so
+-- that a fraction bar or a stem follows the same field as the nearby ink.
+warpPathCmds :: Double -> (C.Pt2 -> C.Pt2) -> [C.PathCmd] -> [C.PathCmd]
+warpPathCmds spacing warp = go (0,0) (0,0)
   where
-    w  = wobblePt seed freq amp
-    wc = wobblePt (seed + 31) (freq * 1.15) (amp * 1.35)
-    maxSeg = max 1.2 (2.6 / max 0.05 freq)
-    subdivideSeg a b =
-      let len = dist2 a b
-          n   = max 1 (min 5 (ceiling (len / maxSeg) :: Int))
-          mk i =
-            let t0 = fromIntegral (i - 1) / fromIntegral n
-                t1 = fromIntegral i / fromIntegral n
-                tm = 0.5 * (t0 + t1)
-                p1 = (fst a + t1 * (fst b - fst a), snd a + t1 * (snd b - snd a))
-                pm = (fst a + tm * (fst b - fst a), snd a + tm * (snd b - snd a))
-            in C.QuadTo (wc pm) (w p1)
-      in if len <= 1.0e-4 then [] else [mk i | i <- [1 .. n]]
+    segment a b
+      | a == b = []
+      | dist2 a b <= spacing = [C.LineTo (warp b)]
+      | otherwise =
+          let n = ceiling (dist2 a b / spacing) :: Int
+              at i = let t = i / fromIntegral n
+                     in warp (fst a + t * (fst b - fst a), snd a + t * (snd b - snd a))
+              quad i = C.QuadTo (at (fromIntegral i - 0.5)) (at (fromIntegral i))
+          in map quad [1 .. n]
     go _ _ [] = []
-    go _ _ (C.MoveTo p : rest) = C.MoveTo (w p) : go p p rest
-    go st cur (C.LineTo p : rest) = subdivideSeg cur p ++ go st p rest
-    go st _ (C.QuadTo c p : rest) = C.QuadTo (wc c) (w p) : go st p rest
-    go st _ (C.CubicTo c1 c2 p : rest) = C.CubicTo (wc c1) (wc c2) (w p) : go st p rest
-    go st _ (C.ArcTo rx ry rot la sw p : rest) = C.ArcTo rx ry rot la sw (w p) : go st p rest
+    go _ _ (C.MoveTo p : rest) = C.MoveTo (warp p) : go p p rest
+    go st cur (C.LineTo p : rest) = segment cur p ++ go st p rest
+    go st _ (C.QuadTo c p : rest) = C.QuadTo (warp c) (warp p) : go st p rest
+    go st _ (C.CubicTo c1 c2 p : rest) = C.CubicTo (warp c1) (warp c2) (warp p) : go st p rest
+    go st cur (C.ArcTo rx ry rot la sw p : rest) =
+      map (C.LineTo . warp) (arcSamples spacing cur rx ry rot la sw p) ++ go st p rest
     go st cur (C.ClosePath : rest) =
-      let closeSeg = if dist2 cur st > maxSeg then subdivideSeg cur st else []
-      in closeSeg ++ (C.ClosePath : go st st rest)
+      let close = if dist2 cur st > spacing then segment cur st else []
+      in close ++ (C.ClosePath : go st st rest)
 
 transformPathCmds :: (C.Pt2 -> C.Pt2) -> [C.PathCmd] -> [C.PathCmd]
 transformPathCmds g = map f

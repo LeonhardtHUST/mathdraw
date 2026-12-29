@@ -261,41 +261,6 @@ pub(super) fn build_instanced_mesh(
     RpcResponse::Handle { handle }
 }
 
-#[cfg(test)]
-pub(super) fn set_vertex_colors(
-    target: &GeomInput,
-    colors: &[[f32; 3]],
-    cache: &mut DaemonCache,
-    pins: &mut HashSet<GeomHandle>,
-) -> RpcResponse {
-    let (h_in, hash_in) = match resolve_geom_input(target, cache, pins) {
-        Ok(v) => v,
-        Err(e) => return RpcResponse::Err { error: e },
-    };
-    let Some(mesh) = cache.peek_mesh(h_in) else {
-        return RpcResponse::Err { error: EngineError::new("INVALID_HANDLE", "invalid mesh handle") };
-    };
-    if mesh.vertices.len() != colors.len() {
-        return RpcResponse::Err {
-            error: EngineError::new(
-                "VERTEX_COLOR_LENGTH_MISMATCH",
-                format!("expected {} vertex colors, got {}", mesh.vertices.len(), colors.len()),
-            ),
-        };
-    }
-    let params_hash = hash_serde(&colors);
-    cache_mesh_with_key(
-        "SetVertexColors",
-        vec![hash_in],
-        params_hash,
-        |c| {
-            c.peek_mesh(h_in).map(|m| m.with_vertex_colors(colors.to_vec())).ok_or_else(|| "invalid mesh handle".into())
-        },
-        cache,
-        pins,
-    )
-}
-
 pub(super) fn bounding_box(target: &GeomInput, cache: &mut DaemonCache, pins: &mut HashSet<GeomHandle>) -> RpcResponse {
     let (h_in, _) = match resolve_geom_input(target, cache, pins) {
         Ok(v) => v,
@@ -368,9 +333,9 @@ pub(super) fn update_mesh_vertices_concurrent(
     RpcResponse::Handle { handle }
 }
 
-pub(super) fn set_vertex_colors_concurrent(
+pub(super) fn set_vertex_colors(
     target: &GeomInput,
-    colors: &[[f32; 3]],
+    colors: Vec<[f32; 3]>,
     cache: &std::sync::Mutex<DaemonCache>,
     pins: &mut HashSet<GeomHandle>,
 ) -> RpcResponse {
@@ -398,7 +363,7 @@ pub(super) fn set_vertex_colors_concurrent(
         }
         (base, hash_in, key)
     };
-    let colored = base.with_vertex_colors(colors.to_vec());
+    let colored = base.with_vertex_colors(colors);
     let content_hash = hash_serde(&("SetVertexColors", hash_in, params_hash));
     let mut guard = cache.lock().unwrap();
     let handle = guard.insert_mesh(colored, content_hash, pins);
@@ -412,10 +377,10 @@ mod tests {
 
     #[test]
     fn vertex_color_length_mismatch_returns_specific_code() {
-        let mut cache = DaemonCache::new(Default::default());
+        let cache = std::sync::Mutex::new(DaemonCache::new(Default::default()));
         let mut pins = HashSet::new();
         let spec = PrimitiveSpec::Sphere { center: [0.; 3], radius: 1., u_segs: 6, v_segs: 3 };
-        let resp = set_vertex_colors(&GeomInput::Inline(spec), &[[1.0, 0.0, 0.0]], &mut cache, &mut pins);
+        let resp = set_vertex_colors(&GeomInput::Inline(spec), vec![[1.0, 0.0, 0.0]], &cache, &mut pins);
         assert!(matches!(resp, RpcResponse::Err { error } if error.code == "VERTEX_COLOR_LENGTH_MISMATCH"));
     }
 

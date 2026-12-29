@@ -282,7 +282,7 @@ impl GridSurface {
     }
 
     pub fn estimated_bytes(&self) -> usize {
-        let base = (self.points.len() + self.normals.len()) * std::mem::size_of::<[f64; 3]>();
+        let base = (self.points.capacity() + self.normals.capacity()) * std::mem::size_of::<[f64; 3]>();
         // The median split gives at least four cells per leaf except at the root.
         // A full binary tree has 2L-1 nodes and stores every cell ID once.
         let cells = self.u_count.saturating_sub(1).saturating_mul(self.v_count.saturating_sub(1));
@@ -379,15 +379,15 @@ impl SurfaceGeometry {
         self.kind() == SurfaceKind::Planar
     }
 
-    pub fn estimated_bytes(&self) -> usize {
+    /// Heap memory owned directly by this definition. Shared grids are budgeted separately.
+    pub fn owned_bytes(&self) -> usize {
         match self {
-            Self::SampledGrid(g) => g.estimated_bytes(),
             Self::Implicit(imp) => {
                 imp.source.capacity()
                     + imp.expr.estimated_bytes()
                     + imp.compiled.as_ref().map_or(0, |f| f.estimated_bytes())
             }
-            _ => std::mem::size_of::<Self>(),
+            _ => 0,
         }
     }
 }
@@ -816,10 +816,5 @@ impl SurfaceInstance {
             placement: self.placement,
             chart,
         })
-    }
-
-    pub fn estimated_bytes(&self) -> usize {
-        let clip_bytes = self.chart.as_ref().map_or(0, |c| c.clip_planes.len() * std::mem::size_of::<[f64; 4]>());
-        std::mem::size_of::<Self>() + clip_bytes + self.geometry.estimated_bytes()
     }
 }

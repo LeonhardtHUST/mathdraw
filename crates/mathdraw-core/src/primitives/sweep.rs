@@ -307,13 +307,14 @@ fn build_sweep_surface(
     }
     let seg_count = if closed_profile { m } else { m - 1 };
     let span_count = if closed_spine { ring_count } else { ring_count - 1 };
+    let geometry = &mut *mesh;
     for i in 0..span_count {
         let row0 = i * m;
         let row1 = ((i + 1) % ring_count) * m;
         for j in 0..seg_count {
             let j_next = (j + 1) % m;
             let (a, b, c, d) = (row0 + j, row0 + j_next, row1 + j, row1 + j_next);
-            crate::mesh::append_cell(&mesh.vertices, &mut mesh.indices, [a, b, c, d]);
+            crate::mesh::append_cell(&geometry.vertices, &mut geometry.indices, [a, b, c, d]);
         }
     }
 

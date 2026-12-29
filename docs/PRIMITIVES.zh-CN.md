@@ -318,7 +318,7 @@ bandFillRule :: BandView -> FillRule
 bandRegions :: BandView -> [ProfileRegion]
 ```
 
-下例保留线条和三维箭头，只简化第二条曲线的可见段。删除标记不会恢复已被箭头遮住的线段。
+下例用 `ink` 保留线条和三维箭头，只简化第二条曲线的可见段。[合订本第 118 页 B 图右栏](ARCHITECTURE.md#投影变换六例)只保留 `linesOnly` 选中的描边，所以箭头被筛掉，它遮住的线段仍留空。
 
 ```haskell
 let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
@@ -335,7 +335,7 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 - `makeBands` 和 `makeContours` 只接收 `MeshForm`。每片透明度应恒定。级数至少为 1，指数为正，最小面积为非负 pt²，浮点数须有限。`ChannelAutoPca r` 要求 `r` 在 [0,1]，主方向解释的方差比例不足时报 `SCALAR_VARIANCE_TOO_LOW`。常量场只产生一层色带。`bandLevel` 从 0 开始，`bandLevels` 为请求级数，`bandRange` 用标量原单位，`bandRegions` 给出同层互斥的外环及孔洞。
 - `simplifyPaths` 只接受 `StrokeForm`。`RdoProfile` 依次为最大几何误差（pt）、坐标步长（pt，0 关闭量化）和编码代价权重，均为有限非负数。色带会改变着色，非零量化与误差预算还会合并相近采样、闭合细缝。几何误差只约束拟合路径，不约束颜色或后端量化。
 - `rewrite` 只接收路径或色带。`Right Keep` 保留输入，`Right (Replace [])` 删除，`Replace paths` 按列表顺序原位放回，保留父级裁剪和透明度。裁剪、遮挡、箭头和接续端点受保护。不可证明安全的扩张会报 `UNSAFE_STROKE_EXPANSION`。`Left` 使整个操作失败，原盒仍可使用。
-- `withTransformBudget` 以字节计。多处限制和 daemon 的 `--max-transform-mb`（默认 512 MiB）取最小值。0 表示不给工作区。超限报 `TRANSFORM_BUDGET_EXCEEDED`。投影视图另受可见性预算约束。`TransformBox` 用 `Start` 提交全部操作。仅命中回调时返回 `Items`，客户端用 `Resume` 整批回写，`Done` 才发布新布局。单条消息上限 256 MiB。示例见[六组变换对照](mathdraw-transform-box-refactor-plan.md)。
+- `withTransformBudget` 以字节计。多处限制和 daemon 的 `--max-transform-mb`（默认 512 MiB）取最小值。0 表示不给工作区。超限报 `TRANSFORM_BUDGET_EXCEEDED`。投影视图另受可见性预算约束。`TransformBox` 用 `Start` 提交全部操作。仅命中回调时返回 `Items`，客户端用 `Resume` 整批回写，`Done` 才发布新布局。单条消息上限 256 MiB。
 
 ### 单段文字与 PDF 策略
 

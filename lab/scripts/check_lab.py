@@ -167,6 +167,48 @@ def run_labspec(sock_path: Path, tmp_dir: Path) -> int:
     return len(actual)
 
 
+def check_region_ink(folder: Path):
+    """Compare the final stroked pixels with the exact support of regionProbe."""
+    from io import BytesIO
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    scale = 8
+    size = (248 * scale, 156 * scale)
+    expected = Image.new("L", size)
+    draw = ImageDraw.Draw(expected)
+
+    def rect(x, y, right, top, ink=255):
+        draw.rectangle(((x+14)*scale, (142-top)*scale, (right+14)*scale-1, (142-y)*scale-1), fill=ink)
+
+    # Union, intersection, difference and the two disjoint XOR components.
+    for left, right in [(5,45), (73,85), (113,127), (167,181), (193,207)]:
+        rect(left,80,right,120)
+    rect(6,6,94,66)
+    rect(18,18,82,54,0)
+    rect(34,28,66,44)
+    rect(106,8,138,60)
+    rect(174,8,206,60)
+    rect(138,33,174,35)
+
+    # Exclude one antialiased edge pixel and the page frame.
+    interior = expected.filter(ImageFilter.MinFilter(3))
+    support = expected.filter(ImageFilter.MaxFilter(3))
+    viewport = (15 * scale, 15 * scale, 233 * scale, 141 * scale)
+    raster = folder / "regions"
+    subprocess.run(["pdftoppm", "-r", str(72*scale), "-singlefile", raster.with_suffix(".pdf"), raster], check=True)
+    svg = subprocess.check_output(["rsvg-convert", "-w", str(size[0]), raster.with_suffix(".svg")])
+    for fmt, source in [("PDF", raster.with_suffix(".ppm")), ("SVG", BytesIO(svg))]:
+        with Image.open(source) as image:
+            if image.size != size:
+                raise AssertionError(f"{fmt} region fixture size {image.size} differs from {size}")
+            ink = image.convert("L").point(lambda p: 255 if p < 160 else 0)
+        missing = ImageChops.subtract(interior, ink).getbbox()
+        escaped = ImageChops.subtract(ink, support).crop(viewport).getbbox()
+        if missing or escaped:
+            raise AssertionError(f"{fmt} region ink {missing=} {escaped=}")
+    print("  PASS: PDF and SVG preserve all Boolean regions, holes, the island and the 2 pt bridge.")
+
+
 def verify_pdf_svg(pdf_path: Path, svg_path: Path, label: str):
     if not pdf_path.exists() or pdf_path.stat().st_size < 1000:
         raise AssertionError(f"{label}: PDF missing or too small: {pdf_path}")
@@ -478,6 +520,7 @@ def run_checks(full):
         tmp_dir = Path(tmp)
         run_labspec(sock, tmp_dir)
         if full:
+            check_region_ink(tmp_dir)
             subprocess.run(['node', str(REPO_ROOT / 'scripts/audits/check_animation.js'),
                             '--projected-ink', str(tmp_dir / 'ink.mdva')], check=True)
         print(f"Rendering {len(jobs)} PDF and SVG pairs")

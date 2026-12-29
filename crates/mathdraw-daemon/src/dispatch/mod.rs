@@ -75,9 +75,7 @@ pub(super) fn dispatch_request(
             &shared.cache,
             pins,
         ),
-        SetVertexColors { target, colors } => {
-            geometry::set_vertex_colors_concurrent(&target, &colors, &shared.cache, pins)
-        }
+        SetVertexColors { target, colors } => geometry::set_vertex_colors(&target, colors, &shared.cache, pins),
         MeshFromField3D { spec, level, boundary, values_le } => field3::mesh_from_field3_concurrent(
             spec,
             level,

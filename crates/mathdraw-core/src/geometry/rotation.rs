@@ -3,7 +3,7 @@ use crate::geometry::topology::TopologyMap;
 use crate::surface::{FaceSource, SurfaceGeometry, SurfaceInstance};
 use crate::tolerance::WorldTolerance;
 use crate::types::RingAxis;
-use crate::{CylinderSpec, MeshVertex, TriMesh3D};
+use crate::{CylinderSpec, MeshGeometry, MeshVertex, TriMesh3D};
 use glam::{DVec2, DVec3};
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -60,22 +60,13 @@ pub(crate) fn frustum(spec: CylinderSpec, top: f64) -> TriMesh3D {
             });
         }
     }
-    let indices = super::mesh::triangulate_param_grid(n + 1, m + 1, &vertices);
+    let mut indices = super::mesh::triangulate_param_grid(n + 1, m + 1, &vertices);
     let wall = SurfaceInstance::frustum(spec.center, spec.radius, top, (spec.z_min, spec.z_max));
     let mut surfaces: Vec<Arc<SurfaceInstance>> = vec![wall];
     let mut face_sources = vec![FaceSource { surface: 0, flipped: false }; indices.len()];
     let mut grid_edges = super::mesh::grid_masks(&indices, n + 1);
     let (mut topo, mut next_id, bottom_ring_ids, top_ring_ids) = build_frustum_topo(n, m, spec.radius, top);
-    let mut mesh = TriMesh3D {
-        grid_edges: Some(grid_edges.clone()),
-        vertices,
-        indices,
-        vertex_colors: None,
-        surfaces: Vec::new(),
-        face_sources: None,
-        topology: TopologyMap::Identity,
-        edges: None,
-    };
+    let mut edges = None;
     if spec.capped {
         for (r, z, is_top, ring_ids) in
             [(spec.radius, spec.z_min, false, &bottom_ring_ids), (top, spec.z_max, true, &top_ring_ids)]
@@ -83,14 +74,7 @@ pub(crate) fn frustum(spec: CylinderSpec, top: f64) -> TriMesh3D {
             if r <= 0. || ring_ids.len() != n {
                 continue;
             }
-            super::mesh::append_cap(
-                &mut mesh.vertices,
-                &mut mesh.indices,
-                CylinderSpec { radius: r, ..spec },
-                n,
-                z,
-                is_top,
-            );
+            super::mesh::append_cap(&mut vertices, &mut indices, CylinderSpec { radius: r, ..spec }, n, z, is_top);
             topo.push(next_id);
             next_id += 1;
             topo.extend_from_slice(ring_ids);
@@ -99,7 +83,7 @@ pub(crate) fn frustum(spec: CylinderSpec, top: f64) -> TriMesh3D {
             let d = if is_top { -z_world } else { z_world };
             let cap_idx = surfaces.len() as u32;
             surfaces.push(SurfaceInstance::plane(normal, d));
-            let table = mesh.edges.get_or_insert_with(EdgeTable::new);
+            let table = edges.get_or_insert_with(EdgeTable::new);
             let supports = [surfaces[0].support_id, surfaces[cap_idx as usize].support_id];
             for i in 0..n {
                 table.insert(
@@ -111,15 +95,22 @@ pub(crate) fn frustum(spec: CylinderSpec, top: f64) -> TriMesh3D {
                     },
                 );
             }
-            face_sources.resize(mesh.indices.len(), FaceSource { surface: cap_idx, flipped: false });
+            face_sources.resize(indices.len(), FaceSource { surface: cap_idx, flipped: false });
         }
     }
-    grid_edges.resize(mesh.indices.len(), 0);
-    mesh.grid_edges = Some(grid_edges);
-    mesh.surfaces = surfaces;
-    mesh.face_sources = Some(face_sources);
-    mesh.topology = TopologyMap::Indexed(topo);
-    mesh
+    grid_edges.resize(indices.len(), 0);
+    TriMesh3D::from_parts(
+        MeshGeometry {
+            vertices,
+            indices,
+            surfaces,
+            grid_edges: Some(grid_edges),
+            face_sources: Some(face_sources),
+            topology: TopologyMap::Indexed(topo),
+            edges,
+        },
+        None,
+    )
 }
 
 /// A ring surface with constant normals along its generators has a straight

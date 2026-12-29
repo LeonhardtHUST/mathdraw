@@ -107,6 +107,25 @@ def peak(pid):
     return 0
 
 
+def profile_metrics(messages):
+    """Sum request costs and keep the cache snapshot with the highest byte count."""
+    metrics = Counter()
+    peak_snapshot = {}
+    for line in messages.splitlines():
+        if not line.startswith("profile "):
+            continue
+        pairs = (pair.split("=", 1) for pair in line.split()[1:])
+        values = {key: int(value) for key, value in pairs if value.lstrip("-").isdigit()}
+        if "own_bytes" not in values:
+            metrics.update(values)
+            continue
+        total = values["own_bytes"] + values["shared_bytes"]
+        if total > peak_snapshot.get("cache_peak_bytes", -1):
+            peak_snapshot = dict(values, cache_peak_bytes=total)
+    metrics.update(peak_snapshot)
+    return metrics
+
+
 def render(binary, folder, case, daemon, env, timeout, row):
     folder.mkdir()
     out = folder / case.output
@@ -127,16 +146,10 @@ def render(binary, folder, case, daemon, env, timeout, row):
             row.update(seconds=time.monotonic() - start, code=proc.returncode, daemon_peak_kib=peak(daemon.pid))
     if proc.returncode or not out.is_file() or not out.stat().st_size:
         raise RuntimeError(f"client failed or output missing, see {folder}")
-    metrics = Counter()
     with server_log.open("rb") as source:
         source.seek(offset)
         messages = source.read().decode(errors="replace") + (folder / "client.log").read_text()
-    for line in messages.splitlines():
-        if line.startswith("profile "):
-            for pair in line.split()[1:]:
-                key, value = pair.split("=", 1)
-                if value.lstrip("-").isdigit():
-                    metrics[key] += int(value)
+    metrics = profile_metrics(messages)
     row["metrics"] = metrics
     check_file(out)
     for name in case.extras:

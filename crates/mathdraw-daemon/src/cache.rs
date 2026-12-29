@@ -57,7 +57,7 @@ pub struct CachedCurveBranches {
 
 pub enum CachedPayload {
     Run(Arc<GlyphRun>),
-    Mesh(std::sync::Arc<TriMesh3D>),
+    Mesh(Arc<TriMesh3D>),
     WrappedAsset(std::sync::Arc<mathdraw_core::Decal>),
     Asset2D(Asset2D),
     PdfDoc(PdfDocData),
@@ -99,17 +99,6 @@ pub(crate) fn hash_serde<T: serde::Serialize>(val: &T) -> u64 {
             NONCE.fetch_add(1, Ordering::Relaxed)
         }
     }
-}
-
-fn estimate_mesh_own_bytes(mesh: &TriMesh3D) -> usize {
-    let v_bytes = mesh.vertices.len() * std::mem::size_of::<mathdraw_core::MeshVertex>();
-    let i_bytes = mesh.indices.len() * std::mem::size_of::<[usize; 3]>();
-    let c_bytes = mesh.vertex_colors.as_ref().map_or(0, |c| c.len() * std::mem::size_of::<[f32; 3]>());
-    // Include approximate BVH overhead factor plus own metadata; shared Arc surfaces are tracked in shared_ledger.
-    (v_bytes + i_bytes + c_bytes + mesh.grid_edges.as_ref().map_or(0, Vec::len))
-        .saturating_mul(2)
-        .saturating_add(mesh.estimated_own_metadata_bytes())
-        .max(256)
 }
 
 fn estimate_wrapped_bytes(poly: &WrappedPolygon3D) -> usize {
@@ -165,6 +154,27 @@ type Ledger = HashMap<usize, usize>;
 
 fn shared<T>(ledger: &mut Ledger, data: &Arc<T>, extra: impl FnOnce(&T) -> usize) {
     ledger.entry(Arc::as_ptr(data) as usize).or_insert_with(|| size_of::<T>() + extra(data));
+}
+
+fn source_mesh_bytes(mesh: &TriMesh3D) -> (usize, Ledger) {
+    let mut ledger = Ledger::new();
+    shared(&mut ledger, &mesh.geometry, |g| {
+        bytes(&g.vertices)
+            + bytes(&g.indices)
+            + bytes(&g.surfaces)
+            + g.grid_edges.as_ref().map_or(0, bytes)
+            + g.face_sources.as_ref().map_or(0, bytes)
+            + g.topology.estimated_bytes()
+            + g.edges.as_ref().map_or(0, |edges| edges.estimated_bytes())
+    });
+    for surface in &mesh.surfaces {
+        shared(&mut ledger, surface, |s| s.chart.as_ref().map_or(0, |c| bytes(&c.clip_planes)));
+        shared(&mut ledger, &surface.geometry, |g| g.owned_bytes());
+        if let mathdraw_core::SurfaceGeometry::SampledGrid(grid) = surface.geometry.as_ref() {
+            shared(&mut ledger, grid, |g| g.estimated_bytes());
+        }
+    }
+    (size_of::<TriMesh3D>() + mesh.vertex_colors.as_ref().map_or(0, bytes), ledger)
 }
 
 fn raster_bytes(r: &mathdraw_core::ProjectedRaster2D, ledger: &mut Ledger) -> usize {
@@ -280,7 +290,7 @@ fn panel_bytes(panel: &RenderedScene2D) -> (usize, Ledger) {
     (own, ledger)
 }
 
-fn shared_run(run: &Arc<GlyphRun>, shared: &mut HashMap<usize, usize>) {
+fn shared_run(run: &Arc<GlyphRun>, shared: &mut Ledger) {
     let font = &run.font;
     let key = Arc::as_ptr(run) as usize;
     let alloc = size_of::<GlyphRun>() + bytes(&run.items) + run.text.as_ref().map_or(0, String::capacity);
@@ -323,7 +333,7 @@ impl DaemonCache {
         &mut self,
         payload: CachedPayload,
         own: usize,
-        shared: HashMap<usize, usize>,
+        shared: Ledger,
         hash: u64,
         pins: &mut HashSet<GeomHandle>,
     ) -> Result<GeomHandle, EngineError> {
@@ -337,7 +347,7 @@ impl DaemonCache {
             }
             self.reserve(need)?;
         }
-        Ok(self.insert_payload_with_shared(payload, own, shared.into_iter().collect(), hash, pins))
+        Ok(self.insert_payload_with_shared(payload, own, shared, hash, pins))
     }
 
     pub fn insert_run(
@@ -528,10 +538,9 @@ impl DaemonCache {
         content_hash: u64,
         session_pins: &mut HashSet<GeomHandle>,
     ) -> GeomHandle {
-        let own_bytes = estimate_mesh_own_bytes(&mesh);
-        let shared = mesh.shared_surface_allocs();
+        let (own_bytes, shared) = source_mesh_bytes(&mesh);
         self.insert_payload_with_shared(
-            CachedPayload::Mesh(std::sync::Arc::new(mesh)),
+            CachedPayload::Mesh(Arc::new(mesh)),
             own_bytes,
             shared,
             content_hash,
@@ -659,14 +668,14 @@ impl DaemonCache {
         content_hash: u64,
         session_pins: &mut HashSet<GeomHandle>,
     ) -> GeomHandle {
-        self.insert_payload_with_shared(payload, own_bytes, Vec::new(), content_hash, session_pins)
+        self.insert_payload_with_shared(payload, own_bytes, Ledger::new(), content_hash, session_pins)
     }
 
     fn insert_payload_with_shared(
         &mut self,
         payload: CachedPayload,
         own_bytes: usize,
-        shared_allocs: Vec<(usize, usize)>,
+        shared_allocs: Ledger,
         content_hash: u64,
         session_pins: &mut HashSet<GeomHandle>,
     ) -> GeomHandle {
@@ -770,6 +779,119 @@ impl DaemonCache {
 mod tests {
     use super::*;
 
+    fn grid(cells: usize) -> TriMesh3D {
+        let n = cells + 1;
+        TriMesh3D::from_param_grid(mathdraw_core::ParamSurfaceGrid {
+            u_count: n,
+            v_count: n,
+            u_range: (0., 1.),
+            v_range: (0., 1.),
+            points: (0..n * n).map(|i| [(i % n) as f64, (i / n) as f64, 0.]).collect(),
+            normals: vec![[0., 0., 1.]; n * n],
+            u_periodic: false,
+            v_periodic: false,
+        })
+    }
+
+    #[test]
+    fn pinned_grid_and_its_gouraud_panel_fit_the_per_cell_cache_budget() {
+        use mathdraw_core::{CameraSpec, ColorRgba, MaterialSpec, Scene3D, SceneMesh, ShadingMode, TransparencyMode};
+
+        // Same live objects and budget per cell as the 800 x 800 stress grid.
+        let cells = 64;
+        let max_bytes = DaemonCacheConfig::default().max_bytes / 800 * cells / 800 * cells;
+        let mut cache = DaemonCache::new(DaemonCacheConfig { max_bytes });
+        let mut pins = HashSet::new();
+        let raw = cache.insert_mesh(grid(cells), 1, &mut pins);
+        let plain = cache.peek_mesh(raw).unwrap();
+        let colors = plain.vertices.iter().map(|v| [v.uv.x as f32, v.uv.y as f32, 0.]).collect();
+        let colored = cache.insert_mesh(plain.with_vertex_colors(colors), 2, &mut pins);
+        let target = glam::DVec3::new(cells as f64 / 2., cells as f64 / 2., 0.);
+        let scene = Scene3D {
+            meshes: vec![SceneMesh {
+                mesh: cache.peek_mesh(colored).unwrap().clone(),
+                material: MaterialSpec {
+                    base_color: ColorRgba::rgb(1., 1., 1.),
+                    back_color: None,
+                    specular: 0.,
+                    shininess: 32.,
+                    crease_angle_deg: 35.,
+                    cel_bands: None,
+                    mesh_edge: None,
+                    transparency: TransparencyMode::PerFacet,
+                    shading: ShadingMode::Gouraud,
+                },
+                silhouette_stroke: None,
+                hidden_silhouette_stroke: None,
+            }],
+            curves: vec![],
+            decals: vec![],
+            labels: vec![],
+            markers_3d: vec![],
+            overlays_2d: vec![],
+            camera: CameraSpec::orthographic(target + 10. * glam::DVec3::Z, target, cells as f64 / 2.),
+            lighting: Default::default(),
+            tuning: Default::default(),
+        };
+        let panel = scene.render_2d((300., 300.)).unwrap();
+        let cost = panel_bytes(&panel);
+        assert!(cost.1.values().sum::<usize>() >= 2 * cells * cells * size_of::<mathdraw_core::ProjectedTri2D>());
+        let output = cache.insert_panel(panel.clone(), 3, &mut pins).unwrap();
+        assert!(cache.total_bytes() <= max_bytes);
+        assert!(cache.peek_mesh(raw).unwrap().vertex_colors.is_none());
+        assert!(cache.peek_mesh(colored).unwrap().vertex_colors.is_some());
+        assert!(cache.get_panel(output).is_some());
+        cache.config.max_bytes = cache.total_bytes() + cost.0 - 1;
+        let error = cache.insert_panel(panel, 4, &mut pins).unwrap_err();
+        assert_eq!(error.code, "CACHE_BUDGET_EXCEEDED");
+        assert_eq!(pins.len(), 3);
+    }
+
+    #[test]
+    fn recoloring_shares_the_grid_and_charges_only_owned_colors() {
+        let mut cache = DaemonCache::new(DaemonCacheConfig { max_bytes: 0 });
+        let (mut first, mut second) = (HashSet::new(), HashSet::new());
+        let source = cache.insert_mesh(grid(16), 1, &mut first);
+        let before = cache.total_bytes();
+        let mesh = cache.peek_mesh(source).unwrap();
+        let colors = vec![[1., 0., 0.]; mesh.vertices.len()];
+        let color_bytes = bytes(&colors);
+        let colored = cache.insert_mesh(mesh.with_vertex_colors(colors), 2, &mut second);
+        assert_eq!(cache.total_bytes() - before, size_of::<TriMesh3D>() + color_bytes);
+        let original = cache.peek_mesh(source).unwrap();
+        let variant = cache.peek_mesh(colored).unwrap();
+        assert!(Arc::ptr_eq(&original.geometry, &variant.geometry));
+        let scalars = vec![0.5; original.vertices.len()];
+        let mapped = variant.with_scalar_colormap(&scalars, mathdraw_core::Colormap::Viridis);
+        assert!(Arc::ptr_eq(&mapped.geometry, &original.geometry));
+        assert_ne!(mapped.vertex_colors, variant.vertex_colors);
+        let mut changed = variant.clone();
+        changed.vertices[0].pos.x += 1.;
+        assert_ne!(changed.vertices[0].pos, original.vertices[0].pos);
+        assert_eq!(variant.vertices[0].pos, original.vertices[0].pos);
+        cache.unpin_session(&mut first);
+        assert_eq!(cache.total_bytes(), before + color_bytes);
+        cache.unpin_session(&mut second);
+        assert_eq!(cache.total_bytes(), 0);
+    }
+
+    #[test]
+    fn mesh_accounting_uses_buffer_capacity_without_a_transient_bvh() {
+        let mut mesh = TriMesh3D::new();
+        mesh.vertices.reserve_exact(50);
+        mesh.indices.reserve_exact(90);
+        let source = grid(4);
+        mesh.vertices.extend_from_slice(&source.vertices);
+        mesh.indices.extend_from_slice(&source.indices);
+        let extra = bytes(&mesh.vertices) + bytes(&mesh.indices);
+        let mut cache = DaemonCache::new(Default::default());
+        let mut pins = HashSet::new();
+        cache.insert_mesh(TriMesh3D::new(), 1, &mut pins);
+        let empty = cache.total_bytes();
+        cache.insert_mesh(mesh, 2, &mut pins);
+        assert_eq!(cache.total_bytes(), 2 * empty + extra);
+    }
+
     #[test]
     fn eviction_invalidates_partial_results_but_keeps_live_hits() {
         let mut cache = DaemonCache::new(DaemonCacheConfig { max_bytes: 400 });
@@ -843,6 +965,12 @@ mod tests {
         let point = chart.eval_uv(0.5, 0.5).unwrap().0;
         assert!(chart.inverse_uv(point).is_some());
 
+        let mathdraw_core::SurfaceGeometry::SampledGrid(grid) = chart.geometry.as_ref() else {
+            panic!("expected sampled grid");
+        };
+        let reserved = &cache.shared_ledger[&(Arc::as_ptr(grid) as usize)];
+        assert_eq!(reserved.ref_count, 2);
+        assert!(reserved.bytes > bytes(&grid.points) + bytes(&grid.normals));
         let shared_after_lazy = cache.shared_bytes();
         assert_eq!(shared_after_lazy, shared_after_one);
 

@@ -546,7 +546,7 @@ mod tests {
             TriMesh3D::sphere(SphereSpec { center: DVec3::new(0.4, 0.0, 0.0), radius: 0.7, u_segs: 16, v_segs: 10 });
         let mut combined = s1.clone();
         let base = combined.vertices.len();
-        combined.vertices.extend(s2.vertices);
+        combined.vertices.extend_from_slice(&s2.vertices);
         combined.indices.extend(s2.indices.iter().map(|&[a, b, c]| [a + base, b + base, c + base]));
         combined.topology = crate::TopologyMap::Identity;
         // Origin lies strictly inside BOTH spheres (winding number = 2 >= 0.5 => negative).

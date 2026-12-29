@@ -25,6 +25,7 @@ pub fn mesh_extrude(region: &Region2Data, spec: ExtrudeSpec) -> Result<TriMesh3D
             topo.push(part.topology_id(vi) + next_topo);
         }
         next_topo = next_topo.checked_add(part_tcount).ok_or("extrusion topology count overflow")?;
+        let part = part.into_geometry();
         mesh.vertices.extend(part.vertices);
         mesh.indices.extend(part.indices.into_iter().map(|f| f.map(|i| i + base)));
     }

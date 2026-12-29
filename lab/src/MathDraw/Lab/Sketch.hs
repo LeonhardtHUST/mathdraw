@@ -5,6 +5,7 @@ module MathDraw.Lab.Sketch
   ( -- * Style Configuration & Presets
     SketchFillStyle (..)
   , GlyphSketchMode (..)
+  , GlyphLayout (..)
   , SketchStyle (..)
   , defaultSketchStyle
   , sketchExcalidraw
@@ -18,6 +19,7 @@ module MathDraw.Lab.Sketch
   , sketchCircle
   , sketchPath
   , sketchPathItem
+  , sketchRegion
   , hachureFillRings
     -- * Orthogonal Layer & Scene Transformers
   , sketchOverlay
@@ -31,10 +33,11 @@ module MathDraw.Lab.Sketch
   , hatchShadow
   ) where
 
+import Control.Monad (when)
 import qualified MathDraw.Core as C
 import MathDraw.Lab.Base (strokeOf)
 import MathDraw.Lab.Euclid
-import MathDraw.Lab.Formula (Formula, FormulaError, formulaToPaths)
+import MathDraw.Lab.Formula (Formula (..), FormulaItem (..))
 import MathDraw.Lab.Internal.SketchMath
 
 -- ============================================================================
@@ -99,6 +102,24 @@ validatePen st
   | otherwise = Right ()
   where parameters = [skRoughness st, skBowing st, skOvershoot st, skNoiseFreq st]
 
+validateHatch :: SketchStyle -> Either C.DrawError ()
+validateHatch st
+  | gap <= 0 || width <= 0 || any (\x -> isNaN x || isInfinite x) [gap,width,skHachureAngle st] =
+      invalidStyle "hatch angle must be finite and width and spacing must be finite and positive"
+  | otherwise = Right ()
+  where
+    gap = skHachureGap st
+    width = skHachureWidth st
+
+profileRings :: [C.ProfileRegion] -> [[C.Pt2]]
+profileRings = concatMap (\part -> C.profileOuter part : C.profileHoles part)
+
+regionPath :: C.Region2 -> C.Draw [C.PathCmd]
+regionPath region = concatMap ring . profileRings <$> C.regionComponents region
+  where
+    ring [] = []
+    ring (p:ps) = C.MoveTo p : map C.LineTo ps ++ [C.ClosePath]
+
 -- The engine keeps placement, opacity, clipping and phase. Only local path
 -- data is returned. Splits along one chain use the same seed and arc domain.
 sketchPen :: SketchStyle -> C.PaintView -> Either C.DrawError C.Edit
@@ -117,11 +138,8 @@ sketchPen st view = do
 hatchShadow :: SketchStyle -> C.PaintView -> Either C.DrawError C.Edit
 hatchShadow st view = do
   validatePen st
-  let gap = skHachureGap st
-      width = skHachureWidth st
-  if gap <= 0 || width <= 0 || any (\x -> isNaN x || isInfinite x) [gap,width,skHachureAngle st]
-    then invalidStyle "hatch angle must be finite and width and spacing must be finite and positive"
-    else Right (maybe C.Keep hatch (C.viewBand view))
+  validateHatch st
+  pure (maybe C.Keep hatch (C.viewBand view))
   where
     hatch band =
       let (lo,hi) = C.bandRange band
@@ -129,32 +147,44 @@ hatchShadow st view = do
           tone | hi == lo = 0.2126*r + 0.7152*g + 0.0722*b
                | otherwise = fromIntegral (C.bandLevel band) / fromIntegral (C.bandLevels band)
           kind = if tone < 0.25 then SketchFillCrossHatch else SketchFillHachure
-          rings part = C.profileOuter part : C.profileHoles part
           cmds = hachureFillRings (st {skFillStyle = kind}) (fromIntegral (C.viewStrokeId view))
-                   (concatMap rings (C.bandRegions band))
+                   (profileRings (C.bandRegions band))
           ink = strokeOf (C.Color 0.09 0.12 0.16 1) (skHachureWidth st)
       in C.Replace [C.Path2DItem cmds Nothing C.FillNonZero (Just ink) | tone < 0.5, not (null cmds)]
 
 
--- Orthogonal transformer on a single Core Path2DItem (fill -> hachure/solid, stroke -> rough passes).
-sketchPathItem :: SketchStyle -> Int -> C.Path2DItem -> [C.Path2DItem]
-sketchPathItem st tag it =
-  let cmds = C.pathCmds it
-      fillItems = case C.pathFill it of
-        Nothing -> []
-        Just col -> case skFillStyle st of
-          SketchFillSolid ->
-            let wCmds = wobblePathCmds (skSeed st + tag * 19) (skNoiseFreq st) (0.35 * skRoughness st) cmds
-            in [C.Path2DItem wCmds (Just col) (C.pathFillRule it) Nothing]
-          _ ->
-            let hCmds = hachureFillPath st (tag * 37 + 11) cmds
-                baseW = maybe 1.0 C.strokeWidth (C.pathStroke it)
-                hSt   = strokeOf col (max 0.35 (baseW * skHachureWidth st))
-            in if null hCmds then [] else [C.Path2DItem hCmds Nothing C.FillNonZero (Just hSt)]
-      penItems = case C.pathStroke it of
-        Nothing -> []
-        Just ss -> strokeItems ss (sketchPath st (tag * 43 + 3) cmds)
-  in fillItems ++ penItems
+-- Clip the finished strokes, including curvature, joins and caps. The outline
+-- is a separate, centred pen and does not affect the fill's support.
+hatched :: SketchStyle -> Int -> [C.PathCmd] -> C.FillRule -> C.StrokeStyle -> [C.OverlayNode]
+hatched st tag clip rule pen
+  | null cmds = []
+  | otherwise = [C.OverlayGroup (C.Overlay2DLayer (Just clip) rule 1 [ink])]
+  where
+    cmds = hachureFillPath st tag clip
+    ink = C.OverlayPath (C.Path2DItem cmds Nothing C.FillNonZero (Just pen))
+
+sketchPathItem :: SketchStyle -> Int -> C.Path2DItem -> [C.OverlayNode]
+sketchPathItem st tag it
+  | null cmds = []
+  | otherwise = fill ++ outline
+  where
+    cmds = C.pathCmds it
+    fill = case C.pathFill it of
+      Nothing -> []
+      Just _ | skFillStyle st == SketchFillSolid -> [C.OverlayPath it {C.pathStroke = Nothing}]
+      Just col -> hatched st (tag * 37 + 11) cmds (C.pathFillRule it) (strokeOf col (skHachureWidth st))
+    outline = case C.pathStroke it of
+      Nothing -> []
+      Just ss -> map C.OverlayPath (strokeItems ss (sketchPath st (tag * 43 + 3) cmds))
+
+sketchRegion :: SketchStyle -> Int -> Maybe C.Color -> Maybe C.StrokeStyle
+             -> C.Region2 -> C.Draw [C.OverlayNode]
+sketchRegion st tag fill pen region = do
+  either C.drawError pure $ do
+    validatePen st
+    when (fill /= Nothing && skFillStyle st /= SketchFillSolid) (validateHatch st)
+  cmds <- regionPath region
+  pure (sketchPathItem st tag (C.Path2DItem cmds fill C.FillEvenOdd pen))
 
 -- ============================================================================
 -- Orthogonal Overlay2DLayer & Euclid Transformers
@@ -164,7 +194,7 @@ sketchOverlay :: SketchStyle -> C.Overlay2DLayer -> C.Overlay2DLayer
 sketchOverlay st layer =
   layer { C.overlayNodes = concatMap (sketchNode st) (zip [0 :: Int ..] (C.overlayNodes layer)) }
   where
-    sketchNode s (idx, C.OverlayPath it) = map C.OverlayPath (sketchPathItem s (idx + 1) it)
+    sketchNode s (idx, C.OverlayPath it) = sketchPathItem s (idx + 1) it
     sketchNode _ (_, stamp@(C.OverlayStamp _)) = [stamp]
     sketchNode s (idx, C.OverlayGroup sub) =
       [C.OverlayGroup (sketchOverlay (s { skSeed = skSeed s + idx * 101 + 7 }) sub)]
@@ -227,8 +257,11 @@ cmdsToEuSegs ss cmds =
 -- Arbitrary Font & Formula Outline Sketching
 -- ============================================================================
 
-jitterGlyph :: SketchStyle -> Int -> Int -> Double -> [C.PathCmd] -> [C.PathCmd]
-jitterGlyph st passIdx idx emSize cmds =
+data GlyphLayout = PerGlyph | JoinedRun deriving (Eq, Show)
+
+jitterGlyph :: SketchStyle -> Int -> Double -> [C.PathCmd] -> [C.PathCmd]
+jitterGlyph st _ _ cmds | skGlyphJitter st == 0 = cmds
+jitterGlyph st idx emSize cmds =
   case pathBounds cmds of
     Nothing -> cmds
     Just (x0, x1, y0, y1) ->
@@ -248,71 +281,117 @@ jitterGlyph st passIdx idx emSize cmds =
           sy  = 1.0 + uSy * jit * 0.065
           ca  = cos ang
           sa  = sin ang
-          ph  = fromIntegral (skSeed st `mod` 97) * 0.13
-          xf (x, y)
-            | jit <= 1.0e-6 =
-                -- Continuous word-level calligraphy wave & slant (keeps cursive Arabic joins intact)
-                let wave = 0.052 * emSize * sin (x * 0.085 + ph)
-                         + 0.026 * emSize * cos (x * 0.175 - ph)
-                    sl   = (-0.065) * (y - y0)
-                in (x + sl, y + wave)
-            | otherwise =
-                let rx0 = (x - cx) * sx
-                    ry0 = (y - cy) * sy
-                    rx1 = rx0 + shx * ry0
-                in (cx + ca * rx1 - sa * ry0, cy + sa * rx1 + ca * ry0 + dy)
-          amp  = max 0.0 (skRoughness st) * 0.044 * emSize
-          freq = skNoiseFreq st * (22.0 / max 6.0 emSize)
-      in wobblePathCmds (skSeed st + passIdx * 97) freq amp (transformPathCmds xf cmds)
+          xf (x, y) =
+            let rx = (x - cx) * sx + shx * ry
+                ry = (y - cy) * sy
+            in (cx + ca * rx - sa * ry, cy + sa * rx + ca * ry + dy)
+      in transformPathCmds xf cmds
 
-sketchGlyphOutlines
-  :: SketchStyle -> Double -> C.Color -> [[C.PathCmd]] -> [C.Path2DItem]
-sketchGlyphOutlines st emSize col outlines =
-  concatMap (renderOne st emSize col) (zip [0 :: Int ..] outlines)
+-- Two shears share one coordinate system across marks, rules and counters.
+-- Each depends only on the other coordinate, so neither can fold the plane.
+deformRun :: SketchStyle -> GlyphLayout -> Int -> Double -> [C.PathCmd] -> [C.PathCmd]
+deformRun st layout pass em
+  | em <= 0 || (jit == 0 && amp == 0) = id
+  | otherwise = warpPathCmds (em / 4) warp
   where
-    roundStroke c w = (strokeOf c w) { C.strokeLineCap = C.CapRound, C.strokeLineJoin = C.JoinRound }
-    fadeColor (C.Color r g b a) f = C.Color r g b (a * f)
-    renderOne s em c (idx, rawCmds)
-      | null rawCmds = []
-      | otherwise =
-          let jCmds  = jitterGlyph s 0 idx em rawCmds
-              passes = max 1 (min 3 (skStrokePasses s))
-              outW   = max 0.45 (0.030 * em)
-              mkOut p =
-                let pCmds = if p == 0 then jCmds else jitterGlyph s p idx em rawCmds
-                    pCol  = if p == 0 then c else fadeColor c 0.72
-                    pW    = if p == 0 then outW else outW * 0.78
-                in C.Path2DItem pCmds Nothing C.FillNonZero (Just (roundStroke pCol pW))
-          in case skGlyphMode s of
-               GlyphWobble ->
-                 let haloW = max 0.30 (0.026 * em)
-                 in [C.Path2DItem jCmds (Just c) C.FillNonZero (Just (roundStroke c haloW))]
-               GlyphOutlineOnly ->
-                 [mkOut p | p <- [0 .. passes - 1]]
-               GlyphHatch ->
-                 let hCmds = hachureFillPath s (idx * 61 + 13) jCmds
-                     hW    = max 0.35 (0.024 * em * skHachureWidth s)
-                     hIt   = [C.Path2DItem hCmds Nothing C.FillNonZero (Just (roundStroke c hW)) | not (null hCmds)]
-                 in hIt ++ [mkOut p | p <- [0 .. passes - 1]]
+    jit = case layout of
+      PerGlyph -> 0
+      JoinedRun -> skGlyphJitter st
+    amp = skRoughness st * 0.044 * em
+    noise = wobbleField2D (skSeed st + pass * 97) (skNoiseFreq st * 22 / em) amp
+    ph = fromIntegral (skSeed st `mod` 97) * 0.13
+    warp (x,y) =
+      let u = x - 0.065 * jit * y + fst (noise (0,y))
+          wave = 0.052 * sin (1.7 * u/em + ph) + 0.026 * cos (3.5 * u/em - ph)
+      in (u, y + jit * em * wave + snd (noise (u,0)))
 
-sketchText
-  :: SketchStyle -> C.TextSpec -> C.Pt2 -> C.Color -> String -> C.Draw [C.Path2DItem]
-sketchText st tspec (ox, oy) col txt = do
-  run <- C.shapeText tspec txt
-  outlines <- C.glyphRunOutlines run
-  let shifted = [transformPathCmds (\(x, y) -> (x + ox, y + oy)) g | g <- outlines, not (null g)]
-      em = max 6.0 (C.textSizePt tspec)
-  pure (sketchGlyphOutlines st em col shifted)
+glyphInk :: SketchStyle -> Int -> Double -> C.Color -> C.FillRule
+         -> (Int -> [C.PathCmd]) -> [C.OverlayNode]
+glyphInk st tag em ink rule draw
+  | null first = []
+  | otherwise = case skGlyphMode st of
+      GlyphWobble -> [C.OverlayPath (C.Path2DItem first (Just ink) rule (Just (strokeOf ink (0.026 * em))))]
+      GlyphOutlineOnly -> outlines
+      GlyphHatch -> hatched hatch tag first rule (strokeOf ink (skHachureWidth st)) ++ outlines
+  where
+    first = draw 0
+    hatch | skFillStyle st == SketchFillSolid = st {skFillStyle = SketchFillHachure}
+          | otherwise = st
+    C.Color r g b a = ink
+    outline pass =
+      let cmds = if pass == 0 then first else draw pass
+          col = if pass == 0 then ink else C.Color r g b (a * 0.72)
+          width = if pass == 0 then 0.030 * em else 0.0234 * em
+      in C.OverlayPath (C.Path2DItem cmds Nothing rule (Just (strokeOf col width)))
+    outlines = map outline [0 .. skStrokePasses st - 1]
 
-sketchFormula
-  :: SketchStyle -> C.Pt2 -> Double -> Formula -> C.Draw (Either FormulaError [C.Path2DItem])
-sketchFormula st (ox, oy) emHint fm = do
-  eItems <- formulaToPaths fm
-  case eItems of
-    Left err -> pure (Left err)
-    Right items ->
-      let convert (idx, it) =
-            let cmds = transformPathCmds (\(x, y) -> (x + ox, y + oy)) (C.pathCmds it)
-                col  = maybe (C.Color 0.1 0.1 0.15 1.0) id (C.pathFill it)
-            in sketchGlyphOutlines (st { skSeed = skSeed st + idx * 23 }) emHint col [cmds]
-      in pure (Right (concatMap convert (zip [0 :: Int ..] items)))
+sketchGlyphOutlines :: SketchStyle -> C.Pt2 -> Double -> C.Color -> [[C.PathCmd]] -> [C.OverlayNode]
+sketchGlyphOutlines st origin em ink = concat . zipWith glyph [0 ..]
+  where
+    glyph idx cmds =
+      let posed = jitterGlyph st idx em cmds
+          draw pass = transformPathCmds (offset origin) (deformRun st PerGlyph pass em posed)
+      in glyphInk st (idx * 61 + 13) em ink C.FillNonZero draw
+
+offset :: C.Pt2 -> C.Pt2 -> C.Pt2
+offset (dx,dy) (x,y) = (x+dx,y+dy)
+
+-- Text assets are normalized to the ink rectangle, not the advance box.
+-- Resolve overlaps before applying a common deformation to the whole run.
+runPath :: C.Pt2 -> C.Color -> C.GlyphRun -> C.Draw [C.PathCmd]
+runPath origin ink run = case C.inkBounds (C.glyphRunMetrics run) of
+  Nothing -> pure []
+  Just (l,b,_,t) -> do
+    asset <- C.assetGlyphRun ink run
+    cmds <- C.regionFromAsset (t-b) asset >>= regionPath
+    pure (transformPathCmds (offset (offset origin (l,b))) cmds)
+
+validateGlyph :: SketchStyle -> Double -> C.Draw ()
+validateGlyph st em = either C.drawError pure $ do
+  validatePen st
+  let jit = skGlyphJitter st
+  when (not (em > 0) || isInfinite em) (invalidStyle "em size must be finite and positive")
+  when (not (jit >= 0) || isInfinite jit) (invalidStyle "glyph jitter must be finite and nonnegative")
+  when (skGlyphMode st == GlyphHatch) (validateHatch st)
+
+sketchText :: SketchStyle -> GlyphLayout -> C.TextSpec -> C.Pt2 -> C.Color -> String
+           -> C.Draw (C.TextMetrics, [C.OverlayNode])
+sketchText st layout spec origin ink txt = C.withScope C.ReleaseAll $ do
+  let em = C.textSizePt spec
+  validateGlyph st em
+  run <- C.shapeText spec txt
+  nodes <- case layout of
+    PerGlyph -> do
+      outlines <- C.glyphRunOutlines run
+      pure (sketchGlyphOutlines st origin em ink outlines)
+    JoinedRun -> do
+      cmds <- runPath (0,0) ink run
+      pure (glyphInk st 13 em ink C.FillEvenOdd
+              (\pass -> transformPathCmds (offset origin) (deformRun st JoinedRun pass em cmds)))
+  pure (C.glyphRunMetrics run,nodes)
+
+-- A formula shares its baseline and deformation across all its parts.
+-- Vector stamps supply a filled region. Explicit path pens remain strokes.
+sketchFormula :: SketchStyle -> C.Pt2 -> Double -> Formula -> C.Draw [C.OverlayNode]
+sketchFormula st origin em (Formula _ items) = C.withScope C.ReleaseAll $ do
+  validateGlyph st em
+  concat <$> mapM render items
+  where
+    place pass = transformPathCmds (offset origin) . deformRun st JoinedRun pass em
+    filled ink rule cmds = glyphInk st 13 em ink rule (\pass -> place pass cmds)
+    render (FormulaGlyphs at ink run) = filled ink C.FillEvenOdd <$> runPath at ink run
+    render (FormulaPath it) =
+      let cmds = C.pathCmds it
+          fill = maybe [] (\c -> filled c (C.pathFillRule it) cmds) (C.pathFill it)
+          stroke = [C.OverlayPath it {C.pathCmds = place 0 cmds, C.pathFill = Nothing}
+                   | C.pathStroke it /= Nothing]
+      in pure (fill ++ stroke)
+    render (FormulaStamp stamp) = do
+      let asset = C.stampAsset stamp
+          (w,h) = C.assetSizePt asset
+          sx = C.stampWidthPt stamp / w
+          sy = C.stampHeightPt stamp / h
+          xf (x,y) = (C.stampXPt stamp + sx*x, C.stampYPt stamp + sy*y)
+          ink = maybe (C.Color 0.1 0.1 0.15 1) id (C.stampColor stamp)
+      cmds <- C.regionFromAsset h asset >>= regionPath
+      pure (filled ink C.FillEvenOdd (transformPathCmds xf cmds))

@@ -39,7 +39,9 @@ pub use hlr::{
 pub use markers::{
     eval_polyline_point_tangent, project_screen_marker, CurveMarker, Marker3D, MarkerKind, ScreenMarkerSpec,
 };
-pub use mesh::{intersect_curve_surface, CylinderSpec, MeshVertex, ParamSurfaceGrid, SphereSpec, TriMesh3D};
+pub use mesh::{
+    intersect_curve_surface, CylinderSpec, MeshGeometry, MeshVertex, ParamSurfaceGrid, SphereSpec, TriMesh3D,
+};
 pub use mesh_io::{load_mesh_file, parse_obj_bytes, parse_stl_bytes, MeshImportSpec};
 pub use operations::unwrap::{unwrap_items, UVItem, UVView};
 pub use path2d::{

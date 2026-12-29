@@ -4,7 +4,7 @@ use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::overlay::FloatOverlay;
 
-use crate::mesh::{MeshVertex, TriMesh3D};
+use crate::mesh::{MeshGeometry, MeshVertex, TriMesh3D};
 
 fn plane_frame(plane: [f64; 4]) -> Result<(DVec3, DVec3, DVec3, DVec3), String> {
     let plane = crate::geometry::clip::normalized_plane(plane).ok_or("INVALID_PLANE")?;
@@ -129,16 +129,7 @@ pub fn project_mesh_onto_plane(mesh: &TriMesh3D, plane: [f64; 4], dir: Option<DV
         triangulate_shape_on_plane(shape, origin, n_hat, u_axis, v_axis, &mut vertices, &mut indices);
     }
 
-    Ok(TriMesh3D {
-        grid_edges: None,
-        vertices,
-        indices,
-        vertex_colors: None,
-        surfaces: Vec::new(),
-        face_sources: None,
-        topology: crate::geometry::topology::TopologyMap::Identity,
-        edges: None,
-    })
+    Ok(TriMesh3D::from_parts(MeshGeometry { vertices, indices, ..Default::default() }, None))
 }
 
 #[cfg(test)]
