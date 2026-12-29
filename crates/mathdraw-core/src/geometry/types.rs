@@ -289,7 +289,7 @@ pub struct TuningSpec {
     pub anti_seam_bevel_pt: f32,
     pub panel_border_width_pt: f32,
     /// Workspace for projected surface ordering, in bytes. Zero grants no workspace.
-    pub max_visibility_memory_bytes: usize,
+    pub visibility_budget: usize,
 }
 
 impl Default for TuningSpec {
@@ -306,7 +306,7 @@ impl Default for TuningSpec {
             raster_max_px: 420,
             anti_seam_bevel_pt: 0.18,
             panel_border_width_pt: 0.5,
-            max_visibility_memory_bytes: crate::tolerance::VISIBILITY_MEMORY_DEFAULT_BYTES,
+            visibility_budget: crate::tolerance::VISIBILITY_BUDGET_DEFAULT,
         }
     }
 }

@@ -1,6 +1,6 @@
 # MathDraw Core Primitives Reference (Core / Protocol v14)
 
-> 中文版：[`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)
+> 中文版：[`PRIMITIVES.md`](../zh-CN/PRIMITIVES.md)
 
 `MathDraw.Core` is a TeX-style irreducible microkernel for pure-vector 3D mathematical graphics, paired with `mathdraw-daemon` over Unix Domain Socket MessagePack RPC (Protocol v14).
 
@@ -11,9 +11,9 @@ Four Haskell2010 modules (zero `LANGUAGE` pragmas) are exposed by the `mathdraw`
 - `MathDraw.Core`: The complete irreducible primitive set (the `Draw` operations listed below + 4 pure 2D box layout primitives + core types and accessors). Zero defaults (`default*`), zero presets, zero syntax sugar, and zero upward dependencies.
 - `MathDraw.Core.Tuning`: Expert numerical tolerances and fitting controls (`TuningSpec`, attached optionally via `ViewSpec.viewTuning`).
 - `MathDraw.Core.Dual`: Standalone pure first-order forward-mode dual numbers (`Dual`, `constD`, `evalWithDeriv`, `evalSurfaceWithNormal`) for analytic derivatives and surface normals. It is intentionally not re-exported by `MathDraw.Core`; users import `MathDraw.Core.Dual` directly or via `MathDraw.Plain`.
-- `MathDraw.Plain`: Single-file `plain.tex`-style format layer built directly on `MathDraw.Core` (see `docs/PLAIN.md`), independent of any future `MathDraw.Std` format.
+- `MathDraw.Plain`: Single-file `plain.tex`-style format layer built directly on `MathDraw.Core` (see [`PLAIN.md`](PLAIN.md)), independent of any future `MathDraw.Std` format.
 
-See the [Plain/Core symbol index](SYMBOLS.md) for helpers such as `meshNode` and `rgb`. The Haskell list includes `drawError` and `withScope`, which produce `Draw` actions. It lists `runMathDraw` separately as the session runner, since it returns `IO`. Pure constructors, accessors, and box combinators are listed separately. The RPC list includes wire lifecycle requests and groups the three basic solids under `RegisterPrimitive`.
+See the [Plain/Core symbol index](../../dev/SYMBOLS.md) for helpers such as `meshNode` and `rgb`. The Haskell list includes `drawError` and `withScope`, which produce `Draw` actions. It lists `runMathDraw` separately as the session runner, since it returns `IO`. Pure constructors, accessors, and box combinators are listed separately. The RPC list includes wire lifecycle requests and groups the three basic solids under `RegisterPrimitive`.
 
 ### Evaluation Model
 
@@ -89,6 +89,7 @@ meshResource     :: Mesh3D -> ResourceRef
 regionResource   :: Region2 -> ResourceRef
 assetResource    :: Asset2D -> ResourceRef
 pdfDocResource   :: PdfDoc -> ResourceRef
+glyphRunResource :: GlyphRun -> ResourceRef
 wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
@@ -151,7 +152,7 @@ meshProject         :: Plane3D -> Maybe Vec3 -> Mesh3D -> Draw Mesh3D
 - `meshTransform` applies an affine matrix and returns a new mesh for subsequent booleans, cuts, or bounds queries. To place an existing mesh in a scene, set `MeshNode.nodeTransform`. The original mesh handle remains available.
 - Per-vertex colors (`meshSetVertexColors`) and per-instance colors (`meshInstanced`) use sRGB `(r, g, b)` triples without per-vertex alpha; surface opacity is controlled by `MaterialSpec.matBaseColor`. `meshSetVertexColors` returns `VERTEX_COLOR_LENGTH_MISMATCH` if the list length does not equal the mesh vertex count.
 - `meshSplit spec (PlaneCutter plane opts) target` interprets `plane` as `(a,b,c,d)` for `a*x + b*y + c*z + d = 0`. The two results keep the nonpositive and nonnegative sides respectively. `planeCutEps` must be finite and positive and specifies a world-space distance after normalizing the plane. LightCut bounds the effective distance using the mesh scale. Use `SolverLightCut` for open targets or uncapped cuts. Capping requires closed section loops. `SolverManifold` requires a watertight target, caps the section, and accepts the default plane tolerance only. `SolverAuto` uses LightCut for plane cutters and Manifold for mesh or implicit cutters.
-- Seam refinement commits only after paired validation and may retain the original cut if the staged seam fails coverage, orientation, or contact checks. Outline fitting uses verified curved intersections. Locked and discrete edges stay linear. See [architecture](ARCHITECTURE.md#内核实现约定).
+- Seam refinement commits only after paired validation and may retain the original cut if the staged seam fails coverage, orientation, or contact checks. Outline fitting uses verified curved intersections. Locked and discrete edges stay linear. See [architecture](../../dev/ARCHITECTURE.md#kernel-conventions).
 - `meshSplit spec (MeshCutter cutter) target` splits a closed watertight `target` by a closed watertight `cutter` via `Manifold::split`, returning `SplitResult` with `splitPositive = target ∩ cutter` (inside) and `splitNegative = target \ cutter` (outside), with paired zero-crack shared seam refinement.
 - `meshSplit spec (ImplicitCutter eq opts) target` builds a padded closed half-space `{ f(x, y, z) >= level }` via `Manifold::level_set_with_tolerance` and splits a watertight `target` into `splitPositive` (`f >= level`) and `splitNegative` (`f <= level`), with normalized-residual seam projection and paired zero-crack boundary transactions.
 - `meshProject plane Nothing m` performs orthographic projection; `meshProject plane (Just dir) m` performs oblique projection.
@@ -166,11 +167,11 @@ meshSignedDistance3D :: SdfSignMode -> Mesh3D -> [Pt3] -> Draw [Double]
 meshSignedField3D    :: SdfSignMode -> Mesh3D -> Field3Spec -> Draw ByteString
 ```
 
-See [Core/Ops.hs](../haskell/src/MathDraw/Core/Ops.hs) and [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs).
+See [Core/Ops.hs](../../../haskell/src/MathDraw/Core/Ops.hs) and [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs).
 
 - `meshUpdateVertices` takes positions in topology order. It returns a new mesh with recomputed normals and clears surface definitions. Colors may use topology or attribute vertex order. The caller needs to know the vertex order.
 - `Field3Spec` counts samples including endpoints, at least two per axis and at most 16,777,216 total. Pack little-endian f64 values with X varying fastest and Z slowest. `FieldOpen` extracts the isosurface. `FieldCapBox` adds box caps. Above 4,000,000 triangles including caps, extraction fails with `MESH_BUDGET_EXCEEDED`. Implicit projection uses 0–4 box-constrained Newton steps (with one-ring face-flip rollback) only in open mode.
-- Distances use mesh units, negative inside and positive zero within surface tolerance. `SdfPseudonormal` enforces a locally watertight mesh and rejects open meshes with `OPEN_MESH_SDF` (without checking global self-intersections). `SdfWindingNumber` uses the generalized winding-number threshold 0.5: it does not require watertightness, is exact on closed embedded manifolds, remains well-defined on self-intersecting meshes, and degrades smoothly on open meshes (only empty meshes fail with `EMPTY_MESH`). See [GenusMorphAnim.hs](../examples/plain/haskell/GenusMorphAnim.hs).
+- Distances use mesh units, negative inside and positive zero within surface tolerance. `SdfPseudonormal` enforces a locally watertight mesh and rejects open meshes with `OPEN_MESH_SDF` (without checking global self-intersections). `SdfWindingNumber` uses the generalized winding-number threshold 0.5: it does not require watertightness, is exact on closed embedded manifolds, remains well-defined on self-intersecting meshes, and degrades smoothly on open meshes (only empty meshes fail with `EMPTY_MESH`). See [GenusMorphAnim.hs](../../../examples/plain/haskell/GenusMorphAnim.hs).
 
 ### 2.4 Spatial Intersections & Queries
 
@@ -272,10 +273,10 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` places an `Asset2D` billboard anchored in 3D space: the asset's **bottom-left corner `(0, 0)`** is placed at `project(labelAnchor) + labelOffsetPt` in PostScript `pt` coordinates (`+X` right, `+Y` up). By contrast, `TexLabel` in `shipoutPdf` emits a `.pdf_tex` sidecar overlay for external LaTeX compilation.
-- `shipoutSvg path defaultSvgSpec panel` uses 0.01 pt mesh coordinates, 0.0001 pt details and mean RGB8 colour per source triangle. `svgMeshErrorPt` bounds extra mesh displacement in pt (finite and nonnegative). `svgColorError` bounds each RGB8 component change (integer 0 to 255). Both default to zero. Invalid input raises `INVALID_SVG_SPEC`. Glyph outlines are reused and bitmaps remain images. See [SVG output](SVG.md).
+- `shipoutSvg path defaultSvgSpec panel` uses 0.01 pt mesh coordinates, 0.0001 pt details and mean RGB8 colour per source triangle. `svgMeshErrorPt` bounds extra mesh displacement in pt (finite and nonnegative). `svgColorError` bounds each RGB8 component change (integer 0 to 255). Both default to zero. Invalid input raises `INVALID_SVG_SPEC`. Glyph outlines are reused and bitmaps remain images. See [SVG output](../../dev/SVG.md).
 - `shipoutGlb` exports `sceneMeshes` only, applying `nodeTransform` to the exported mesh positions and normals (2D overlays, curves, and labels are not exported to `.glb`).
 - `transformBox` preserves layout and paint order. `stackBoxes` stacks a nonempty list of equal-sized single panels in paint order.
-- Animation IDs are `Data.Word.Word64`. Finish or abort on the creating session. Workers can submit zero-based frames. Limit outstanding out-of-order frames. `mdvaGopSize > 1` selects group compression for multi-frame exports. `mdvaPredictivePaths` enables predictive path coding. See [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs).
+- Animation IDs are `Data.Word.Word64`. Finish or abort on the creating session. Workers can submit zero-based frames. Limit outstanding out-of-order frames. `mdvaGopSize > 1` selects group compression for multi-frame exports. `mdvaPredictivePaths` enables predictive path coding. See [Core/Scene.hs](../../../haskell/src/MathDraw/Core/Scene.hs).
 - `shipoutMdva path spec frameCount frameAt` streams a pure-vector MDVA v1.1 binary animation (`frameCount >= 1`, positive `mdvaFpsNum`/`mdvaFpsDen`). Each frame callback `frameAt k` (`0 <= k < frameCount`) runs inside an isolated `withScope ReleaseAll` so temporary frame panels are reclaimed immediately after `PushAnimFrame`. Publishing is atomic via a temporary file: any mid-stream error or disconnect triggers `AbortAnim` and preserves any pre-existing target file. Pair the `.mdva` output with `mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]` to package a self-contained HTML Canvas player.
 - With per-frame compression, `shipoutMdva` can select reference-frame deltas and indexed mesh edges while preserving the selected coordinate precision and draw order. The standalone HTML embeds the MDVA bytes in Base122. Compressed frames require a browser with native `DecompressionStream("deflate-raw")`. The player checks decompressed lengths and frame CRCs.
 - MDVA preserves distinct per-vertex colours for `Gouraud` as straight sRGB RGBA8. The HTML player interpolates these colours inside triangles. `meshPolyhedron` constructs face normals, so adjacent faces can still differ in brightness. For continuous lighting, supply smooth normals via `meshParamSurface`.
@@ -283,7 +284,7 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 
 ### Selecting and editing projected content
 
-[Core/Transform.hs](../haskell/src/MathDraw/Core/Transform.hs) declares `transformBox`, `Selection`, `BoxTransform`, `PaintView`, `BandView`, `Edit` and the operations below. [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `SvgSpec`, `defaultSvgSpec`, `RdoProfile`, `IsoBandSpec`, `ContourSpec` and `ScalarChannel`. [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs) declares `shipoutSvg` and `stackBoxes`. Import these from `MathDraw.Core`.
+[Core/Transform.hs](../../../haskell/src/MathDraw/Core/Transform.hs) declares `transformBox`, `Selection`, `BoxTransform`, `PaintView`, `BandView`, `Edit` and the operations below. [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) declares `SvgSpec`, `defaultSvgSpec`, `RdoProfile`, `IsoBandSpec`, `ContourSpec` and `ScalarChannel`. [Core/Scene.hs](../../../haskell/src/MathDraw/Core/Scene.hs) declares `shipoutSvg` and `stackBoxes`. Import these from `MathDraw.Core`.
 
 ```haskell
 allOf, anyOf :: [Selection] -> Selection
@@ -319,7 +320,7 @@ bandFillRule :: BandView -> FillRule
 bandRegions :: BandView -> [ProfileRegion]
 ```
 
-The `ink` selection keeps strokes and 3D arrows. Only the visible spans of the second curve are simplified. [Panel B on page 118 of the compendium](ARCHITECTURE.md#投影变换六例) shows what happens when only `linesOnly` matches are kept. The arrowhead is filtered out and the interval it covered stays empty.
+The `ink` selection keeps strokes and 3D arrows. Only the visible spans of the second curve are simplified. [Panel B on page 118 of the compendium](../../dev/ARCHITECTURE.md#post-projection-transforms) shows what happens when only `linesOnly` matches are kept. The arrowhead is filtered out and the interval it covered stays empty.
 
 ```haskell
 let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
@@ -336,11 +337,12 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 - `makeBands` and `makeContours` require `MeshForm` with constant opacity per facet. Levels must be positive integers, gamma positive and minimum area nonnegative in pt². All floating inputs must be finite. `ChannelAutoPca r` takes a fraction in [0,1] and reports `SCALAR_VARIANCE_TOO_LOW` if the leading direction explains too little variance. Constant fields produce one band. `bandLevel` starts at zero, `bandLevels` gives the requested count, `bandRange` uses the source scalar units and `bandRegions` contains disjoint components with holes within one coverage layer.
 - `simplifyPaths` requires `StrokeForm`. `RdoProfile` takes finite nonnegative values for maximum geometric error (pt), coordinate step (pt, zero disables quantization) and rate weight. Bands change shading. Positive error and quantum allow nearby samples to be shared and narrow gaps to close. The fitting bound applies to geometry before export, excluding colour and output quantization.
 - `rewrite` accepts paths or bands. `Right Keep` retains an item, `Right (Replace [])` removes it and `Replace paths` inserts paths in order at the same position under the parent clip and opacity. Clipped, occluded, arrow and join endpoints are protected. Unsafe expansion raises `UNSAFE_STROKE_EXPANSION`. `Left` aborts the operation and leaves the input usable.
+  - **Multi-`MoveTo` brush convention**: When a custom brush replaces one stroke with multiple independent strokes, return **multiple `Path2DItem` values** in `Replace [...]` rather than packing multiple `MoveTo` subpaths into a single `Path2DItem`. In `mathdraw-export`, `samples()` and `motion()` sum projected arc length across all subpaths in one `Path2DItem` (including pen-up jumps between `MoveTo` subpaths), which produces a conservative clipping envelope rather than a clipping defect; splitting independent strokes into separate `Path2DItem` entries keeps the arc-length estimate and clip envelope tight.
 - `withTransformBudget` takes bytes. The smallest limit applies, including the daemon's `--max-transform-mb` (512 MiB by default). Zero allows no workspace. Exhaustion reports `TRANSFORM_BUDGET_EXCEEDED`. A separate visibility budget applies per view. `TransformBox` submits the program with `Start`, returns `Items` only for nonempty brush batches and accepts one `Resume` per batch. `Done` publishes the layout. Each message is limited to 256 MiB.
 
 ### Text runs and PDF policy
 
-The public facade is `haskell/src/MathDraw/Core.hs`. See `Core/Text.hs` for run operations, `Core/Types.hs` for records and `Core/Scene.hs` for export. The [executable proof](../scripts/text_audit/TextProof.hs) transfers a panel across a scope. The [multiline example](../haskell/test/TextSpec.hs) preserves blank lines and trailing breaks.
+The public facade is `haskell/src/MathDraw/Core.hs`. See `Core/Text.hs` for run operations, `Core/Types.hs` for records and `Core/Scene.hs` for export. The [executable proof](../../../scripts/text_audit/TextProof.hs) transfers a panel across a scope. The [multiline example](../../../haskell/test/TextSpec.hs) preserves blank lines and trailing breaks.
 
 - `shapeText` uses bundled Liberation Sans or a file, a zero-based collection face and design-space axes. A run has one direction. Empty features preserve standard kerning and ligatures. Language, four-letter script and direction are optional. Missing glyphs, control characters, line breaks, invalid faces and unknown axes fail explicitly. There is no automatic font fallback. Limits are 65,536 characters and 65,536 glyphs per run, 256 KiB of UTF-8 and 64 MiB per font file.
 - Coordinates are PostScript points, right and up positive. Size must be finite and positive. The baseline starts at (0,0), descent is nonpositive and `inkBounds` gives optional (left,bottom,right,top) extents. Whitespace may advance without ink. An empty asset has a nominal one-em square size. Other assets use tight ink bounds. At natural size, add the lower-left ink offset to the baseline. For a resized stamp, scale each component of that offset by the corresponding axis scale. `glyphRunMetrics` and `glyphRunResource` are local. Transfer a run, asset or box one scope at a time as needed.
@@ -367,7 +369,7 @@ data NodeUpdate = NodeUpdate
 
 `prepareScene` validates and retains the scene and its dependencies. `preparedMeshNodes` returns opaque IDs in input mesh order. Pass a node at most once per request. A supplied transform is an absolute rigid pose in the same column-major format as `nodeTransform`. A supplied material replaces the base material. Unspecified fields come from the prepared scene, so frames can be measured or rendered independently.
 
-Render and export a frame within `withScope ReleaseAll` to reclaim its temporary panel. The same panel can be exported to PDF and SVG in that scope. Memory admission for prepared scenes and frame panels uses the configured daemon cache budget and reports `CACHE_BUDGET_EXCEEDED` if reclamation cannot make enough room. The default is 512 MiB, adjustable with `mathdraw daemon --max-cache-mb N`. See [architecture guide](ARCHITECTURE.md#准备场景与逐帧输出).
+Render and export a frame within `withScope ReleaseAll` to reclaim its temporary panel. The same panel can be exported to PDF and SVG in that scope. Memory admission for prepared scenes and frame panels uses the configured daemon cache budget and reports `CACHE_BUDGET_EXCEEDED` if reclamation cannot make enough room. The default is 512 MiB, adjustable with `mathdraw daemon --max-cache-mb N`. See [architecture guide](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output).
 
 ### 2D Regularized Regions
 
@@ -398,13 +400,13 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 | **2D Regions** | **Regular domains supported** ($z = 0$ `meshParamSurface` + `meshSetVertexColors` + `Gouraud` + ortho top-down camera, e.g. `09-gouraud-300-512`); **arbitrary holed `Region2` not directly supported** (`meshRegion` ear-clips boundary rings without interior Steiner vertices) | **Fully supported**: `assetPixels` (`pixelInterpolate = True`, PDF `/Subtype /Image` + `/Interpolate true`, SVG `<image>` + `<clipPath>`) inside `Overlay2DLayer` (e.g. `Region2Demo` Panel 2) | **Both**: Type 4 uses `clip_contour`; raster uses `overlayClip` with exact `regionComponents` vector paths |
 | **1D Curves (2D & 3D)** | Not needed (100% pure-vector segmented strokes) | Not needed (3D uses `CurveNode.curveColors`; 2D uses segmented `Path2DItem` strokes) | **Supported**: 2D curves respect `overlayClip`; 3D curves use exact HLR occlusion clipping |
 
-For Gouraud export the writer selects batches from the visible geometry and keeps the silhouette and holes in vector clips. Multi-colour layers apply the outer clip to a single Form XObject. [PDF Type 4 export and verification](PDF_TYPE4.md)
+For Gouraud export the writer selects batches from the visible geometry and keeps the silhouette and holes in vector clips. Multi-colour layers apply the outer clip to a single Form XObject. [PDF Type 4 export and verification](../../dev/PDF_TYPE4.md)
 
 - **Known boundary**: The only uncovered combination is interior continuous `colorFunction` shading on an **arbitrary holed `Region2`** under a strict **"zero `/Subtype /Image` objects in PDF" (mandatory Type 4)** constraint. In practice, `Region2` vector clipping paired with `assetPixels` (`pixelInterpolate = True`) preserves the outer and hole boundaries as vectors. The interior remains a raster image, and gradient quality depends on image resolution and viewer interpolation.
 
 ## 3. Daemon Protocol v14 (`RpcRequest`)
 
-- **Session & Scope**: `RequireProtocol` (`version: 13`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
+- **Session & Scope**: `RequireProtocol` (`version: 14`), `BeginScope`, `EndScope` (`transfer`), `EndSession`
 - **3D Mesh Construction**: `RegisterPrimitive` (`Cylinder` / `Sphere` / `Cone`), `RegisterParamSurface`, `RegisterPolyhedron`, `RegisterRevolve`, `RegisterLoft`, `RegisterRegion`, `RegisterExtrude`, `Sweep`, `ImportMesh3D`, `BuildInstancedMesh`, `MeshFromField3D`, `MeshFromImplicit`
 - **2D Regularized Regions**: `RegionFromPath`, `RegionFromAsset`, `RegionFromField`, `RegionBool`, `RegionComponents`, `RegionSign`, `RegionSignedDistance`
 - **3D Mesh Ops & Queries**: `TransformMesh`, `UpdateMeshVertices`, `MeshSignedDistance3D` (`query.kind = Points` for `meshSignedDistance3D`, `Grid` for `meshSignedField3D`), `SetVertexColors`, `Split`, `BoolOp`, `ProjectMesh`, `IntersectSurfaces`, `IntersectCurveSurface`, `BoundingBox`, `ProjectPoint`, `MeasureScene`
@@ -413,7 +415,7 @@ For Gouraud export the writer selects batches from the visible geometry and keep
 - **Prepared scenes**: `PrepareScene`, `MeasurePreparedFrame`, `RenderPreparedFrame`
 - **Export & Animation**: `ExportPdf`, `ExportSvg`, `ExportGlb`, `BeginAnim`, `PushAnimFrame`, `FinishAnim`, `AbortAnim`
 
-`ExportPdf` takes `path`, `diagram` and `pdf_spec`. Set `text_mode` and nullable `tex_labels` inside `pdf_spec`. Success has `status: PdfReport` and carries the result in `report`. See [protocol.rs](../crates/mathdraw-daemon/src/protocol.rs) for the wire fields.
+`ExportPdf` takes `path`, `diagram` and `pdf_spec`. Set `text_mode` and nullable `tex_labels` inside `pdf_spec`. Success has `status: PdfReport` and carries the result in `report`. See [protocol.rs](../../../crates/mathdraw-daemon/src/protocol.rs) for the wire fields.
 
 ## 4. Core Data Types & Record Fields Appendix
 
@@ -482,6 +484,15 @@ data SceneMeasure   = SceneMeasure
   { smInkMin :: Pt2, smInkMax :: Pt2
   , smDepthRange :: (Double, Double), smBehindCamera :: Bool }
 ```
+#### Field Contracts & Valid Ranges (4.1)
+
+- **`CylinderSpec` / `SphereSpec` / `ConeSpec`**: World coordinates (`+Z` axis for cylinder/cone). Radii must be positive and finite (`cylZMax > cylZMin`, `coneHeight > 0`; `coneBottomRadius` and `coneTopRadius` non-negative with at least one positive; `coneApexEpsRatio` clamps a near-zero tip radius to avoid degenerate apex triangles). Segment counts: `cylUSegs >= 3`, `cylVSegs >= 1`, `sphUSegs >= 3`, `sphVSegs >= 2`, `coneUSegs >= 3`, `coneVSegs >= 1`.
+- **`ParamGridSpec`**: `paramUCount >= 2`, `paramVCount >= 2`, `paramPoints` and `paramNormals` must each have length `paramUCount * paramVCount` (row-major in `u` then `v`, finite values). `paramUPeriodic` / `paramVPeriodic` weld seam edges and wrap chart derivatives.
+- **`LoftSpec` / `ExtrudeSpec` / `RevolveSpec`**: `loftUSegs >= 3`, `loftVSubdivs >= 1`; `extrudeHeight > 0`, `extrudeVSegs >= 1`; `meshRevolve` requires `uSegs >= 3`, finite angle span `(a0, a1)` with `a0 /= a1` (radians), and `>= 2` `(r, z)` profile points (`r >= 0`).
+- **`Profile2D` / `SweepSpec`**: `ClosedProfile` (`>= 3` points) or `OpenProfile` (`>= 2` points) in the local 2D Frenet/RMF cross-section frame; `sweepClosed = Nothing` auto-detects spine closure within `sweepClosureEps` (world units).
+- **`BoolSpec` / `SplitSpec` / `ImplicitCutSpec` / `MeshImportSpec`**: Crease angles (`boolCreaseAngleDeg`, `splitCreaseAngleDeg`, `importCreaseAngleDeg`) are in degrees `[0, 180]`. `ImplicitCutSpec`: `implicitCutEdgeLength` (optional target edge length in world units), `implicitCutLevel` (isosurface threshold `f = level`), `implicitCutTolerance` (optional refinement tolerance). `MeshImportSpec`: supports `.obj` and `.stl`; `importNormalizeUnit = True` rescales to unit bounding radius.
+- **`SsiSpec`**: `ssiBbox = (minPt, maxPt)` with finite ordered bounds, `ssiGridRes` in `1..128`, `ssiTimeoutMs` optional positive milliseconds, `ssiMaxNewtonIters >= 1`, `ssiTol > 0`, `ssiMaxTraceSteps >= 1`.
+
 
 ### 4.2 Appearance, Camera, Render & Tuning Records
 
@@ -523,19 +534,31 @@ data TuningSpec = TuningSpec
   , tunSilOpenRayBias :: Double, tunSilSmoothNormBias :: Double, tunSilSmoothViewBias :: Double
   , tunSilCornerSplitDeg :: Double, tunSilSimplifyPt :: Double
   , tunRasterMaxPx :: Int, tunAntiSeamBevelPt :: Double, tunPanelBorderWidthPt :: Double
-  , tunMaxVisibilityMemoryBytes :: Word64 }
+  , tunVisibilityBudget :: Word64 }
 ```
 
-`TuningSpec` [Core/Tuning.hs](../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs)
+`TuningSpec` [Core/Tuning.hs](../../../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs)
 
-The per-view visibility workspace defaults to 512 MiB. The wire field `max_visibility_memory_bytes` counts bytes. Zero grants no workspace. The limit applies separately to face ordering and to coverage calculations for PDF, SVG and `transformBox`. Exhaustion or allocation failure stops the operation. Projection and SVG report `VISIBILITY_BUDGET_EXCEEDED`. PDF shading reports the cause through `PDF_SHADING`. To set a limit in MathDraw.Plain, use `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`.
+#### Field Contracts, Defaults & Tuning Reference (4.2)
+
+- **`CameraSpec`**: Right-handed (`look_at_rh`, `+Z` up). `camEye /= camTarget`. `camFovDeg` is the **vertical** field of view in degrees, valid range `(0, 180)`. Setting `camOrthoHalfHeight = Just h` (`h > 0`, world units) switches to orthographic projection. `camNear` and `camFar` default to `0.05` and `500.0` (world units) when `Nothing`, requiring `0 < near < far`.
+- **`LightingSpec`**: `lightDir` is a non-zero world-space directional vector toward the light; `lightAmbient` and `lightDiffuse` are non-negative shading weights.
+- **`FogSpec`**: `LinearFog color start end` requires finite `0 <= start < end` (camera-space depth); `ExponentialFog color density start` requires finite `density > 0` and `start >= 0`. Invalid parameters fail with `INVALID_FOG`.
+- **`MaterialSpec` & `TransparencyMode`**: `matBaseColor` sets front-face sRGB RGBA (alpha controls surface opacity); `matBackColor` optionally overrides back-face color. `matSpecular >= 0`, `matShininess > 0`, `matCreaseAngleDeg` in `[0, 180]`, `matCelBands = Just n` (`n >= 2`) quantizes diffuse lighting. `TransparencyMode`: `PerFacet` composites each translucent triangle individually; `PerSheetGroup` groups coplanar/connected sheet triangles before compositing; `WholeObjectGroup` composites the entire mesh once at uniform opacity.
+- **`TuningSpec` defaults & clamping**:
+  - `tunHlrRayBias = 0.0025`, `tunHlrRayBiasMin = 0.012`, `tunHlrPierceEps = 1e-6`: scene-scaled ray offset and pierce tolerance for HLR.
+  - `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`: silhouette extraction and simplification tolerances (angles in degrees, simplification in `pt`).
+  - `tunRasterMaxPx = 420`: maximum dimension in pixels for rasterized helpers; `encTuning` silently clamps values `< 16` up to `16`.
+  - `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5`: anti-seam bevel and panel border stroke widths in `pt`.
+  - `tunVisibilityBudget = 536870912` (**bytes**, 512 MiB; wire field `visibility_budget`): per-view visibility workspace limit. `0` grants no workspace. Applies separately to face ordering and coverage computation for PDF, SVG, and `transformBox`. Exhaustion reports `VISIBILITY_BUDGET_EXCEEDED` (or `PDF_SHADING` for PDF shading). In `MathDraw.Plain`, override via `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`.
+
 
 
 #### Stroke geometry
 
-[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v14 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
+[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v14 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
 
-See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs). Core RPC v14 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
+See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs). Core RPC v14 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
 
 - For sharp corners and flat ends use `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20`. Core requires every field.
 - Width and dash lengths are finite, nonnegative pt values representable in single precision. An empty list gives a solid stroke. A nonempty list needs a finite positive period. Odd lists repeat twice per period. Zero width gives a native hairline and leaves no stroke ink in path assets.
@@ -781,3 +804,12 @@ data MeshNode  = MeshNode { nodeMesh :: Mesh3D, nodeTransform :: Mat4, nodeMater
 data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe HiddenStroke, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
 data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode], sceneWrapped :: [Wrapped3D], sceneLabels :: [Label3D], sceneMarkers3d :: [Marker3D], sceneOverlays2d :: [Overlay2DLayer] }
 ```
+#### Field Contracts & Semantics (4.3)
+
+- **`PathCmd.ArcTo rx ry rotDeg largeArc sweep endPt`**: SVG-style elliptical arc in mathematical Y-up coordinates (`rx`, `ry` radii in `pt`, `rotDeg` x-axis rotation in degrees, `largeArc` and `sweep` flags, target `endPt`).
+- **`UVRect u0 v0 u1 v1` / `WrapSpec` / `WrapStyle`**: `UVRect` maps an asset or polygon into the surface chart parameter box `[u0, u1] × [v0, v1]`. `wrapLift` offsets the decal along the surface normal (world units) to avoid z-fighting; `wrapSubdivMax` caps chart-space subdivision length. `wrapOpacity` is in `[0, 1]`; `WrapBack` chooses `HideBack`, `ShowBack`, or `FadeBack alpha` (`alpha` in `[0, 1]`) for back-facing decals.
+- **`ConeAlign`**: Used by `ConeMarker3D radius length color align`. `ConeAlignChord` aligns the cone axis along the chord between the cone base and tip along the curve; `ConeAlignBaseTangent` aligns the cone axis with the exact 3D curve tangent at the base point.
+- **`Label3D` vs `Marker3D` vs `StampedAsset2D`**: `Label3D` anchors the asset's bottom-left `(0, 0)` at `project(labelAnchor) + labelOffsetPt` (always drawn above 3D fills). `Marker3D` centers the asset at `project(marker3dPos)` and participates in 3D depth testing when `marker3dDepthTest = True`. `StampedAsset2D` places an asset at explicit 2D panel coordinates `(stampXPt, stampYPt)` in `pt` with dimensions `(stampWidthPt, stampHeightPt)`.
+- **`MdvaSpec`**: `mdvaFpsNum > 0`, `mdvaFpsDen > 0`, `mdvaCoordScale > 0` (quantization ticks per `pt` for `CoordI32PlanarDelta`), `mdvaGopSize >= 1`.
+- **`MeshNodeId` lifetime**: Opaque node IDs returned by `preparedMeshNodes` are valid only for the `PreparedScene` from which they were obtained; passing an ID from a different or released `PreparedScene` fails.
+

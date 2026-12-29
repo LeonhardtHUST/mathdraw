@@ -17,5 +17,5 @@ data TuningSpec = TuningSpec
   , tunRasterMaxPx        :: Int
   , tunAntiSeamBevelPt    :: Double
   , tunPanelBorderWidthPt :: Double
-  , tunMaxVisibilityMemoryBytes :: Word64
+  , tunVisibilityBudget :: Word64
   } deriving (Show, Eq)

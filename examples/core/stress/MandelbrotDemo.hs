@@ -41,7 +41,7 @@ baseTuning = TuningSpec
   , tunRasterMaxPx        = 420
   , tunAntiSeamBevelPt    = 0.18
   , tunPanelBorderWidthPt = 0.5
-  , tunMaxVisibilityMemoryBytes = 512 * 1024 * 1024
+  , tunVisibilityBudget = 512 * 1024 * 1024
   }
 
 -- Smooth escape-time iteration matching Asymptote source (with NaN-safe interior handling)

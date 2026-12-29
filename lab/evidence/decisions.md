@@ -43,12 +43,12 @@ All six experiments were executed in isolated temporary copies under `/tmp/lab_d
 
 | Candidate | 1. Frequency | 2. Cross-Domain | 3. Orthogonality | 4. Deletion Cost | 5. Signature Stability | Recommendation |
 |---|---|---|---|---|---|---|
-| `rotateAxis3d` (D1) | Medium (nets, animation, custom 3D) | Yes (3D geometry + animation) | High (pure `Vec3 -> Double -> Mat4`) | High (+14 LOC + transpose/NaN bugs) | High | **Plain 加法候选** |
-| `StyleSpec` / `Setting` (D2) | Low in demos, high in themed systems | Yes (2D + 3D styling) | High (`Semigroup` + `Clear`) | Low today (+0 in demos), medium in multi-layer themes | Medium | **Lab 长期保留** |
-| `placeLabels` (D3) | Low (1 demo, 3 stress variants) | 2D diagrams only | Medium (coupled to `MeasuredLabel`) | High visually (overlaps/clipping) | Medium | **Lab 长期保留** |
-| `withSplit` (D4) | High in 3D CSG (4 demos) | 3D solid modeling | High (continuation + scope handoff) | High (+4 LOC/panel + 2x RPC / leak risk) | High | **Std 候选** |
-| `hstackSepM` (D5) | Very high (8 demos with `vstackSepM`) | Universal (all 2D/3D multi-panel) | High (thin `traverse panelScope` + `hcat`) | Medium (+4 LOC/figure + scope leak risk) | High | **Plain 加法候选** |
-| `SplitSection` synonyms (D6) | Zero in demos | N/A | Redundant / harmful (non-shared RPC) | Zero (-25 LOC cleanup) | N/A | **合并或删除** |
+| `rotateAxis3d` (D1) | Medium (nets, animation, custom 3D) | Yes (3D geometry + animation) | High (pure `Vec3 -> Double -> Mat4`) | High (+14 LOC + transpose/NaN bugs) | High | **Plain addition candidate** |
+| `StyleSpec` / `Setting` (D2) | Low in demos, high in themed systems | Yes (2D + 3D styling) | High (`Semigroup` + `Clear`) | Low today (+0 in demos), medium in multi-layer themes | Medium | **Keep long-term in Lab** |
+| `placeLabels` (D3) | Low (1 demo, 3 stress variants) | 2D diagrams only | Medium (coupled to `MeasuredLabel`) | High visually (overlaps/clipping) | Medium | **Keep long-term in Lab** |
+| `withSplit` (D4) | High in 3D CSG (4 demos) | 3D solid modeling | High (continuation + scope handoff) | High (+4 LOC/panel + 2x RPC / leak risk) | High | **Std candidate** |
+| `hstackSepM` (D5) | Very high (8 demos with `vstackSepM`) | Universal (all 2D/3D multi-panel) | High (thin `traverse panelScope` + `hcat`) | Medium (+4 LOC/figure + scope leak risk) | High | **Plain addition candidate** |
+| `SplitSection` synonyms (D6) | Zero in demos | N/A | Redundant / harmful (non-shared RPC) | Zero (-25 LOC cleanup) | N/A | **Merge or delete** |
 
 ## 4. Three `MathDraw.Plain` Side-by-Side Comparisons (Read-Only Audit)
 
@@ -62,15 +62,15 @@ Compared against existing upstream `examples/plain/` demos without importing or 
 
 ## 5. Final API Classification Summary (See `lab/evidence/api.tsv` for Full Table)
 
-- **Plain 加法候选** (thin 2–15 line combinators, zero new conceptual types, directly over Core):
+- **Plain addition candidate** (thin 2–15 line combinators, zero new conceptual types, directly over Core):
   - `panelScope`, `hstackSepM` / `vstackSepM` / `hstackM` / `vstackM`, `strokeOf` / `dashedStroke`, `rotateAxis3d`
-- **Std 候选** (reused across >= 3 independent scenes, stable signature, high deletion cost, clear error semantics):
+- **Std candidate** (reused across >= 3 independent scenes, stable signature, high deletion cost, clear error semantics):
   - `withSplit` / `withShape`, `Transform3D` (`translate3d` / `rotate3d` / `Semigroup`), `labError` (`HasCallStack` origin)
-- **Lab 长期保留** (high daily value, domain-specific or still gathering real-user feedback):
+- **Keep long-term in Lab** (high daily value, domain-specific or still gathering real-user feedback):
   - `Calculus` (`plotWith` / `addShadedIntegral`), `Style` (`StyleSpec` / `Setting`), `Annotation` (`placeLabels`), `Geometry` (`scene3d` / `render3d` / `decal3d`), `VectorFields`, `Surfaces`, `Animation` (`prepareRig` / `Timeline` / `Motion`)
-- **Sandbox / 独立扩展候选** (specialized or competing routes):
+- **Sandbox / standalone extension candidate** (specialized or competing routes):
   - `Topology` (`dodecahedronNet`, `torusKnotCurve`), `lab/sandbox/RecipeAst.hs`, `lab/sandbox/StyleFunc.hs`
-- **合并或删除** (zero callers / redundant or anti-pattern):
+- **Merge or delete** (zero callers / redundant or anti-pattern):
   - `SplitSection`, `cutBy`, `lowerHalf`, `upperHalf`, `negativeHalf`, `positiveHalf` (move to `lab/sandbox/` only as Exp A negative control, remove from public `MathDraw.Lab`), `hstackSep` / `vstackSep` (unexport; keep internal to `Layout.hs`)
 
 *(Per plan rules, this round does NOT modify `MathDraw.Plain`, create `Std`, or alter `Core`.)*

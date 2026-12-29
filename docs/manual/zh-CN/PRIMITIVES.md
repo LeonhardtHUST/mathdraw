@@ -1,6 +1,6 @@
 # MathDraw 核心原语参考（Core / Protocol v14）
 
-> English version: [`PRIMITIVES.md`](PRIMITIVES.md)
+> English version: [`PRIMITIVES.md`](../en/PRIMITIVES.md)
 
 `MathDraw.Core` 是一个类 TeX 风格的不可约纯矢量三维数学绘图微核，通过 Unix Domain Socket 上的 MessagePack RPC（Protocol v14）与 `mathdraw-daemon` 通信。
 
@@ -11,9 +11,9 @@
 - `MathDraw.Core`：完整的不可约原语集合（下方清单中的 `Draw` 操作 + 4 个纯二维盒排版原语，以及核心类型与访问器）。不含任何默认值（`default*`）、预设、语法糖或向上依赖。
 - `MathDraw.Core.Tuning`：面向专家的数值容差与拟合控制（`TuningSpec`，通过 `ViewSpec.viewTuning` 可选挂载）。
 - `MathDraw.Core.Dual`：独立的一阶前向自动微分对偶数模块（`Dual`、`constD`、`evalWithDeriv`、`evalSurfaceWithNormal`），用于计算精确解析导数与曲面法向。它有意不被 `MathDraw.Core` 重导出；用户可直接导入 `MathDraw.Core.Dual`，或通过 `MathDraw.Plain` 一并引入。
-- `MathDraw.Plain`：直接构建在 `MathDraw.Core` 之上的单文件 `plain.tex` 风格格式库（见 [`PLAIN.zh-CN.md`](PLAIN.zh-CN.md)），独立于未来的 `MathDraw.Std` 格式。
+- `MathDraw.Plain`：直接构建在 `MathDraw.Core` 之上的单文件 `plain.tex` 风格格式库（见 [`PLAIN.md`](PLAIN.md)），独立于未来的 `MathDraw.Std` 格式。
 
-`meshNode`、`rgb` 等常用助手见 [Plain/Core 符号速查](SYMBOLS.md)。Haskell 清单的 `Draw` 动作包含 `drawError` 与 `withScope`。会话入口 `runMathDraw` 返回 `IO`，纯构造器、访问器与盒组合子也单独列出。RPC 清单包含线协议生命周期请求，三种基础实体共享 `RegisterPrimitive`。
+`meshNode`、`rgb` 等常用助手见 [Plain/Core 符号速查](../../dev/SYMBOLS.md)。Haskell 清单的 `Draw` 动作包含 `drawError` 与 `withScope`。会话入口 `runMathDraw` 返回 `IO`，纯构造器、访问器与盒组合子也单独列出。RPC 清单包含线协议生命周期请求，三种基础实体共享 `RegisterPrimitive`。
 
 ### 求值模型
 
@@ -89,6 +89,7 @@ meshResource     :: Mesh3D -> ResourceRef
 regionResource   :: Region2 -> ResourceRef
 assetResource    :: Asset2D -> ResourceRef
 pdfDocResource   :: PdfDoc -> ResourceRef
+glyphRunResource :: GlyphRun -> ResourceRef
 wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
@@ -150,7 +151,7 @@ meshProject         :: Plane3D -> Maybe Vec3 -> Mesh3D -> Draw Mesh3D
 - `meshTransform` 将仿射矩阵应用于网格，生成可供后续布尔、切分和包围盒查询的新网格。仅需调整场景中的位置时，可设置 `MeshNode.nodeTransform`。该设置保留原网格句柄。
 - 逐顶点颜色（`meshSetVertexColors`）与逐实例颜色（`meshInstanced`）采用不含透明通道的 sRGB `(r, g, b)` 三元组；表面透明度由 `MaterialSpec.matBaseColor` 控制。若颜色列表长度与网格顶点数不一致，`meshSetVertexColors` 返回 `VERTEX_COLOR_LENGTH_MISMATCH`。
 - `meshSplit spec (PlaneCutter plane opts) target` 用 `(a,b,c,d)` 表示平面 `a*x + b*y + c*z + d = 0`，切分结果分别保留非正侧和非负侧。`planeCutEps` 是平面归一化后的世界空间距离，须有限且大于零。LightCut 按网格尺度限制实际使用的容差。开放目标或无盖切分可用 `SolverLightCut`，封盖要求截边形成闭环。`SolverManifold` 要求水密目标，封盖且只接受默认平面容差。`SolverAuto` 对平面切刀使用 LightCut，对网格和隐式切刀使用 Manifold。
-- 截口回投通过双侧验证后才提交。覆盖、定向或接触检查失败时可保留原切分。轮廓拟合仅应用于已验证的光滑交线，锁定边与离散边保持线段。详见[架构契约](ARCHITECTURE.md#内核实现约定)。
+- 截口回投通过双侧验证后才提交。覆盖、定向或接触检查失败时可保留原切分。轮廓拟合仅应用于已验证的光滑交线，锁定边与离散边保持线段。详见[架构契约](../../dev/ARCHITECTURE.md#kernel-conventions)。
 - `meshSplit spec (MeshCutter cutter) target` 基于 `Manifold::split` 用闭流形实体 `cutter` 切分闭流形 `target`，返回 `SplitResult`（`splitPositive = target ∩ cutter` 刀体内部，`splitNegative = target \ cutter` 刀体外部），并经成对共享边界事务保证零裂隙。
 - `meshSplit spec (ImplicitCutter eq opts) target` 基于 `Manifold::level_set_with_tolerance` 自动外扩构造闭流形曲面半空间 `{ f(x, y, z) >= level }` 并切分闭流形 `target`，返回 `splitPositive`（`f >= level`）与 `splitNegative`（`f <= level`），支持归一化残差截口精确投影与成对零裂隙边界提交。
 - `meshProject plane Nothing m` 执行正交投影；`meshProject plane (Just dir) m` 执行斜投影。
@@ -165,11 +166,11 @@ meshSignedDistance3D :: SdfSignMode -> Mesh3D -> [Pt3] -> Draw [Double]
 meshSignedField3D    :: SdfSignMode -> Mesh3D -> Field3Spec -> Draw ByteString
 ```
 
-定义见 [Core/Ops.hs](../haskell/src/MathDraw/Core/Ops.hs) 和 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs)。
+定义见 [Core/Ops.hs](../../../haskell/src/MathDraw/Core/Ops.hs) 和 [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs)。
 
 - `meshUpdateVertices` 按拓扑顶点顺序提供位置，返回新网格并重算法向，清除原曲面定义。颜色可按拓扑或属性顶点给出。需要已知顶点顺序。
 - `Field3Spec` 的尺寸为含端点的采样点数，各轴至少 2，总计最多 16,777,216。小端 f64 按 X 最快、Z 最慢排列。`FieldOpen` 提取等值面，`FieldCapBox` 同时封闭盒面。总计最多 4,000,000 个三角形，超限返回 `MESH_BUDGET_EXCEEDED`。隐式投影步数限制在 0–4，仅用于开放模式（采用盒约束牛顿投影与一环翻面回退，保证顶点不越出采样盒）。
-- 距离单位与网格一致，内部为负，表面容差内为正零。`SdfPseudonormal` 强制要求局部拓扑水密网格，开放网格返回 `OPEN_MESH_SDF`（不检查全局自交）；`SdfWindingNumber` 采用广义绕数阈值 0.5，不强制水密——闭合嵌入流形上精确，自交网格上有良好定义，开放网格上平滑退化（仅空网格返回 `EMPTY_MESH`）。例子见 [GenusMorphAnim.hs](../examples/plain/haskell/GenusMorphAnim.hs)。
+- 距离单位与网格一致，内部为负，表面容差内为正零。`SdfPseudonormal` 强制要求局部拓扑水密网格，开放网格返回 `OPEN_MESH_SDF`（不检查全局自交）；`SdfWindingNumber` 采用广义绕数阈值 0.5，不强制水密——闭合嵌入流形上精确，自交网格上有良好定义，开放网格上平滑退化（仅空网格返回 `EMPTY_MESH`）。例子见 [GenusMorphAnim.hs](../../../examples/plain/haskell/GenusMorphAnim.hs)。
 
 ### 2.4 空间求交与查询
 
@@ -188,7 +189,7 @@ measureScene          :: CameraSpec -> Viewport -> Scene3D -> Draw (Maybe SceneM
   - `smInkMin` / `smInkMax` 为未裁剪的屏幕范围，单位为 PostScript 点。有三维采样点但均无法投影时，两者均为 `(0, 0)`。
   - `smDepthRange`：沿视线方向的相机空间深度范围 `(zMin, zMax)`（`camEye` 前方为正，`<= 0` 表示位于相机平面及后方）。
   - `smBehindCamera` 表示透视投影下存在深度不超过近零阈值的采样点。
-- 自动取景由 `MathDraw.Plain` 根据 `measureScene` 的结果计算，包含边距、居中和裁剪面设置。[自动取景接口](PLAIN.zh-CN.md#28-相机自动取景)
+- 自动取景由 `MathDraw.Plain` 根据 `measureScene` 的结果计算，包含边距、居中和裁剪面设置。[自动取景接口](PLAIN.md#28-相机自动取景)
 
 ### 2.5 二维资源构造、导入与访问器
 
@@ -271,10 +272,10 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 ```
 
 - `Label3D` 将 `Asset2D` 公告牌锚定在三维空间中：资源的**左下角 `(0, 0)`** 对齐至 `project(labelAnchor) + labelOffsetPt`，偏移采用 PostScript `pt` 坐标系（`+X` 向右、`+Y` 向上）。相比之下，`shipoutPdf` 中的 `TexLabel` 会输出配套的 `.pdf_tex` 叠层文件供外部 LaTeX 编译。
-- `shipoutSvg path defaultSvgSpec panel` 使用 0.01 pt 网格、0.0001 pt 细节和源三角形的 RGB8 均色。`SvgSpec` 的 `svgMeshErrorPt` 是网格附加位移上限（有限、非负，pt），`svgColorError` 是 RGB8 单通道变化上限（整数 0 到 255）。默认均为 0。参数非法报 `INVALID_SVG_SPEC`。字形轮廓复用，位图保持为图像。见 [SVG 输出](SVG.md)。
+- `shipoutSvg path defaultSvgSpec panel` 使用 0.01 pt 网格、0.0001 pt 细节和源三角形的 RGB8 均色。`SvgSpec` 的 `svgMeshErrorPt` 是网格附加位移上限（有限、非负，pt），`svgColorError` 是 RGB8 单通道变化上限（整数 0 到 255）。默认均为 0。参数非法报 `INVALID_SVG_SPEC`。字形轮廓复用，位图保持为图像。见 [SVG 输出](../../dev/SVG.md)。
 - `shipoutGlb` 仅导出 `sceneMeshes`，并将 `nodeTransform` 应用到导出的网格顶点和法向（二维叠层、曲线与标注不导出至 `.glb`）。
 - `transformBox` 保持原盒的布局和画序。`stackBoxes` 按绘制顺序叠合非空的同尺寸单面板列表。
-- 动画 ID 为 `Data.Word.Word64`。在创建会话中结束或取消，工作会话可按从 0 开始的帧号提交。乱序提交需限制在途帧数。`mdvaGopSize > 1` 对多帧使用分组压缩，`mdvaPredictivePaths` 控制路径预测编码。定义见 [Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs)。
+- 动画 ID 为 `Data.Word.Word64`。在创建会话中结束或取消，工作会话可按从 0 开始的帧号提交。乱序提交需限制在途帧数。`mdvaGopSize > 1` 对多帧使用分组压缩，`mdvaPredictivePaths` 控制路径预测编码。定义见 [Core/Scene.hs](../../../haskell/src/MathDraw/Core/Scene.hs)。
 - `shipoutMdva path spec frameCount frameAt` 流式写出纯矢量 MDVA v1.1 二进制动画（要求 `frameCount >= 1` 且 `mdvaFpsNum` / `mdvaFpsDen` 为正）。每帧回调 `frameAt k`（`0 <= k < frameCount`）运行在独立的 `withScope ReleaseAll` 作用域内，推送完成后即时回收该帧临时面板；目标文件经临时文件原子发布，若流式生成中途出错或断连则自动触发 `AbortAnim` 并保留原有文件。生成的 `.mdva` 可配合 `mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]` 封装为自包含 HTML Canvas 播放器。
 - 逐帧压缩时可自动选择参考帧差分，网格线也可复用顶点索引。两项优化都保留当前坐标精度和绘制顺序。独立 HTML 以 Base122 内嵌 MDVA 字节。压缩帧要求浏览器原生支持 `DecompressionStream("deflate-raw")`。播放器校验解压长度和帧 CRC。
 - MDVA 以 sRGB RGBA8 保留 `Gouraud` 的逐顶点颜色，HTML 播放器在三角形内部插值。`meshPolyhedron` 按面生成法向，相邻面仍可能存在明暗差异。需要连续光照时，可用 `meshParamSurface` 提供平滑法向。
@@ -282,7 +283,7 @@ shipoutMdva   :: FilePath -> MdvaSpec -> Int -> (Int -> Draw Box2D) -> Draw Anim
 
 ### 选择和改写投影内容
 
-[Core/Transform.hs](../haskell/src/MathDraw/Core/Transform.hs) 定义 `transformBox`、`Selection`、`BoxTransform`、`PaintView`、`BandView`、`Edit` 及以下操作和访问器。[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 定义 `SvgSpec`、`defaultSvgSpec`、`RdoProfile`、`IsoBandSpec`、`ContourSpec` 和 `ScalarChannel`。[Core/Scene.hs](../haskell/src/MathDraw/Core/Scene.hs) 提供 `shipoutSvg` 和 `stackBoxes`。均从 `MathDraw.Core` 导入。
+[Core/Transform.hs](../../../haskell/src/MathDraw/Core/Transform.hs) 定义 `transformBox`、`Selection`、`BoxTransform`、`PaintView`、`BandView`、`Edit` 及以下操作和访问器。[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 定义 `SvgSpec`、`defaultSvgSpec`、`RdoProfile`、`IsoBandSpec`、`ContourSpec` 和 `ScalarChannel`。[Core/Scene.hs](../../../haskell/src/MathDraw/Core/Scene.hs) 提供 `shipoutSvg` 和 `stackBoxes`。均从 `MathDraw.Core` 导入。
 
 ```haskell
 allOf, anyOf :: [Selection] -> Selection
@@ -318,7 +319,7 @@ bandFillRule :: BandView -> FillRule
 bandRegions :: BandView -> [ProfileRegion]
 ```
 
-下例用 `ink` 保留线条和三维箭头，只简化第二条曲线的可见段。[合订本第 118 页 B 图右栏](ARCHITECTURE.md#投影变换六例)只保留 `linesOnly` 选中的描边，所以箭头被筛掉，它遮住的线段仍留空。
+下例用 `ink` 保留线条和三维箭头，只简化第二条曲线的可见段。[合订本第 118 页 B 图右栏](../../dev/ARCHITECTURE.md#post-projection-transforms)只保留 `linesOnly` 选中的描边，所以箭头被筛掉，它遮住的线段仍留空。
 
 ```haskell
 let linesOnly = allOf [roles [CurveRole, OutlineRole, EdgeRole], formIs StrokeForm]
@@ -335,11 +336,12 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 - `makeBands` 和 `makeContours` 只接收 `MeshForm`。每片透明度应恒定。级数至少为 1，指数为正，最小面积为非负 pt²，浮点数须有限。`ChannelAutoPca r` 要求 `r` 在 [0,1]，主方向解释的方差比例不足时报 `SCALAR_VARIANCE_TOO_LOW`。常量场只产生一层色带。`bandLevel` 从 0 开始，`bandLevels` 为请求级数，`bandRange` 用标量原单位，`bandRegions` 给出同层互斥的外环及孔洞。
 - `simplifyPaths` 只接受 `StrokeForm`。`RdoProfile` 依次为最大几何误差（pt）、坐标步长（pt，0 关闭量化）和编码代价权重，均为有限非负数。色带会改变着色，非零量化与误差预算还会合并相近采样、闭合细缝。几何误差只约束拟合路径，不约束颜色或后端量化。
 - `rewrite` 只接收路径或色带。`Right Keep` 保留输入，`Right (Replace [])` 删除，`Replace paths` 按列表顺序原位放回，保留父级裁剪和透明度。裁剪、遮挡、箭头和接续端点受保护。不可证明安全的扩张会报 `UNSAFE_STROKE_EXPANSION`。`Left` 使整个操作失败，原盒仍可使用。
+  - **多 `MoveTo` 子路径画笔约定**：当自定义 Brush 需要把一笔替换为多笔相互独立的笔画时，应在 `Replace [...]` 中返回**多个 `Path2DItem`**，而不是在单个 `Path2DItem` 内混入多个 `MoveTo` 子路径。在 `mathdraw-export` 中，`samples()` 与 `motion()` 会把单个 `Path2DItem` 内跨 `MoveTo` 子路径的抬笔跳跃距离也计入投影弧长估计——这只会让裁剪包络偏保守，并非穿帮或正确性缺陷；将独立笔画拆分为多个 `Path2DItem` 可使弧长估计与裁剪包络保持紧凑。
 - `withTransformBudget` 以字节计。多处限制和 daemon 的 `--max-transform-mb`（默认 512 MiB）取最小值。0 表示不给工作区。超限报 `TRANSFORM_BUDGET_EXCEEDED`。投影视图另受可见性预算约束。`TransformBox` 用 `Start` 提交全部操作。仅命中回调时返回 `Items`，客户端用 `Resume` 整批回写，`Done` 才发布新布局。单条消息上限 256 MiB。
 
 ### 单段文字与 PDF 策略
 
-公开入口在 `haskell/src/MathDraw/Core.hs`。字形操作、类型和写出分别见 `Core/Text.hs`、`Core/Types.hs`、`Core/Scene.hs`。完整程序见 [TextProof.hs](../scripts/text_audit/TextProof.hs)，[多行示例](../haskell/test/TextSpec.hs)保留空行与末尾换行。
+公开入口在 `haskell/src/MathDraw/Core.hs`。字形操作、类型和写出分别见 `Core/Text.hs`、`Core/Types.hs`、`Core/Scene.hs`。完整程序见 [TextProof.hs](../../../scripts/text_audit/TextProof.hs)，[多行示例](../../../haskell/test/TextSpec.hs)保留空行与末尾换行。
 
 - `shapeText` 使用内置 Liberation Sans 或指定文件。TTC face 从 0 开始，轴采用字体设计坐标。单一方向，特性留空沿用标准字偶距和连字。可显式给出语言、四字母脚本和方向。缺字、控制字符、换行、非法 face 或未知轴报错，无自动字体回退。每段至多 65,536 个字符和 65,536 个字形、256 KiB UTF-8，字体文件上限 64 MiB。
 - 物理单位为 PostScript pt，右上为正。字号有限且大于零。基线原点为 (0,0)，下降量为非正数。`inkBounds` 是可选的 (左,下,右,上)。空白可有 advance，纯空白无墨迹，空资产尺寸为一 em 见方。常规资产按墨迹框定尺寸，按自然尺寸贴印时，将墨迹框左、下坐标加到基线。若贴印宽高与自然尺寸不同，先按各轴的缩放比例调整这两个偏移。`glyphRunMetrics` 与 `glyphRunResource` 为本地操作，退出作用域时按需逐层移交 run、资产或布局盒。
@@ -366,7 +368,7 @@ data NodeUpdate = NodeUpdate
 
 `prepareScene` 验证并持有场景与依赖。`preparedMeshNodes` 按输入网格顺序返回不透明节点 ID。每帧每个节点最多更新一次。变换是与 `nodeTransform` 同为列主序的绝对刚体姿态，材质按整条记录替换。省略字段取准备时的值。可以独立测量、渲染和重试各帧。
 
-在 `withScope ReleaseAll` 内渲染并导出，可在帧结束时回收临时面板。同一帧可共用面板输出 PDF 和 SVG。准备场景及帧面板沿用 daemon 缓存预算，回收后仍不足时返回 `CACHE_BUDGET_EXCEEDED`。默认 512 MiB，可用 `mathdraw daemon --max-cache-mb N` 调整。详见[架构手册](ARCHITECTURE.md#准备场景与逐帧输出)。
+在 `withScope ReleaseAll` 内渲染并导出，可在帧结束时回收临时面板。同一帧可共用面板输出 PDF 和 SVG。准备场景及帧面板沿用 daemon 缓存预算，回收后仍不足时返回 `CACHE_BUDGET_EXCEEDED`。默认 512 MiB，可用 `mathdraw daemon --max-cache-mb N` 调整。详见[架构手册](../../dev/ARCHITECTURE.md#prepared-scenes-and-frame-output)。
 
 ### 二维正则化区域
 
@@ -385,7 +387,7 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 
 ## 3. 守护进程 Protocol v14（`RpcRequest`）
 
-- **会话与作用域**：`RequireProtocol`（`version: 13`）、`BeginScope`、`EndScope`（`transfer`）、`EndSession`
+- **会话与作用域**：`RequireProtocol`（`version: 14`）、`BeginScope`、`EndScope`（`transfer`）、`EndSession`
 - **三维网格构造**：`RegisterPrimitive`（`Cylinder` / `Sphere` / `Cone`）、`RegisterParamSurface`、`RegisterPolyhedron`、`RegisterRevolve`、`RegisterLoft`、`RegisterRegion`、`RegisterExtrude`、`Sweep`、`ImportMesh3D`、`BuildInstancedMesh`、`MeshFromField3D`、`MeshFromImplicit`
 - **二维正则化区域**：`RegionFromPath`、`RegionFromAsset`、`RegionFromField`、`RegionBool`、`RegionComponents`、`RegionSign`、`RegionSignedDistance`
 - **三维网格算子与查询**：`TransformMesh`、`UpdateMeshVertices`、`MeshSignedDistance3D`（`query.kind = Points` 对应 `meshSignedDistance3D`，`Grid` 对应 `meshSignedField3D`）、`SetVertexColors`、`Split`、`BoolOp`、`ProjectMesh`、`IntersectSurfaces`、`IntersectCurveSurface`、`BoundingBox`、`ProjectPoint`、`MeasureScene`
@@ -394,7 +396,7 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 - **准备场景**：`PrepareScene`、`MeasurePreparedFrame`、`RenderPreparedFrame`
 - **导出与动画**：`ExportPdf`、`ExportSvg`、`ExportGlb`、`BeginAnim`、`PushAnimFrame`、`FinishAnim`、`AbortAnim`
 
-`ExportPdf` 请求含 `path`、`diagram` 和 `pdf_spec`。在 `pdf_spec` 中设置 `text_mode` 和可为 nil 的 `tex_labels`。成功响应为 `status: PdfReport`，结果位于 `report`。线协议字段见 [protocol.rs](../crates/mathdraw-daemon/src/protocol.rs)。
+`ExportPdf` 请求含 `path`、`diagram` 和 `pdf_spec`。在 `pdf_spec` 中设置 `text_mode` 和可为 nil 的 `tex_labels`。成功响应为 `status: PdfReport`，结果位于 `report`。线协议字段见 [protocol.rs](../../../crates/mathdraw-daemon/src/protocol.rs)。
 
 ## 4. 核心数据类型与完整字段附录
 
@@ -463,6 +465,15 @@ data SceneMeasure   = SceneMeasure
   { smInkMin :: Pt2, smInkMax :: Pt2
   , smDepthRange :: (Double, Double), smBehindCamera :: Bool }
 ```
+#### 字段契约与合法范围（4.1）
+
+- **`CylinderSpec` / `SphereSpec` / `ConeSpec`**：世界坐标系（圆柱/圆锥沿 `+Z` 轴）。半径须有限且为正（`cylZMax > cylZMin`，`coneHeight > 0`；`coneBottomRadius` 与 `coneTopRadius` 非负且至少其一为正；`coneApexEpsRatio` 对近零尖端半径做夹紧以避免退化顶点三角形）。分段数要求：`cylUSegs >= 3`、`cylVSegs >= 1`、`sphUSegs >= 3`、`sphVSegs >= 2`、`coneUSegs >= 3`、`coneVSegs >= 1`。
+- **`ParamGridSpec`**：`paramUCount >= 2`、`paramVCount >= 2`，`paramPoints` 与 `paramNormals` 长度均须等于 `paramUCount * paramVCount`（按 `u` 再 `v` 行主序排列，数值有限）。`paramUPeriodic` / `paramVPeriodic` 控制接缝焊接与周期图卡导数回绕。
+- **`LoftSpec` / `ExtrudeSpec` / `RevolveSpec`**：`loftUSegs >= 3`、`loftVSubdivs >= 1`；`extrudeHeight > 0`、`extrudeVSegs >= 1`；`meshRevolve` 要求 `uSegs >= 3`、有限角度区间 `(a0, a1)`（弧度且 `a0 /= a1`）以及至少 2 个 `(r, z)` 轮廓点（`r >= 0`）。
+- **`Profile2D` / `SweepSpec`**：局部二维 Frenet/RMF 截面坐标系下的 `ClosedProfile`（`>= 3` 点）或 `OpenProfile`（`>= 2` 点）；`sweepClosed = Nothing` 时按世界坐标容差 `sweepClosureEps` 自动检测脊线是否闭合。
+- **`BoolSpec` / `SplitSpec` / `ImplicitCutSpec` / `MeshImportSpec`**：折痕角（`boolCreaseAngleDeg`、`splitCreaseAngleDeg`、`importCreaseAngleDeg`）单位为度 `[0, 180]`。`ImplicitCutSpec` 中 `implicitCutEdgeLength` 为可选世界空间目标边长、`implicitCutLevel` 为等值面阈值 `f = level`、`implicitCutTolerance` 为可选精化容差。`MeshImportSpec` 支持 `.obj` / `.stl`，`importNormalizeUnit = True` 时归一化到单位包围半径。
+- **`SsiSpec`**：`ssiBbox = (minPt, maxPt)` 须有限且有序，`ssiGridRes` 取 `1..128`，`ssiTimeoutMs` 为可选正整数毫秒，`ssiMaxNewtonIters >= 1`，`ssiTol > 0`，`ssiMaxTraceSteps >= 1`。
+
 
 ### 4.2 外观、相机、渲染与调优记录
 
@@ -504,19 +515,31 @@ data TuningSpec = TuningSpec
   , tunSilOpenRayBias :: Double, tunSilSmoothNormBias :: Double, tunSilSmoothViewBias :: Double
   , tunSilCornerSplitDeg :: Double, tunSilSimplifyPt :: Double
   , tunRasterMaxPx :: Int, tunAntiSeamBevelPt :: Double, tunPanelBorderWidthPt :: Double
-  , tunMaxVisibilityMemoryBytes :: Word64 }
+  , tunVisibilityBudget :: Word64 }
 ```
 
-`TuningSpec` [Core/Tuning.hs](../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs)
+`TuningSpec` [Core/Tuning.hs](../../../haskell/src/MathDraw/Core/Tuning.hs) · `encTuning` [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs)
 
-每个视图的可见性工作区默认 512 MiB。线协议字段 `max_visibility_memory_bytes` 以字节计，0 表示不提供工作区。投影面排序和 PDF、SVG、`transformBox` 所需的覆盖计算分别使用该上限。预算不足或预留失败将中止操作。投影和 SVG 报告 `VISIBILITY_BUDGET_EXCEEDED`，PDF 着色错误由 `PDF_SHADING` 携带原因。使用 MathDraw.Plain 可按视图设置，例如 `defaultView { viewTuning = Just (defaultTuning { tunMaxVisibilityMemoryBytes = 64 * 1024 }) }`。
+#### 字段契约、默认值与调优参考（4.2）
+
+- **`CameraSpec`**：右手坐标系（`look_at_rh`，`+Z` 朝上），要求 `camEye /= camTarget`。`camFovDeg` 为**垂直**视场角（单位：度，合法范围 `(0, 180)`）。设置 `camOrthoHalfHeight = Just h`（`h > 0`，世界单位）切换为正交投影。`camNear` 与 `camFar` 为 `Nothing` 时分别默认 `0.05` 与 `500.0`（世界单位），且须满足 `0 < near < far`。
+- **`LightingSpec`**：`lightDir` 为指向光源的非零世界方向向量；`lightAmbient` 与 `lightDiffuse` 为非负着色权重。
+- **`FogSpec`**：`LinearFog color start end` 要求有限且 `0 <= start < end`（相机空间深度）；`ExponentialFog color density start` 要求有限且 `density > 0`、`start >= 0`。非法参数返回 `INVALID_FOG`。
+- **`MaterialSpec` 与 `TransparencyMode`**：`matBaseColor` 控制正面 sRGB RGBA（alpha 决定表面不透明度）；`matBackColor` 可选覆盖背面颜色。`matSpecular >= 0`、`matShininess > 0`、`matCreaseAngleDeg` 取 `[0, 180]`，`matCelBands = Just n`（`n >= 2`）量化漫反射阶梯。`TransparencyMode`：`PerFacet` 逐三角形独立合成；`PerSheetGroup` 按共面/连通薄片分组后合成；`WholeObjectGroup` 将整个网格作为单一透明组合成。
+- **`TuningSpec` 默认值与夹紧规则**：
+  - `tunHlrRayBias = 0.0025`、`tunHlrRayBiasMin = 0.012`、`tunHlrPierceEps = 1e-6`：按场景尺度缩放的 HLR 射线偏移与穿透容差。
+  - `tunSilOpenRayBias = 0.004`、`tunSilSmoothNormBias = 0.0015`、`tunSilSmoothViewBias = 0.0004`、`tunSilCornerSplitDeg = 41.4`、`tunSilSimplifyPt = 0.35`：轮廓提取与简化容差（角度单位为度，简化阈值单位为 `pt`）。
+  - `tunRasterMaxPx = 420`：栅格化辅助缓冲最大像素边长；`encTuning` 会将小于 `16` 的值静默夹紧到 `16`。
+  - `tunAntiSeamBevelPt = 0.18`、`tunPanelBorderWidthPt = 0.5`：防缝斜切与面板边框线宽（单位：`pt`）。
+  - `tunVisibilityBudget = 536870912`（**单位：字节**，默认 512 MiB；线协议字段 `visibility_budget`）：单视图可见性工作区上限，`0` 表示不提供工作区。投影面排序和 PDF、SVG、`transformBox` 所需的覆盖计算分别使用该上限。预算不足或预留失败将中止操作：投影和 SVG 报告 `VISIBILITY_BUDGET_EXCEEDED`，PDF 着色错误通过 `PDF_SHADING` 携带原因。在 `MathDraw.Plain` 中可按视图覆盖，例如 `defaultView { viewTuning = Just (defaultTuning { tunVisibilityBudget = 64 * 1024 * 1024 }) }`。
+
 
 
 #### 描边几何
 
-[Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v14 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
+[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v14 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
 
-声明见 [Core/Types.hs](../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v14 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
+声明见 [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v14 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
 
 - `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20` 选择尖角和平帽。Core 构造器要求写齐所有字段。
 - 线宽与虚线以 pt 计，须有限、非负且能用后端单精度表示。空列表为实线，非空周期必须为正且有限。奇数项按两遍循环。直接绘制时零宽为发丝线，路径资产的零宽描边不产生墨迹。
@@ -762,6 +785,15 @@ data MeshNode  = MeshNode { nodeMesh :: Mesh3D, nodeTransform :: Mat4, nodeMater
 data CurveNode = CurveNode { curveGeometry :: Curve3D, curveVisible :: StrokeStyle, curveHidden :: Maybe HiddenStroke, curveColors :: Maybe [Color], curveMarkers :: [CurveMarker] }
 data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode], sceneWrapped :: [Wrapped3D], sceneLabels :: [Label3D], sceneMarkers3d :: [Marker3D], sceneOverlays2d :: [Overlay2DLayer] }
 ```
+#### 字段契约与语义说明（4.3）
+
+- **`PathCmd.ArcTo rx ry rotDeg largeArc sweep endPt`**：数学 Y-up 坐标系下的 SVG 风格椭圆弧（半径 `rx`/`ry` 单位为 `pt`，`rotDeg` 为 X 轴旋转角度（度），`largeArc`/`sweep` 为大弧与扫掠方向标志，`endPt` 为终点）。
+- **`UVRect u0 v0 u1 v1` / `WrapSpec` / `WrapStyle`**：`UVRect` 将资源或多边形映射到曲面参数盒 `[u0, u1] × [v0, v1]`。`wrapLift` 沿法向抬升（世界单位）以避免深度冲突；`wrapSubdivMax` 限制参数空间细分步长。`wrapOpacity` 取 `[0, 1]`；`WrapBack` 可选 `HideBack`、`ShowBack` 或 `FadeBack alpha`（`alpha` 取 `[0, 1]`）控制背面贴花显示。
+- **`ConeAlign`**：用于 `ConeMarker3D radius length color align`。`ConeAlignChord` 使圆锥轴对齐曲线上底面与尖端之间的弦向量；`ConeAlignBaseTangent` 使圆锥轴对齐底面锚点处的精确三维曲线切向。
+- **`Label3D`、`Marker3D` 与 `StampedAsset2D`**：`Label3D` 将资源左下角 `(0, 0)` 锚定在 `project(labelAnchor) + labelOffsetPt`（始终绘制于三维填充之上）；`Marker3D` 将资源居中于 `project(marker3dPos)`，当 `marker3dDepthTest = True` 时参与三维深度测试；`StampedAsset2D` 按显式二维面板坐标 `(stampXPt, stampYPt)` 与宽高 `(stampWidthPt, stampHeightPt)`（单位：`pt`）贴印。
+- **`MdvaSpec`**：要求 `mdvaFpsNum > 0`、`mdvaFpsDen > 0`、`mdvaCoordScale > 0`（`CoordI32PlanarDelta` 每 `pt` 量化刻度）、`mdvaGopSize >= 1`。
+- **`MeshNodeId` 生命周期**：`preparedMeshNodes` 返回的不透明节点 ID 仅对生成它的 `PreparedScene` 有效；传入其他或已释放的 `PreparedScene` 将报错。
+
 
 
 ### `colorFunction` 标准组合模式（3D / 2D / 1D）
@@ -774,6 +806,6 @@ data Scene3D   = Scene3D { sceneMeshes :: [MeshNode], sceneCurves :: [CurveNode]
 | **2D 区域** | **规则域支持**（$z = 0$ `meshParamSurface` + `meshSetVertexColors` + `Gouraud` + 正交顶视，如 `09-gouraud-300-512`）；**任意带孔 `Region2` 不直接支持**（`meshRegion` 仅做边界耳切，内部无加密顶点） | **全支持**：`assetPixels`（`pixelInterpolate = True`，PDF `/Subtype /Image` + `/Interpolate true`，SVG `<image>` + `<clipPath>`）配合 `Overlay2DLayer`（如 `Region2Demo` Panel 2） | **二者都有**：Type 4 走 `clip_contour`；Raster 走 `overlayClip`（`regionComponents` 精确矢量路径） |
 | **1D 曲线（2D & 3D）** | 不需要（100% 纯矢量分段描边） | 不需要（3D 走 `CurveNode.curveColors`；2D 走分段 `Path2DItem` 描边） | **支持**：2D 曲线受 `overlayClip` 裁切；3D 曲线受 HLR 精确遮挡裁切 |
 
-Gouraud 导出按可见几何组织着色，外轮廓和孔洞保留为矢量裁剪路径。多色层通过一次 Form XObject 调用应用整层外裁剪。[PDF Type 4 导出与复验](PDF_TYPE4.md)
+Gouraud 导出按可见几何组织着色，外轮廓和孔洞保留为矢量裁剪路径。多色层通过一次 Form XObject 调用应用整层外裁剪。[PDF Type 4 导出与复验](../../dev/PDF_TYPE4.md)
 
 - **已知边界**：当前唯一未原生覆盖的组合是**“任意带孔 `Region2` 内部连续着色 + 强要求 PDF 内 100% 零 `/Subtype /Image` 光栅对象（必须使用 Type 4）”**。实际使用中，`Region2` 矢量裁切配合 `assetPixels`（`pixelInterpolate = True`）会以矢量保留外轮廓与孔洞边界。区域内部仍是光栅图像，渐变效果取决于采样分辨率和阅读器插值。

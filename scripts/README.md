@@ -1,89 +1,64 @@
-# MathDraw 脚本说明
+# MathDraw Scripts Guide
 
-`scripts/` 目录按**单一职责**组织：顶层只保留可直接执行的 CLI 入口脚本，每个脚本只负责一类任务（`assemble_review.py` 作为合册门面分发脚本除外）；内部复用库、专项审计脚本与测试脚本分别收拢到子目录中。
+The `scripts/` directory follows a **single-responsibility** layout: top-level files are directly executable CLI entry points (each handling one task, with `assemble_review.py` acting as the compendium facade), while shared libraries, specialized audits, and tests live in subdirectories.
 
-所有命令默认在**仓库根目录**下执行（建议附带 `python3 -B` 避免生成 `__pycache__`）。
+Run all commands from the **repository root** (use `python3 -B` to avoid generating `__pycache__`).
 
-## 顶层入口一览
+## Top-Level Entry Points
 
-| 脚本 | 职责 | 产物 / 效果 |
+| Script | Responsibility | Outputs / Effect |
 | :--- | :--- | :--- |
-| `render_demos.py` | 构建并渲染 `examples/` 下的 Haskell（Plain / Core）与 Rust 静态样例 | `review/*.{pdf,svg,glb}` |
-| `render_animations.py` | 构建并渲染独立 MDVA 矢量动画样例 | `review/animations/<sample\|full>/<name>/` |
-| `render_showcase.py` | 组装 README 首页三联纯矢量 SMIL SVG 展示动画，保留单帧坐标和描边 | `assets/animations/*.svg` |
-| `render_lab.py` | 编译并渲染 `lab/demos/` 样例 | `review/lab/*.{pdf,svg}`（可选同步渲染文字排版研究到 `review/text/`） |
-| `render_stress.py` | 渲染压测图件与视频（PDF / SVG / MP4） | `review/stress/<smoke\|full>/` |
-| `assemble_review.py` | **合册门面**：按需调度上述生成器，合并并生成带书签的审阅合册 | `review/mathdraw_demos.pdf` 与 `.index.tsv` |
-| `verify_all.py` | 运行全仓验证套件（源码卫生、Rust 测试、Haskell 含实时 daemon 测试、合册脚本单测） | 终端汇总报告 |
-| `check_hygiene.py` | 源码规范检查（函数长度、嵌套深度、ASCII 注释、容差同步、RPC 协议版本一致） | 终端校验结果 |
-| `package_release.py` | 构建运行时发布压缩包与校验文件 | `target/dist/mathdraw-*.tar.gz`、`SHA256SUMS` |
+| `render_demos.py` | Build and render Haskell (`Plain` / `Core`) and Rust static demos under `examples/` | `review/*.{pdf,svg,glb}` |
+| `render_animations.py` | Build and render standalone MDVA vector animations | `review/animations/<sample\|full>/<name>/` |
+| `render_showcase.py` | Assemble the three pure-vector SMIL SVG homepage animations | `assets/animations/*.svg` |
+| `render_lab.py` | Compile and render `lab/demos/` figures | `review/lab/*.{pdf,svg}` (optionally text studies to `review/text/`) |
+| `render_stress.py` | Render stress figures and offline videos (PDF / SVG / MP4) | `review/stress/<smoke\|full>/` |
+| `assemble_review.py` | **Compendium facade**: dispatch generators as needed and assemble bookmarked PDF | `review/mathdraw_demos.pdf` and `.index.tsv` |
+| `verify_all.py` | Full repository verification (hygiene, Rust tests, Haskell live daemon tests, assembly tests) | Terminal summary |
+| `check_hygiene.py` | Code hygiene checks (function length, nesting depth, ASCII comments, tolerance sync, RPC version parity) | Terminal verification report |
+| `package_release.py` | Build runtime release tarball and checksums | `target/dist/mathdraw-*.tar.gz`, `SHA256SUMS` |
 
-## 常用命令
+## Common Commands
 
-### 1. 渲染静态样例（`examples/`）
+### 1. Static Demos (`examples/`)
 
 ```sh
-# 构建 Rust 工作区并渲染全部 Haskell + Rust 静态样例
 python3 -B scripts/render_demos.py
-
-# 跳过 Rust 编译，只按子串过滤单个样例，并校验输出可读性
 python3 -B scripts/render_demos.py --skip-rust-build --filter decal-visibility --verify-outputs
-
-# 只渲染 Haskell 或只渲染 Rust
 python3 -B scripts/render_demos.py --skip-rust
 python3 -B scripts/render_demos.py --skip-haskell
 ```
 
-### 2. 渲染 Lab 样例（`lab/demos/`）
+### 2. Lab Demos (`lab/demos/`)
 
 ```sh
-# 渲染注册表中的全部 Lab 图件到 review/lab/
 python3 -B scripts/render_lab.py
-
-# 同时把三个 Lab 文字样例和一页字形定位对照渲染到 review/text/
 python3 -B scripts/render_lab.py --with-text-studies
-
-# 按名称过滤单个 Lab 样例（跳过 daemon 重编）
 python3 -B scripts/render_lab.py --skip-rust-build --filter quick_plot
 ```
 
-### 3. 渲染独立 MDVA 动画
+### 3. Standalone MDVA Animations
 
 ```sh
-# 默认渲染短样片（sample 档）
 python3 -B scripts/render_animations.py
-
-# 渲染完整帧数（full 档），并按名称过滤
 python3 -B scripts/render_animations.py --profile full --filter sphere-eversion
-
-# 渲染后调用 Node.js 校验 MDVA 播放器解码
 python3 -B scripts/render_animations.py --verify-player
 ```
 
-`box-transform` 的 20 帧动画与 Lab 的 29f 使用同一场景。用 `python3 -B scripts/assemble_review.py --only lab --filter box_transform --strict -o review/transform_box_six.pdf` 合并 29a 至 29f。`scripts/audits/check_transform_ink.py` 接收 LabSpec 输出目录，对照 PDF、SVG 和离线播放器。
+The 20-frame `box-transform` animation shares the same scene as Lab 29f. Assemble 29a–29f via `python3 -B scripts/assemble_review.py --only lab --filter box_transform --strict -o review/transform_box_six.pdf`, and verify PDF/SVG/offline player parity with `scripts/audits/check_transform_ink.py`. For the 20-frame mug-to-torus sample, both MDVA and standalone HTML sizes are compared against 1.8× the paired Rust output plus 11 KiB margin.
 
-马克杯 20 帧短片分别统计 MDVA 和含播放器的 HTML。每种格式都以同次 Rust 文件的 1.8 倍为参考，打印超出的字节数，额外允许 11 KiB。该规则只用于两端的马克杯短样片。
-
-### 4. 更新 README 首页展示动画
+### 4. Homepage SMIL SVG Animations
 
 ```sh
-# 重建全部 3 个 README 纯矢量 SMIL SVG 动画到 assets/animations/
 python3 -B scripts/render_showcase.py
-
-# 跳过 daemon 编译，只重渲染其中单个动画
 python3 -B scripts/render_showcase.py --skip-rust-build --filter sphere-eversion
 ```
 
-### 5. 渲染压测图件
+### 5. Stress Figures & Offline Video
 
 ```sh
-# 冒烟档（smoke）
 python3 -B scripts/render_stress.py
-
-# 全量档（full）
 python3 -B scripts/render_stress.py --full
-
-# 指定图号与格式（如 10 号十二面体 SVG 动画、13 号 2400 帧 MP4、14 号极限描边）
 python3 -B scripts/render_stress.py --figure 10 --format svg
 python3 -B scripts/render_stress.py --figure 13 --format mp4 --timeout 900
 python3 -B scripts/render_stress.py --figure 14 --format pdf
@@ -91,80 +66,41 @@ python3 -B scripts/render_stress.py --figure 14 --format svg
 python3 -B scripts/audits/check_stroke_exports.py
 ```
 
-### 5. 组装带书签的审阅合册（门面脚本）
+### 6. Bookmarked Review Compendium
 
 ```sh
-# 重新生成全部 7 个分组并合并为 review/mathdraw_demos.pdf（严格模式）
 python3 -B scripts/assemble_review.py --run --strict
-
-# 重建人工审阅通过的 132 页配置
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
-
-# 全量压测 + 完整动画关键帧
 python3 -B scripts/assemble_review.py --run --full --animations full
-
-# 仅重新生成并合并指定分组（可重复指定 --only）
 python3 -B scripts/assemble_review.py --run --only lab
 python3 -B scripts/assemble_review.py --only lab --only text --original-width -o review/type.pdf
-
-# 仅合并 review/ 下已有 PDF，自定义页面宽度（pt）
 python3 -B scripts/assemble_review.py -o review/my-review.pdf --width 720
 ```
 
-合册包含的 7 个分组与来源目录对照：
-
-| 分组名（`--only`） | 书签标题 | PDF 来源目录 |
+| Group (`--only`) | Bookmark Title | Source PDF Directory |
 | :--- | :--- | :--- |
-| `demo` | Plain & Core | `review/*.pdf`（Haskell 静态样例） |
-| `rust` | Rust | `review/*.pdf`（Rust 静态样例） |
+| `demo` | Plain & Core | `review/*.pdf` (Haskell static demos) |
+| `rust` | Rust | `review/*.pdf` (Rust static demos) |
 | `stress` | Stress | `review/stress/<smoke\|full>/` |
 | `lab` | Lab | `review/lab/*.pdf` |
-| `text` | Text & Formula | `review/text/*.pdf`、`review/text/after/`、`review/text/positioned/` |
+| `text` | Text & Formula | `review/text/*.pdf`, `review/text/after/`, `review/text/positioned/` |
 | `stroke` | Stroke | `review/stroke/{opacity,assets,frames}.pdf` |
 | `animation` | Animation keyframes | `review/animations/<sample\|full>/<name>/*.pdf` |
 
-### 6. 全仓测试与源码卫生
+### 7. Repository Verification & Release Packaging
 
 ```sh
-# 运行全部 4 套测试（hygiene + Rust + Haskell 实时 daemon + 合册脚本单测）
 python3 -B scripts/verify_all.py
-
-# 只运行指定套件（可重复）
 python3 -B scripts/verify_all.py --only hygiene --only review
-python3 -B scripts/verify_all.py --only rust
-
-# 单独运行源码规范检查
 python3 -B scripts/check_hygiene.py
-```
-
-### 7. 发版打包与安装验收
-
-```sh
 python3 -B scripts/package_release.py
 python3 -B scripts/tests/test_release.py
 ```
 
-## 子目录结构
+## Subdirectories
 
-- `scripts/lib/`：内部 Python 复用模块（非直接执行入口）
-  - `daemon.py`：临时 `mathdraw-daemon` 生命周期管理、Cabal/GHC 构建与 PDF/SVG/GLB 基础校验
-  - `animations.py`：MDVA 动画注册表与二进制头尾结构校验
-  - `review_sources.py`：合册 7 分组源发现与生成器分发
-  - `review_pdf.py`：基于 `qpdf --json=2` 的页面等比缩放与两级书签生成
-- `scripts/audits/`：专项导出审计与排查工具
-  - `check_type4.py`：校验 Type 4 的外轮廓、共边、局部亮点和流调用，并输出 48 份压力 PDF 的体积对比。可用 `--book-baseline FILE` 核对合册页数和体积
-  - `check_stage_b.py`：用 MuPDF、Poppler 和 Ghostscript 核对接缝和画序
-  - `render_pdf_crop.c`：以 MuPDF 按指定倍率和抗锯齿级别栅格化页面局部，供像素审计使用
-  - `type4_grouping_fixture.py` 与 `compare_type4_readers.py`：生成只改变裁剪分组的两份 PDF，跨阅读器比较像素差并记录 PDFium 重绘时间。[实验条件与复验命令](../docs/PDF_TYPE4.md#裁剪分组的控制实验)
-  - `benchmark_svg.py` 统计同名 SVG 与 PDF 的实际字节、gzip 大小及路径数，核对本地引用。指定 `--repeat 3` 测量 librsvg 解析、首次绘制及 2 倍重绘，`--check-grid` 检查三种 Mandelbrot 网格的中心颜色。[复验说明](../docs/SVG.md)
-  - `benchmark_pdf.c`：按页记录 MuPDF 的加载、显示列表构建和缩放绘制时间
-  - `check_text_exports.py`：原生文字与 PDF 字体嵌入回读审计
-  - `check_stroke_exports.py`：描边几何契约与样张审计
-  - `check_animation.js`：Node.js 侧校验 MDVA 帧解码器
-  - `probe_pdf_shader.py`：PDF 着色流离线实验探针
-- `scripts/tests/`：脚本与打包验收测试
-  - `test_review_svg.py` 验证 SMIL 每帧的局部资源引用、视口与路径精度
-  - `test_review_assembly.py`：合册裁剪、旋转、书签与失败原子性回归测试
-  - `test_release.py`：临时安装前缀下的发版包端到端验收测试
-- `scripts/hygiene/`：Rust AST 复杂度与容差检查器（由 `check_hygiene.py` 调用）
-- `scripts/text_audit/`、`scripts/stroke_audit/`：文字与描边审计辅助库（其中 `text_audit/session.py` 提供共享 RPC 测试客户端与 `CORE_RPC_VERSION` 常量）
+- `scripts/lib/`: Internal Python modules (`daemon.py`, `animations.py`, `review_sources.py`, `review_pdf.py`).
+- `scripts/audits/`: Export audit and benchmark tools (`check_type4.py`, `check_stage_b.py`, `render_pdf_crop.c`, `type4_grouping_fixture.py` + `compare_type4_readers.py` — see [PDF Type 4](../docs/dev/PDF_TYPE4.md#controlled-clip-grouping-experiment), `benchmark_svg.py` — see [SVG](../docs/dev/SVG.md), `benchmark_pdf.c`, `check_text_exports.py`, `check_stroke_exports.py`, `check_animation.js`, `probe_pdf_shader.py`).
+- `scripts/tests/`: Script and release tests (`test_review_svg.py`, `test_review_assembly.py`, `test_release.py`).
+- `scripts/hygiene/`: Rust AST complexity and tolerance checkers invoked by `check_hygiene.py`.
+- `scripts/text_audit/`, `scripts/stroke_audit/`: Text and stroke audit helpers (`text_audit/session.py` provides the shared RPC test client and `CORE_RPC_VERSION` constant).

@@ -403,7 +403,7 @@ fn shading_layers(
     ctx: &mut PdfRenderCtx,
 ) -> Vec<GouraudLayer> {
     let bounds = [DVec2::ZERO, DVec2::new(vp.0.into(), vp.1.into())];
-    match gouraud_layers(tris, per_facet, bounds, ctx.max_visibility_memory_bytes) {
+    match gouraud_layers(tris, per_facet, bounds, ctx.visibility_budget) {
         Ok(layers) => layers,
         Err(e) => {
             ctx.failure.get_or_insert_with(|| super::PdfError("PDF_SHADING", e.to_string()));

@@ -1,6 +1,6 @@
 # MathDraw 示意图实战指南
 
-> English version: [`COOKBOOK.md`](COOKBOOK.md)
+> English version: [`COOKBOOK.md`](../en/COOKBOOK.md)
 
 面向使用 `MathDraw.Plain` 绘制数学示意图、教材插图与带标注三维图形的常用范式与避坑技巧。
 
@@ -50,7 +50,7 @@ let dimLine = doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
 
 ### 锐角三角形与尺寸线
 
-闭合多边形用 `ClosePath`。对开放尺寸线，平帽能让墨迹在切向上止于指定端点。下例的 20 用于约 6° 的锐角。完整尖端距数学顶点为半线宽乘以斜接比例，若担心相邻标注被遮住，降低上限或用 `JoinBevel`。见[极限压测源码](../examples/plain/stress/StrokeExtremesDemo.hs)。
+闭合多边形用 `ClosePath`。对开放尺寸线，平帽能让墨迹在切向上止于指定端点。下例的 20 用于约 6° 的锐角。完整尖端距数学顶点为半线宽乘以斜接比例，若担心相邻标注被遮住，降低上限或用 `JoinBevel`。见[极限压测源码](../../../examples/plain/stress/StrokeExtremesDemo.hs)。
 
 ```haskell
 geometryPen :: StrokeStyle
@@ -80,9 +80,9 @@ panel <- renderScene view vp scene
 
 - 多帧共用网格和素材时，先调用一次 `prepareScene`。用 `fitViewPreparedFrames` 求统一相机，再对每一帧在 `withScope ReleaseAll` 内调用 `renderPreparedFrame` 和 `shipoutSvg path defaultSvgSpec frame`。
 
-十二面体样例把 70 帧矢量图封进同一个 SVG，以 20 fps 循环播放。静态查看时首帧可见。运行 `python3 -B scripts/render_stress.py --figure 10 --format svg` 可复现。[打开 SVG](../assets/animations/dodecahedron-unfolding.svg) · [样例源码](../examples/plain/stress/DodecaNetDemo.hs)
+十二面体样例把 70 帧矢量图封进同一个 SVG，以 20 fps 循环播放。静态查看时首帧可见。运行 `python3 -B scripts/render_stress.py --figure 10 --format svg` 可复现。[打开 SVG](../../../assets/animations/dodecahedron-unfolding.svg) · [样例源码](../../../examples/plain/stress/DodecaNetDemo.hs)
 
-将独立帧组装成一个 SMIL 文件时，保留各帧的 `viewBox` 与路径坐标，为 `id` 和相应引用加上相同的帧前缀。可参考[组装脚本](../scripts/lib/showcase_svg.py)和[单页与动画实测](SVG.md#画面与动画)。
+将独立帧组装成一个 SMIL 文件时，保留各帧的 `viewBox` 与路径坐标，为 `id` 和相应引用加上相同的帧前缀。可参考[组装脚本](../../../scripts/lib/showcase_svg.py)和[单页与动画实测](../../dev/SVG.md#frames-and-animations)。
 
 ## 6. 标量场等值区、字形布尔镂空、热图遮罩与三维拉伸
 
@@ -99,13 +99,13 @@ solid    <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) regFinal
 
 ### 文字和出版
 
-`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../haskell/test/TextSpec.hs)。
+`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../../../haskell/test/TextSpec.hs)。
 
-`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.zh-CN.md#单段文字与-pdf-策略)。
+`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.md#单段文字与-pdf-策略)。
 
 ## 7. 三维光滑曲面、等高线分带与图例球体调优
 
-使用 `meshParamSurface` 配合水平面 `meshSplit` 绘制分带三维函数曲面时，有三个细节能直接避开常见视觉瑕疵（参见 [SurfacePlot3DDemo.hs](../examples/plain/haskell/SurfacePlot3DDemo.hs)）：
+使用 `meshParamSurface` 配合水平面 `meshSplit` 绘制分带三维函数曲面时，有三个细节能直接避开常见视觉瑕疵（参见 [SurfacePlot3DDemo.hs](../../../examples/plain/haskell/SurfacePlot3DDemo.hs)）：
 
 - **光滑曲面关闭硬折痕**：`defaultMaterial` 默认 `matCreaseAngleDeg = 42.0`（面向多面体）。对于光滑解析曲面的陡峰或鞍点，相邻 UV 面片夹角可能超过 42° 而被误判为粗黑折痕；应显式设置 `matCreaseAngleDeg = 180.0`，并配合 `withBackColor (Just col)` 使背面与正面色带一致。
 - **分带切片后的轮廓线偏置**：`meshSplit` 将曲面切分为多个等高线子网格后，峰顶/谷底小块子网格的包围盒变小，容易引发光滑轮廓线自遮挡断裂；在 `ViewSpec` 中设置 `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))` 即可消除。

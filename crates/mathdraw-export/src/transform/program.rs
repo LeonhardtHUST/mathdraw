@@ -222,7 +222,7 @@ impl Batch {
     fn collect(&mut self, id: usize, panel: &Occurrence, op: &Operation, threads: usize, b: &mut Budget) -> Result<()> {
         let mut ordinal = 0;
         for layer in &panel.scene.layers {
-            let mut levels = Levels { budget: b, threads, visibility: layer.tuning.max_visibility_memory_bytes };
+            let mut levels = Levels { budget: b, threads, visibility: layer.tuning.visibility_budget };
             for item in PaintIter::new(&layer.surround).chain(PaintIter::new(&layer.paint)) {
                 let site = Site { panel: &panel.path, stack: &layer.stack, item };
                 let result = self.visit(site, op, &mut levels).map_err(|e| {

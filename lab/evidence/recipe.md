@@ -4,7 +4,7 @@ Date: 2026-12-20
 Works compared: Work 04 (`HelixSection3D`, 2 views sharing 1 helix sweep + 1 cylinder split) and Work 05 (`ObliqueSection`, 1 view sharing 1 sphere split).  
 Measurement tools: `MATHDRAW_PROFILE=1` on both daemon and client + test-only `lab/scripts/op_counter_proxy.py` (counts MessagePack `"op"` tags without logging payloads or modifying production protocol).
 
-File sizes and hashes below identify the inputs and outputs of this experiment. See the [SVG benchmark](../../docs/SVG.md) for per-page size and display measurements.
+File sizes and hashes below identify the inputs and outputs of this experiment. See the [SVG benchmark](../../docs/dev/SVG.md) for per-page size and display measurements.
 
 ## 1. Empirical Results
 

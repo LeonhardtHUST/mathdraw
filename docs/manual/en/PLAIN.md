@@ -1,6 +1,6 @@
 # MathDraw Plain Format Reference (`MathDraw.Plain`)
 
-> 中文版：[`PLAIN.zh-CN.md`](PLAIN.zh-CN.md)
+> 中文版：[`PLAIN.md`](../zh-CN/PLAIN.md)
 
 `MathDraw.Plain` is a single-file Haskell2010 format layer (zero `LANGUAGE` pragmas) built directly on `MathDraw.Core`, providing canonical defaults aligned with `mathdraw-core`, a pure record pipeline operator, 3D vector/plane/matrix algebra, analytic sampling helpers, and 2D box layout combinators.
 
@@ -193,7 +193,7 @@ defaultSsi        :: SsiSpec
 | `defaultCamera` | `CameraSpec` | `camEye = (7.4, 5.4, 3.6)`, `camTarget = (0.95, 0.0, 0.32)`, `camFovDeg = 35.0`, `camOrthoHalfHeight = Nothing`, `camNear = Nothing`, `camFar = Nothing` |
 | `defaultLighting` | `LightingSpec` | `lightDir = (1.2, 1.0, 2.0)`, `lightAmbient = 0.34`, `lightDiffuse = 0.66` |
 | `defaultRender` | `RenderSpec` | `curveVisibility = HiddenLine`, `outlineVisibility = OpaqueOnly`, `bgColor = Nothing`, `renderFog = Nothing` |
-| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`, `tunHlrRayBiasMin = 0.012`, `tunHlrPierceEps = 1.0e-4`, `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`, `tunRasterMaxPx = 420`, `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5`, `tunMaxVisibilityMemoryBytes = 536870912` (bytes per view) |
+| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`, `tunHlrRayBiasMin = 0.012`, `tunHlrPierceEps = 1.0e-4`, `tunSilOpenRayBias = 0.004`, `tunSilSmoothNormBias = 0.0015`, `tunSilSmoothViewBias = 0.0004`, `tunSilCornerSplitDeg = 41.4`, `tunSilSimplifyPt = 0.35`, `tunRasterMaxPx = 420`, `tunAntiSeamBevelPt = 0.18`, `tunPanelBorderWidthPt = 0.5`, `tunVisibilityBudget = 536870912` (bytes per view) |
 | `defaultView` | `ViewSpec` | `viewCamera = defaultCamera`, `viewLighting = defaultLighting`, `viewRender = defaultRender`, `viewTuning = Nothing` |
 | `defaultMaterial` | `MaterialSpec` | `matBaseColor = Color 0.70 0.78 0.87 0.56`, `matBackColor = Nothing`, `matSpecular = 0.18`, `matShininess = 24.0`, `matCreaseAngleDeg = 32.0`, `matCelBands = Nothing`, `matMeshEdge = Nothing`, `matTransparency = PerSheetGroup`, `matShading = Faceted` |
 | `defaultSilhouette` | `SilhouetteSpec` | `visibleOutline = Nothing`, `hiddenOutline = Nothing` |
@@ -217,7 +217,7 @@ defaultSsi        :: SsiSpec
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`, `ssiGridRes = 24`, `ssiTimeoutMs = Nothing`, `ssiMaxNewtonIters = 12`, `ssiTol = 1.0e-10`, `ssiMaxTraceSteps = 4000`, `ssiRequireSymbolic = False` |
 
 - `viewTuning = Nothing` uses the daemon’s defaults. Pass `Just (defaultTuning { ... })` to override selected fields. Ordinary rendering hashes the supplied view, so explicit defaults and `Nothing` can use distinct cache keys.
-- The per-view `tunMaxVisibilityMemoryBytes` limit applies to each projected face ordering or coverage calculation. PDF, SVG and `transformBox` use this view setting. The daemon cache and output bytes are accounted for separately.
+- The per-view `tunVisibilityBudget` limit applies to each projected face ordering or coverage calculation. PDF, SVG and `transformBox` use this view setting. The daemon cache and output bytes are accounted for separately.
 
 `defaultSsi` leaves `ssiTimeoutMs = Nothing` to use the daemon’s CAS timeout. `ssiRequireSymbolic = False` permits numerical fallback when symbolic solving fails.
 
@@ -269,9 +269,9 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 
 **Note. `meshNode` and `meshNodeAt` return `Scene3D`. Use the `MeshNode` constructor for a node record.**
 
-`Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](SYMBOLS.md).
+`Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](../../dev/SYMBOLS.md).
 
-SVG preserves layer order when combining adjacent opaque rectangles of one colour into a single rectangle. Strokes, clips and translucent paints keep their own boundaries. See [SVG output and verification](SVG.md).
+SVG preserves layer order when combining adjacent opaque rectangles of one colour into a single rectangle. Strokes, clips and translucent paints keep their own boundaries. See [SVG output and verification](../../dev/SVG.md).
 
 ### 2.6 Record Modifiers
 
@@ -327,7 +327,7 @@ fitViewPreparedFrames :: Double -> Viewport -> ViewSpec -> PreparedScene -> [[No
 - **Framing policy**: preserves the user's viewing direction (`camTarget - camEye`) and projection mode (`camOrthoHalfHeight` for orthographic vs. `camFovDeg` for perspective); automatically pulls `camEye` backward if perspective geometry starts behind the eye (`smBehindCamera == True`), accounts for fixed-`pt` `Label3D` boxes, and sets safe `camNear`/`camFar` clip planes. Empty scenes return `view` unchanged.
 - `fitViewFrames marginPt viewport view frames` unions `SceneMeasure` across all frames on each iteration so multi-frame animations share one fixed camera with zero zoom jitter.
 
-- `fitViewPreparedFrames marginPt viewport view prepared updates` measures each frame through the same prepared scene. Pass one list of node updates per frame. The fitted camera can be reused with `renderPreparedFrame`. See the [dodecahedron example](../examples/plain/stress/DodecaNetDemo.hs).
+- `fitViewPreparedFrames marginPt viewport view prepared updates` measures each frame through the same prepared scene. Pass one list of node updates per frame. The fitted camera can be reused with `renderPreparedFrame`. See the [dodecahedron example](../../../examples/plain/stress/DodecaNetDemo.hs).
 
 ### 2.9 2D Box Layout & Default Session Entry
 
@@ -378,7 +378,7 @@ animationSvgSpec  :: SvgSpec
 animSpecCompact   :: Int -> MdvaSpec
 ```
 
-- [MathDraw.Plain](../haskell/src/MathDraw/Plain.hs) defines `rdoWash`, `rdoGrid` and `rdoRim` as `RdoProfile 0.65 0.5 0.035`, `RdoProfile 0.45 0.5 0.025` and `RdoProfile 0.25 0.25 0.01`. These give maximum error and quantum in pt, then rate weight.
+- [MathDraw.Plain](../../../haskell/src/MathDraw/Plain.hs) defines `rdoWash`, `rdoGrid` and `rdoRim` as `RdoProfile 0.65 0.5 0.035`, `RdoProfile 0.45 0.5 0.025` and `RdoProfile 0.25 0.25 0.01`. These give maximum error and quantum in pt, then rate weight.
 - `transformLines grid rim` simplifies curves and mesh edges with `grid` and outlines with `rim`. `transformCompact` and `transformBalanced` apply 16 and 24 bands before simplifying lines. Both require a principal variance ratio of 0.96. Gamma is 0.86 or 0.90 and minimum area is 2 or 1 pt² respectively. `transformContours levels st` draws luminance contours. Use `transformBox program panel` to execute steps composed left to right with `<>`.
 - `shipoutSvg "page.svg" defaultSvgSpec panel` preserves normal precision. `animationSvgSpec = SvgSpec 0.075 2` allows up to 0.075 pt extra mesh displacement and 2 RGB8 levels of change per channel. Pass the export preset explicitly.
 - `animSpecCompact fps` builds a looping vector-only `MdvaSpec` at `fps` frames per second using `CoordI32PlanarDelta` with `mdvaCoordScale = 16.0` (1/16 pt quantization step, matching the daemon default) and `mdvaGopSize = 60`.
@@ -392,6 +392,6 @@ The repository maintains parallel implementations of the complete demo and stres
 
 ### Text and publication
 
-In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../haskell/test/TextSpec.hs).
+In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../../../haskell/test/TextSpec.hs).
 
 `pdf "plot.pdf" panel` prefers embedding and discards the success report. For auditing, use `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`. See [text runs and PDF policy](PRIMITIVES.md#text-runs-and-pdf-policy).

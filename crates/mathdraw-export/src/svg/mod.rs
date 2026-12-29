@@ -303,7 +303,7 @@ fn emit_svg_panel(
     let mut drawing = overlay::Drawing { out, vp, bevel: 0., glyphs, panel: idx, rasters, next_raster: 0 };
     for (i, layer) in panel.scene.layers.iter().enumerate() {
         drawing.bevel = layer.tuning.anti_seam_bevel_pt.max(0.);
-        drawing.vp.budget = layer.tuning.max_visibility_memory_bytes;
+        drawing.vp.budget = layer.tuning.visibility_budget;
         let precision = precision::Precision::new(spec, &mut drawing.vp, layer)?;
         drawing.paint(&format!("f{idx}_{i}"), &layer.surround, None, &precision)?;
         let _ = writeln!(drawing.out, r#"<g clip-path="url(#vp_{idx})">"#);

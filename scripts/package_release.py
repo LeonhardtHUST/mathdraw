@@ -67,11 +67,16 @@ def docs(share):
     output = share / "docs"
     output.mkdir()
     shutil.copytree(ROOT / "docs/assets", output / "assets")
-    for source in (ROOT / "docs").glob("*.md"):
+    for source in sorted((ROOT / "docs").rglob("*.md")):
+        rel = source.relative_to(ROOT / "docs")
+        up = "../" * len(rel.parts)
         text = source.read_text(encoding="utf-8")
-        # Keep links between shipped manuals local. Checkout-only links point to the repository.
-        text = re.sub(r"\]\(\.\./((?!assets/animations/)[^\s)]+)\)", lambda m: f"]({source_url(m[1])})", text)
-        (output / source.name).write_text(text, encoding="utf-8")
+        # Keep links between shipped docs and assets local. Checkout-only links point to the repository.
+        pattern = rf"\]\({re.escape(up)}((?!assets/(?:animations|gallery)/)[^\s)]+)\)"
+        text = re.sub(pattern, lambda m: f"]({source_url(m[1])})", text)
+        dest = output / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
 
 
 def stage(folder, meta, version):
@@ -85,6 +90,7 @@ def stage(folder, meta, version):
     shutil.copy2(ROOT / "packaging/install.py", folder)
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     readme = re.sub(r"\]\(((?:review|examples|lab)/[^\s)]+)\)", lambda m: f"]({source_url(m[1])})", readme)
+    readme = re.sub(r'href="((?:review|examples|lab)/[^"]+)"', lambda m: f'href="{source_url(m[1])}"', readme)
     (share / "README.md").write_text(readme, encoding="utf-8")
     for asset_dir in (Path("assets/animations"), Path("assets/gallery")):
         if (ROOT / asset_dir).is_dir():

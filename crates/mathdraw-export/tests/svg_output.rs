@@ -142,7 +142,7 @@ fn per_facet_alpha_survives_mixed_opaque_and_translucent_batches() {
 #[test]
 fn coverage_exhaustion_returns_the_scene_budget_before_emitting_a_page() {
     let mut scene = RenderedScene2D::empty((100., 100.));
-    scene.layers[0].tuning.max_visibility_memory_bytes = 64 * 1024;
+    scene.layers[0].tuning.visibility_budget = 64 * 1024;
     let t = tri([[0., 0.], [10., 10.], [0., 10.]], BLUE);
     scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];
@@ -211,7 +211,7 @@ fn overlapping_glass_shares_ink_but_each_face_is_composited_in_order() {
 #[test]
 fn an_overlay_cannot_bypass_the_panel_budget_in_pdf() {
     let mut scene = RenderedScene2D::empty((100., 100.));
-    scene.layers[0].tuning.max_visibility_memory_bytes = 64 * 1024;
+    scene.layers[0].tuning.visibility_budget = 64 * 1024;
     let t = tri([[0., 0.], [10., 10.], [0., 10.]], BLUE);
     scene.push_overlay(Overlay2DLayer::from_nodes(vec![OverlayNode::TriBatch(vec![t; 1024])]));
     let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];

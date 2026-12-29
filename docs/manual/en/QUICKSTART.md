@@ -1,6 +1,6 @@
 # MathDraw Quickstart Guide (`QUICKSTART`)
 
-> 中文版本：[`QUICKSTART.zh-CN.md`](QUICKSTART.zh-CN.md)
+> 中文版本：[`QUICKSTART.md`](../zh-CN/QUICKSTART.md)
 
 Start with a complete sphere program, then work through 2D overlays and 3D surface rendering.
 
@@ -66,7 +66,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 Look for `sphere.pdf`, `sphere.svg`, and `sphere.glb` in the project directory. `meshSphere` creates the mesh in the drawing session. `meshNode` places it in a `Scene3D`. `renderScene` returns the `Box2D` used by the 2D exports, while `shipoutGlb` takes the 3D scene directly.
 
-Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each triangle with its mean vertex colour. PDF interpolates the colours across each triangle. See [SVG size and rendering measurements](SVG.md).
+Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each triangle with its mean vertex colour. PDF interpolates the colours across each triangle. See [SVG size and rendering measurements](../../dev/SVG.md).
 
 `runMathDrawDefault` comes from `MathDraw.Plain`. It reads `MATHDRAW_SOCKET` and defaults to `/tmp/mathdraw-daemon.sock`. The Core entry point `runMathDraw` takes the socket path explicitly. `main` runs the `Draw` action in that session and reports a `Left` result with a nonzero exit status.
 
@@ -74,7 +74,16 @@ Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each t
 
 ## 2. How to Choose and Read the Documentation
 
-MathDraw follows a TeX-inspired layered design: for everyday drawing you only need a single import (`import MathDraw.Plain`). The documentation is split by task—pick the document that matches what you need:
+MathDraw offers four Haskell frontends ordered by **decreasing authoring difficulty** (not a mandatory dependency chain — you can start at any level):
+
+| Level | Frontend | Role |
+| --- | --- | --- |
+| 1 | `MathDraw.Core` (Core Primitive) | Irreducible primitives, zero defaults, maximum control |
+| 2 | `MathDraw.Plain` | Functional composition (`\|>`, `default*`, `with*`) and general 2D/3D drawing |
+| 3 | `MathDraw.Lab` (`Figure` + Libraries) | Multi-panel layouts, publication themes, Euclidean/hyperbolic geometry, constraint solver & Wu prover, sketching |
+| 4 | `MathDraw.Lab.Picture` (`Picture` + Libraries) | TikZ-inspired, type-safe declarative EDSL (`picture3d`, `picture2d`, `canvas2d`); user scripts need zero `LANGUAGE` pragmas (extensions stay inside the library) |
+
+Pick the manual that matches what you need:
 
 | Your Goal | Which Document to Open |
 | --- | --- |
@@ -82,10 +91,10 @@ MathDraw follows a TeX-inspired layered design: for everyday drawing you only ne
 | Everyday drawing helpers, canonical defaults (`default*`), pipe modifiers (`with*`), and 3D vector/matrix math | [`docs/PLAIN.md`](PLAIN.md) |
 | Textbook/paper diagram idioms and gotchas (orthographic cameras, centered labels, oblique planes, winding) | [`docs/COOKBOOK.md`](COOKBOOK.md) |
 | Low-level irreducible primitives, **complete record field lists**, and **enum constructors used in drawing** | [`docs/PRIMITIVES.md`](PRIMITIVES.md) |
-| Symbolic computation via Giac CAS or protocol details | [`docs/CAS_ADAPTER.md`](CAS_ADAPTER.md) |
-| Rust kernel, hidden-line removal (HLR), and exporter internals | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) |
+| Symbolic computation via Giac CAS or protocol details | [`docs/CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
+| Rust kernel, hidden-line removal (HLR), and exporter internals | [`docs/ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
-[Plain/Core symbol index](SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
+[Plain/Core symbol index](../../dev/SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
 
 ### 2.1 How to Read Function Signatures & Parameter Docs
 
@@ -192,7 +201,7 @@ main = do
 
 Keep the daemon running, run `cabal run --offline exe:first-plot`, and open `review/first_plot.pdf` or `review/first_plot.svg`.
 
-- `rgb` constructs a color and `withAlpha 0.50` makes it half transparent. `black` and `white` are Plain color constants. `strokeSolid` takes a color and line width. `defaultTextSpec` supplies text layout settings to `assetText`. See the [symbol index](SYMBOLS.md) for signatures.
+- `rgb` constructs a color and `withAlpha 0.50` makes it half transparent. `black` and `white` are Plain color constants. `strokeSolid` takes a color and line width. `defaultTextSpec` supplies text layout settings to `assetText`. See the [symbol index](../../dev/SYMBOLS.md) for signatures.
 - `StampedAsset2D x y width height asset color` takes the lower-left position, displayed size, asset, and optional color override, in that order. Positions and sizes use PostScript points (bp). `Nothing` keeps the asset color. Use `Just col` to override it. Here `assetSizePt` gives the label its natural size.
 - `Overlay2DLayer clip clipRule opacity nodes` paints paths, stamps and groups in order. Plain’s `overlayFromNodes` uses no clip, nonzero winding and opacity 1. Use `overlayFromPaths` for path items only. In `Path2DItem cmds fill fillRule stroke`, the fill rule is independent of the layer clip rule.
 - `Overlay2DLayer` has no `Monoid` instance. Use `overlayNode` on each layer and `mconcat` on the resulting `Scene3D` values. That preserves the layer order and separate clip paths. This example draws the vector base layer before the blue line and label in the top layer.
@@ -231,7 +240,7 @@ Run the template's `Quickstart2DDemo.hs` to add grid lines, curve intersections,
 cabal run --offline exe:quickstart-2d-demo
 ```
 
-![2D Quickstart Preview](assets/quickstart_2d.png)
+![2D Quickstart Preview](../../assets/quickstart_2d.png)
 
 ### 3.3 Canvas & Coordinate Mapping
 
@@ -393,7 +402,7 @@ main :: IO ()
 main = renderPreview
 ```
 
-The `quickstart-2d-demo` target already depends on `directory`. The same target works from the repository root. See the complete [Quickstart2DDemo.hs](../examples/plain/haskell/Quickstart2DDemo.hs).
+The `quickstart-2d-demo` target already depends on `directory`. The same target works from the repository root. See the complete [Quickstart2DDemo.hs](../../../examples/plain/haskell/Quickstart2DDemo.hs).
 
 ---
 
@@ -407,7 +416,7 @@ Run `ChmutovSurfaceDemo.hs` from the installed template. It writes `review/chmut
 cabal run --offline exe:chmutov-surface-demo
 ```
 
-![Chmutov Surfaces Preview](assets/quickstart_3d.png)
+![Chmutov Surfaces Preview](../../assets/quickstart_3d.png)
 
 ### 4.1 Mathematical Background: What Is a Chmutov Surface?
 
@@ -505,7 +514,7 @@ main :: IO ()
 main = renderPreview
 ```
 
-See the full [ChmutovSurfaceDemo.hs](../examples/plain/haskell/ChmutovSurfaceDemo.hs).
+See the full [ChmutovSurfaceDemo.hs](../../../examples/plain/haskell/ChmutovSurfaceDemo.hs).
 
 ---
 
@@ -517,6 +526,6 @@ See the full [ChmutovSurfaceDemo.hs](../examples/plain/haskell/ChmutovSurfaceDem
 
 ### Text and publication
 
-In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../haskell/test/TextSpec.hs).
+In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../../../haskell/test/TextSpec.hs).
 
 `pdf "plot.pdf" panel` prefers embedding and discards the success report. For auditing, use `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`. See [text runs and PDF policy](PRIMITIVES.md#text-runs-and-pdf-policy).

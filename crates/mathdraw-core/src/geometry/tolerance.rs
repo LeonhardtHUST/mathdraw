@@ -1,7 +1,7 @@
 use crate::types::TuningSpec;
 
 /// Per-view workspace for projected surface visibility (512 MiB).
-pub(crate) const VISIBILITY_MEMORY_DEFAULT_BYTES: usize = 536870912;
+pub(crate) const VISIBILITY_BUDGET_DEFAULT: usize = 536870912;
 
 /// Scale-aware tolerances derived from scene/mesh characteristic length `scale`.
 #[derive(Debug, Clone, Copy)]

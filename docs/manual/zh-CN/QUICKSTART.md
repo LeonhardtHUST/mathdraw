@@ -1,6 +1,6 @@
 # MathDraw 新手入门手册（`QUICKSTART`）
 
-> English version: [`QUICKSTART.md`](QUICKSTART.md)
+> English version: [`QUICKSTART.md`](../en/QUICKSTART.md)
 
 先运行一个完整的球体程序，再用两个进阶示例学习二维叠层和三维曲面。
 
@@ -66,7 +66,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 运行后，当前目录会出现 `sphere.pdf`、`sphere.svg` 和 `sphere.glb`。`meshSphere` 在绘图会话内创建网格，`meshNode` 把它放进 `Scene3D`，`renderScene` 返回用于二维导出的 `Box2D`，`shipoutGlb` 直接接收三维场景。
 
-在浏览器中打开 SVG 就能查看矢量图。若曲面采用顶点着色，SVG 在每片内使用顶点平均色，PDF 则在片内平滑插值。[文件体积和显示效果](SVG.md)
+在浏览器中打开 SVG 就能查看矢量图。若曲面采用顶点着色，SVG 在每片内使用顶点平均色，PDF 则在片内平滑插值。[文件体积和显示效果](../../dev/SVG.md)
 
 `runMathDrawDefault` 来自 `MathDraw.Plain`。它读取 `MATHDRAW_SOCKET`，未设置时连接 `/tmp/mathdraw-daemon.sock`。Core 的对应入口 `runMathDraw` 接受显式套接字路径。`main` 将 `Draw` 动作交给会话运行，遇到 `Left` 时打印错误并以非零状态退出。
 
@@ -74,18 +74,27 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 ## 2. 先学会查文档：该看哪份、怎么看
 
-MathDraw 遵循类似 TeX 的分层设计：日常绘图只需要 `import MathDraw.Plain` 一个模块；文档则按用途拆分，遇到不同问题直接查对应手册即可：
+MathDraw 提供四个按**使用难度依次递减**划分的 Haskell 前端层级（并非强制代码依赖链，可按需直接切入任意层级）：
+
+| 层级 | 前端 | 定位 |
+| --- | --- | --- |
+| 1 | `MathDraw.Core`（Core Primitive） | 底层不可约原语，零默认值，最大控制权 |
+| 2 | `MathDraw.Plain` | 函数式组合（`\|>`、`default*`、`with*`）与通用二维/三维绘图 |
+| 3 | `MathDraw.Lab`（`Figure` + Libraries） | 多面板排版、出版主题、欧氏/双曲几何、声明式约束求解与吴方法证明、手绘排线 |
+| 4 | `MathDraw.Lab.Picture`（`Picture` + Libraries） | TikZ 风格、类型安全的声明式绘图 EDSL（`picture3d`、`picture2d`、`canvas2d`）；用户代码无需任何 `LANGUAGE` pragma（语言扩展仅限库内部） |
+
+文档按用途拆分，遇到不同问题直接查对应手册即可：
 
 | 你的目标 | 打开哪份文档 |
 | --- | --- |
 | 第一次上手、照着例子跑通第一张 2D / 3D 图 | 本手册 `docs/QUICKSTART.zh-CN.md` |
-| 查找日常绘图函数、默认配置（`default*`）、管道修改器（`with*`）、向量/矩阵工具 | [`docs/PLAIN.zh-CN.md`](PLAIN.zh-CN.md) |
-| 查找教材/论文示意图常见写法与避坑技巧（正交相机、标注居中、斜平面绕序等） | [`docs/COOKBOOK.zh-CN.md`](COOKBOOK.zh-CN.md) |
-| 查询所有底层原语、记录类型的**完整字段列表**与枚举的**全部构造子** | [`docs/PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md) |
-| 使用 Giac 符号计算（CAS）或排查协议问题 | [`docs/CAS_ADAPTER.md`](CAS_ADAPTER.md) |
-| 了解 Rust 内核、消隐（HLR）与导出器架构 | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) |
+| 查找日常绘图函数、默认配置（`default*`）、管道修改器（`with*`）、向量/矩阵工具 | [`docs/PLAIN.md`](PLAIN.md) |
+| 查找教材/论文示意图常见写法与避坑技巧（正交相机、标注居中、斜平面绕序等） | [`docs/COOKBOOK.md`](COOKBOOK.md) |
+| 查询所有底层原语、记录类型的**完整字段列表**与枚举的**全部构造子** | [`docs/PRIMITIVES.md`](PRIMITIVES.md) |
+| 使用 Giac 符号计算（CAS）或排查协议问题 | [`docs/CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
+| 了解 Rust 内核、消隐（HLR）与导出器架构 | [`docs/ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
-[Plain/Core 符号速查](SYMBOLS.md)列出本教程常用助手的签名与导入位置。
+[Plain/Core 符号速查](../../dev/SYMBOLS.md)列出本教程常用助手的签名与导入位置。
 
 ### 2.1 怎么读函数的类型签名与参数说明
 
@@ -120,7 +129,7 @@ let mat = defaultMaterial
 
 ### 2.2 怎么知道一个参数有哪些可用选项（构造子与记录字段）
 
-当你看到某个参数类型是 `ShadingMode`、`PathCmd` 或 `MaterialSpec`，想知道「它到底能填哪些值」时，直接在 [`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)（或 `haskell/src/MathDraw/Core/Types.hs`）搜索该类型名，看它的 `data` 定义即可：
+当你看到某个参数类型是 `ShadingMode`、`PathCmd` 或 `MaterialSpec`，想知道「它到底能填哪些值」时，直接在 [`PRIMITIVES.md`](PRIMITIVES.md)（或 `haskell/src/MathDraw/Core/Types.hs`）搜索该类型名，看它的 `data` 定义即可：
 
 - **枚举/和类型（Sum Type）**：`|` 分隔的每一个大写名称都是一个**可用构造子**。例如：
   ```haskell
@@ -192,7 +201,7 @@ main = do
 
 保持守护进程运行，执行 `cabal run --offline exe:first-plot`，打开 `review/first_plot.pdf` 或 `review/first_plot.svg`。
 
-- `rgb` 构造 RGB 颜色，`withAlpha 0.50` 设为半透明，`black` 和 `white` 是 Plain 的颜色常量。`strokeSolid` 根据颜色和线宽生成描边。`defaultTextSpec` 让 `assetText` 使用默认文字排版。签名见[符号速查](SYMBOLS.md)。
+- `rgb` 构造 RGB 颜色，`withAlpha 0.50` 设为半透明，`black` 和 `white` 是 Plain 的颜色常量。`strokeSolid` 根据颜色和线宽生成描边。`defaultTextSpec` 让 `assetText` 使用默认文字排版。签名见[符号速查](../../dev/SYMBOLS.md)。
 - `StampedAsset2D x y width height asset color` 依次接收左下角坐标、显示宽高、资产和颜色覆盖。坐标与尺寸都用 PostScript 点（bp）。`Nothing` 保留原颜色，`Just col` 指定覆盖色。例子直接用 `assetSizePt` 保留文字的自然尺寸。
 - `Overlay2DLayer clip clipRule opacity nodes` 按节点顺序绘制路径、贴印和子组。Plain 的 `overlayFromNodes` 默认无裁剪、非零绕数、整层不透明度 1。`overlayFromPaths` 只接收路径项。`Path2DItem cmds fill fillRule stroke` 的填充规则与图层裁剪规则独立。
 - `Overlay2DLayer` 自身没有 `Monoid` 实例。`overlayNode` 把每层包装成 `Scene3D`，再用 `mconcat` 按给定顺序合成，保留各层裁剪。这里的矢量底层先画，文字和蓝线所在上层后画。
@@ -221,7 +230,7 @@ triangle = Path2DItem
 
 `geometryPen` 和 `triangle` 是本例自定义的名称。`strokeSolid` 来自 Plain，默认圆角、圆帽、上限 4。`StrokeStyle`、`LineJoin`、`LineCap` 来自 Core。把 `JoinMiter` 改成 `JoinRound` 或 `JoinBevel` 可比较三个角。`ClosePath` 使首尾也按 join 相接。用 `LineTo (20, 68)` 代替它时首尾仍为开放端点，这时试试 `CapButt`、`CapRound`、`CapSquare`。换画笔保持数学顶点不动，斜接上限是无量纲比例。
 
-直接写 Core 构造器时，等价的画笔为 `StrokeStyle black 1.35 [] JoinMiter CapButt 20`，这里的 `black` 也来自 Plain。若要把三角形制成资产，在 `Draw` 中调用 `assetPath [triangle]`。若已有 SVG 路径字符串 `d`，则调用 `assetSvgPath defaultFlatten d Nothing (Just geometryPen)`，第一个参数为展平设置。Plain 的 `defaultFlatten` 等于 `AssetFlattenSpec 10`。详见[原语手册](PRIMITIVES.zh-CN.md#描边几何)。
+直接写 Core 构造器时，等价的画笔为 `StrokeStyle black 1.35 [] JoinMiter CapButt 20`，这里的 `black` 也来自 Plain。若要把三角形制成资产，在 `Draw` 中调用 `assetPath [triangle]`。若已有 SVG 路径字符串 `d`，则调用 `assetSvgPath defaultFlatten d Nothing (Just geometryPen)`，第一个参数为展平设置。Plain 的 `defaultFlatten` 等于 `AssetFlattenSpec 10`。详见[原语手册](PRIMITIVES.md#描边几何)。
 
 ### 3.2 运行综合二维示例
 
@@ -231,7 +240,7 @@ triangle = Path2DItem
 cabal run --offline exe:quickstart-2d-demo
 ```
 
-![二维综合示例渲染效果](assets/quickstart_2d.png)
+![二维综合示例渲染效果](../../assets/quickstart_2d.png)
 
 ### 3.3 建立画布与数学坐标映射
 
@@ -393,7 +402,7 @@ main :: IO ()
 main = renderPreview
 ```
 
-模板已经在 `quickstart-2d-demo` 目标里声明 `directory`。仓库里的目标同名，从仓库根目录也可运行。完整源码见 [Quickstart2DDemo.hs](../examples/plain/haskell/Quickstart2DDemo.hs)。
+模板已经在 `quickstart-2d-demo` 目标里声明 `directory`。仓库里的目标同名，从仓库根目录也可运行。完整源码见 [Quickstart2DDemo.hs](../../../examples/plain/haskell/Quickstart2DDemo.hs)。
 
 ---
 
@@ -407,7 +416,7 @@ main = renderPreview
 cabal run --offline exe:chmutov-surface-demo
 ```
 
-![Chmutov 代数曲面三联图](assets/quickstart_3d.png)
+![Chmutov 代数曲面三联图](../../assets/quickstart_3d.png)
 
 ### 4.1 数学背景：什么是 Chmutov 曲面？
 
@@ -506,18 +515,18 @@ main :: IO ()
 main = renderPreview
 ```
 
-看完整源码请打开 [ChmutovSurfaceDemo.hs](../examples/plain/haskell/ChmutovSurfaceDemo.hs)。
+看完整源码请打开 [ChmutovSurfaceDemo.hs](../../../examples/plain/haskell/ChmutovSurfaceDemo.hs)。
 
 ---
 
 ## 5. 下一步探索
 
-- 想用内置参数曲面（`meshParamSurface`）、旋转体（`meshRevolve`）、扫掠（`meshSweep`）或布尔运算（`meshBool`）直接构造几何体？翻阅 [`docs/PLAIN.zh-CN.md`](PLAIN.zh-CN.md)。
-- 想在三维曲面表面贴 LaTeX 公式（`wrapOnto`）、画虚实消隐空间曲线（`silBoth`）或绘制带正交投影的教材插图？翻阅 [`docs/COOKBOOK.zh-CN.md`](COOKBOOK.zh-CN.md)。
-- 想查阅任意记录字段与构造子的完整定义？直接搜索 [`docs/PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)。
+- 想用内置参数曲面（`meshParamSurface`）、旋转体（`meshRevolve`）、扫掠（`meshSweep`）或布尔运算（`meshBool`）直接构造几何体？翻阅 [`docs/PLAIN.md`](PLAIN.md)。
+- 想在三维曲面表面贴 LaTeX 公式（`wrapOnto`）、画虚实消隐空间曲线（`silBoth`）或绘制带正交投影的教材插图？翻阅 [`docs/COOKBOOK.md`](COOKBOOK.md)。
+- 想查阅任意记录字段与构造子的完整定义？直接搜索 [`docs/PRIMITIVES.md`](PRIMITIVES.md)。
 
 ### 文字和出版
 
-`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[完整示例](../haskell/test/TextSpec.hs)。
+`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[完整示例](../../../haskell/test/TextSpec.hs)。
 
-`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.zh-CN.md#单段文字与-pdf-策略)。
+`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.md#单段文字与-pdf-策略)。

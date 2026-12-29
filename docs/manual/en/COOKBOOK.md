@@ -1,6 +1,6 @@
 # MathDraw Diagramming Cookbook
 
-> 中文版：[`COOKBOOK.zh-CN.md`](COOKBOOK.zh-CN.md)
+> 中文版：[`COOKBOOK.md`](../zh-CN/COOKBOOK.md)
 
 Practical patterns for drawing mathematical schematics, textbook figures, and annotated 3D diagrams with `MathDraw.Plain`.
 
@@ -50,7 +50,7 @@ let dimLine = doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
 
 ### Acute triangles and dimension lines
 
-Close a polygon with `ClosePath`. On open dimension lines, butt caps stop at the specified endpoints along the tangent. The limit of 20 below accommodates a corner of about 6°. The full tip extends half the width times the miter ratio. Lower the limit or choose `JoinBevel` to keep adjacent labels clear. See the [stress demo](../examples/plain/stress/StrokeExtremesDemo.hs).
+Close a polygon with `ClosePath`. On open dimension lines, butt caps stop at the specified endpoints along the tangent. The limit of 20 below accommodates a corner of about 6°. The full tip extends half the width times the miter ratio. Lower the limit or choose `JoinBevel` to keep adjacent labels clear. See the [stress demo](../../../examples/plain/stress/StrokeExtremesDemo.hs).
 
 ```haskell
 geometryPen :: StrokeStyle
@@ -80,9 +80,9 @@ panel <- renderScene view vp scene
 
 - When the meshes and assets are shared, call `prepareScene` once. Fit the camera with `fitViewPreparedFrames`, then use `renderPreparedFrame` and `shipoutSvg path defaultSvgSpec frame` inside `withScope ReleaseAll` for each frame.
 
-The dodecahedron stress example bundles 70 vector frames into one SVG, plays them at 20 fps, and keeps its first frame visible in static renderers. Generate it with `python3 -B scripts/render_stress.py --figure 10 --format svg`. [Open the SVG](../assets/animations/dodecahedron-unfolding.svg) · [Example source](../examples/plain/stress/DodecaNetDemo.hs)
+The dodecahedron stress example bundles 70 vector frames into one SVG, plays them at 20 fps, and keeps its first frame visible in static renderers. Generate it with `python3 -B scripts/render_stress.py --figure 10 --format svg`. [Open the SVG](../../../assets/animations/dodecahedron-unfolding.svg) · [Example source](../../../examples/plain/stress/DodecaNetDemo.hs)
 
-When assembling a single SMIL file, preserve each frame’s `viewBox` and path coordinates. Prefix IDs and references with the same frame identifier. See the [assembler](../scripts/lib/showcase_svg.py) and [page and animation results](SVG.md#画面与动画).
+When assembling a single SMIL file, preserve each frame’s `viewBox` and path coordinates. Prefix IDs and references with the same frame identifier. See the [assembler](../../../scripts/lib/showcase_svg.py) and [page and animation results](../../dev/SVG.md#frames-and-animations).
 
 ## 6. 2D Scalar Field Region, Glyph Punch-Out, Masked Heatmap & 3D Extrusion
 
@@ -99,13 +99,13 @@ solid    <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) regFinal
 
 ### Text and publication
 
-In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../haskell/test/TextSpec.hs).
+In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../../../haskell/test/TextSpec.hs).
 
 `pdf "plot.pdf" panel` prefers embedding and discards the success report. For auditing, use `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`. See [text runs and PDF policy](PRIMITIVES.md#text-runs-and-pdf-policy).
 
 ## 7. Smooth 3D Surfaces, Contour Banding & Legend Spheres
 
-When plotting analytical 3D surfaces (`meshParamSurface` + `meshSplit` along horizontal contour planes), three small tuning details prevent common visual artifacts (see [SurfacePlot3DDemo.hs](../examples/plain/haskell/SurfacePlot3DDemo.hs)):
+When plotting analytical 3D surfaces (`meshParamSurface` + `meshSplit` along horizontal contour planes), three small tuning details prevent common visual artifacts (see [SurfacePlot3DDemo.hs](../../../examples/plain/haskell/SurfacePlot3DDemo.hs)):
 
 - **Disable hard creases on smooth surfaces**: `defaultMaterial` sets `matCreaseAngleDeg = 42.0`, which is meant for polyhedra. On steep peaks or saddles of a smooth parametric surface, adjacent UV faces can exceed 42° and render as thick crease lines. Set `matCreaseAngleDeg = 180.0` (and `withBackColor (Just col)` so undersides match the band color instead of mixing into dark shading).
 - **Prevent silhouette breaks on small sliced caps**: Slicing a surface into thin contour bands shrinks each sub-mesh's bounding box, which can cause convex silhouette self-occlusion on peaks or troughs. Pass `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))` to `ViewSpec`.

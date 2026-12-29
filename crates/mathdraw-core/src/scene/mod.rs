@@ -328,7 +328,7 @@ impl Scene3D {
     ) -> Result<Vec<ProjectedMesh2D>, RenderError> {
         let mut lap = profiler();
         let faces = all.iter().map(|s| s.mesh.indices.len()).sum();
-        let work = Workspace::new(self.tuning.max_visibility_memory_bytes, faces);
+        let work = Workspace::new(self.tuning.visibility_budget, faces);
         let mut meshes = work.vec("projected meshes", all.len())?;
         for (i, sm) in all.iter().enumerate() {
             let mut projected = project_mesh_2d(i, sm, self, vp, &work)?;

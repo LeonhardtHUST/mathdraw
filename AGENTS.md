@@ -1,41 +1,43 @@
-# MathDraw 项目指南
+# MathDraw Project Guidelines
 
-开发前阅读 [架构与开发手册](docs/ARCHITECTURE.md)，以其中的设计边界和已批准路线为准。发现架构不合理或自相矛盾时，先报告具体条目、证据和影响，等待维护者裁定后再实施相关阶段。禁止未经授权修改架构、增加功能或偏离开发路线。
+Read the [Architecture & Development Guide](docs/dev/ARCHITECTURE.md) before making changes; treat its design boundaries and approved roadmap as authoritative. If you find an architectural inconsistency or contradiction, report the specific item, evidence, and impact before implementing changes. Do not modify architecture, add unapproved features, or deviate from the roadmap without authorization.
 
-## 目录职责
+## Directory Responsibilities
 
-| 路径 | 职责 |
+| Path | Responsibility |
 | --- | --- |
-| `assets/` | 示例与测试的二维素材、多页 PDF 和网格输入 |
-| `crates/` | 几何内核、守护进程、导出后端、独立 CAS Worker 四个生产 crate |
-| `docs/` | 架构与开发、快速入门、符号索引、绘图原语及外部 CAS 适配器 |
-| `examples/` | 仓库级示例，按 `plain/`、`core/`、`rust/`、`cas/` 区分，从仓库根目录运行渲染示例 |
-| `haskell/` | `src/` 存放 EDSL、标准库和 RPC 客户端，`test/` 存放测试 |
-| `packaging/` | 安装器、许可文本和 Cabal 模板 |
-| `review/` | 供维护者人工审阅的 PDF、SVG、GLB |
-| `scripts/` | 示例构建、产物检查、源码规范、打包和安装验收 |
-| `target/`、`dist-newstyle/`、`.build_demos_cache/` | 工具生成的构建产物和示例缓存。发布压缩包与校验和位于 `target/dist/` |
+| `assets/` | 2D assets, multi-page PDFs, font fixtures, gallery figures, and animations |
+| `crates/` | Four production Rust crates: geometry kernel (`mathdraw-core`), exporters (`mathdraw-export`), daemon (`mathdraw-daemon`), and standalone CAS worker (`mathdraw-cas-worker`) |
+| `docs/` | Bilingual user manuals (`manual/en/`, `manual/zh-CN/`), developer docs (`dev/`), and shared figures (`assets/`) |
+| `examples/` | Repository-level examples split by `plain/`, `core/`, `rust/`, and `cas/`; run from the repository root |
+| `haskell/` | Pure Haskell2010 `MathDraw.Core*` / `MathDraw.Plain` library (`src/`) and test suite (`test/`) |
+| `lab/` | High-level domain libraries (`MathDraw.Lab.*`), demos, CLI runner, and evidence records |
+| `packaging/` | Installer, license texts, and Cabal templates |
+| `review/` | Generated PDFs, SVGs, and GLBs for manual visual review |
+| `scripts/` | Build, verification, hygiene, audit, packaging, and release-test scripts |
+| `target/`, `dist-newstyle/`, `.build_demos_cache/` | Tool-generated build outputs and demo caches; release tarballs and checksums live in `target/dist/` |
 
-## 开发硬规范
+## Engineering Hard Rules
 
-1. 最大控制流嵌套深度为 3。
-2. 单函数不超过 100 行，复杂逻辑按职责拆分。
-3. 代码注释使用英文。
-4. 生产源码按功能和职责命名。开发阶段编号只用于架构、开发记录、Git 历史和阶段性示例。
-5. Rust 数值容差与经验阈值集中到 `crates/mathdraw-core/src/geometry/tolerance.rs`，按物理含义和单位区分。生产代码不得散落未命名的 `1e-*`。Haskell 纯计算及共享默认值使用内部 `MathDraw.Core.Tolerance`，共享值由规范脚本检查。
-6. Haskell 保持 Haskell2010，内部实现模块使用 Cabal 的 `other-modules`。变更对外原语时，同步 [PRIMITIVES.md](docs/PRIMITIVES.md) 中的签名、默认值、单位、限制和示例。声明位置按文件和符号标注。
-7. Core RPC 在 daemon、CLI 和 Haskell 客户端三端必须使用相同版本。任一端升级协议时，须在同一变更中同步升级另外两端、发布清单、验收与审计脚本及接口文档，核对线协议契约，验证当前版握手成功和旧版被拒绝。外部 CAS 协议独立维护，契约变更同步 [CAS_ADAPTER.md](docs/CAS_ADAPTER.md)。
-8. Haskell 的内核原语（`MathDraw.Core`）已冻结。任何变更须先由维护者裁定。
-9. 之后我每反馈一个 bug, 修好后, 都需要添加一个对应的回归测试(需要保证这个测试在修复后通过, 没有修复前永远不通过), 然后将这个 bug 记录到架构文档的 "回归与性能记录" 小节的表格中 -- 不能写无用/死测试.
+1. Maximum control-flow nesting depth is 3.
+2. Maximum function length is 100 lines; split complex logic by responsibility.
+3. Code comments must be written in English.
+4. Name production source files by function and responsibility. Phase numbers belong only in architecture notes, development history, Git commits, and phase demos.
+5. Centralize Rust numerical tolerances and empirical thresholds in `crates/mathdraw-core/src/geometry/tolerance.rs`, organized by physical meaning and units; do not scatter unnamed `1e-*` literals in production code. Keep Haskell pure-math and shared defaults in internal `MathDraw.Core.Tolerance` (checked by the hygiene script).
+6. Keep `haskell/` strictly Haskell2010 with internal implementation modules listed in Cabal `other-modules`. Any change to public primitives must update signatures, defaults, units, limits, and examples in [PRIMITIVES.md](docs/manual/en/PRIMITIVES.md) (and its Chinese counterpart).
+7. Core RPC version must match identically across daemon, CLI, and Haskell client. Protocol bumps must update all three ends, release manifests, audit/verification scripts, and protocol docs in one change, verifying both current-version handshake success and old-version rejection. External CAS Protocol v2 is maintained independently; update [CAS_ADAPTER.md](docs/dev/CAS_ADAPTER.md) on contract changes.
+8. `MathDraw.Core` primitives are frozen; any change requires maintainer approval.
+9. Every confirmed user-reported bug fix must include a non-trivial regression test (failing before the fix, passing after) and be logged in the Regression & Performance Records table in [ARCHITECTURE.md](docs/dev/ARCHITECTURE.md#regression-and-performance-records).
 
-## 验证入口
+## Verification Entry Points
 
-| 改动范围 | 从仓库根目录运行 |
+| Scope | Command (from repository root) |
 | --- | --- |
-| Rust | `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` |
-| Haskell | `cabal test mathdraw-test`，跨会话验证用全量示例命令 |
-| 源码规范与原语文档 | `python3 scripts/check_hygiene.py` |
-| 渲染或示例 | `python3 -B scripts/verify_all.py` 与 `python3 -B scripts/render_demos.py` |
-| 安装器、CLI、打包或 CAS 生命周期 | `python3 -B scripts/package_release.py`，随后运行 `python3 -B scripts/tests/test_release.py` |
+| Rust | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
+| Haskell | `cabal test mathdraw-test` (use full demo runs for cross-session checks) |
+| Hygiene & docs | `python3 scripts/check_hygiene.py` |
+| Rendering & demos | `python3 -B scripts/verify_all.py` and `python3 -B scripts/render_demos.py` |
+| Lab | `python3 -B lab/scripts/check_lab.py --smoke` / `--all` |
+| Packaging & CLI | `python3 -B scripts/package_release.py`, then `python3 -B scripts/tests/test_release.py` |
 
-示例脚本检查产物是否刷新、非空和可解析。画序、透明度、抗锯齿与排版由维护者审阅 `review/`。保留相应示例和输出路径，便于对照历史结果。排查时先运行能复现问题的最小入口，再运行相关回归。依赖、热重载与发布操作见[开发与发布](docs/ARCHITECTURE.md#开发与发布)。
+Demo scripts verify outputs are refreshed, non-empty, and parseable; visual review of paint order, transparency, antialiasing, and typography stays in `review/`. See [Development & Release](docs/dev/ARCHITECTURE.md#development-and-release).

@@ -491,6 +491,8 @@ def review_jobs():
         ("29d_box_transform_sketch", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "sketchPage"),
         ("29e_box_transform_hatch", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "hatchPage"),
         ("29f_box_transform_animation", LAB_ROOT / "demos" / "BoxTransformShowcase.hs", "animationPage"),
+        ("30_particle_showcase", LAB_ROOT / "demos" / "ParticleShowcase.hs", "figure"),
+        ("31_saddle_lattice_3d", LAB_ROOT / "demos" / "SaddleLattice3D.hs", "figure"),
         ("style_01_paper", LAB_ROOT / "demos" / "StyleReplications.hs", "gauss01Paper"),
         ("style_07_textbook", LAB_ROOT / "demos" / "StyleReplications.hs", "work07Textbook"),
     ]

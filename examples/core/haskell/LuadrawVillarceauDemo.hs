@@ -41,7 +41,7 @@ defaultTuningNoBorder = TuningSpec
   , tunRasterMaxPx        = 420
   , tunAntiSeamBevelPt    = 0.18
   , tunPanelBorderWidthPt = 0.0
-  , tunMaxVisibilityMemoryBytes = 512 * 1024 * 1024
+  , tunVisibilityBudget = 512 * 1024 * 1024
   }
 
 sampleParamSurface

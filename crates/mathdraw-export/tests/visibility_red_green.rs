@@ -425,7 +425,7 @@ fn crossing_lattice_enforces_the_requested_byte_budget() {
     rendered.set_background(ColorRgba::rgb(0.08, 0.09, 0.12));
     dump_pdf_if_requested("red_3_budget_pressure.pdf", &rendered);
     verify(&scene, &rendered, 300, 300);
-    scene.tuning.max_visibility_memory_bytes = 64 * 1024;
+    scene.tuning.visibility_budget = 64 * 1024;
     let error = scene.render_2d(vp).unwrap_err();
     let mathdraw_core::RenderError::VisibilityBudgetExceeded {
         used_bytes,

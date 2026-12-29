@@ -201,7 +201,7 @@ fn draw_viewport_panel(content: &mut Content, panel: &ViewportPanel<'_>, ctx: &m
     let frame = PdfPanelFrame { ox, oy, vp };
     for layer in &panel.scene.layers {
         ctx.anti_seam_bevel_pt = layer.tuning.anti_seam_bevel_pt.max(0.);
-        ctx.max_visibility_memory_bytes = layer.tuning.max_visibility_memory_bytes;
+        ctx.visibility_budget = layer.tuning.visibility_budget;
         paint_sequence(content, &layer.surround, None, frame, ctx);
         content.save_state();
         content.rect(ox, oy, vp.0, vp.1);

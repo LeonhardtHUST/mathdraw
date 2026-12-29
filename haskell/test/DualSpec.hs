@@ -82,7 +82,7 @@ runLiveIntegration sockPath outDir = do
         , viewTuning   = Nothing
         }
       vp = Viewport 180.0 120.0
-  let limited = view { viewTuning = Just (P.defaultTuning { P.tunMaxVisibilityMemoryBytes = 65536 }) }
+  let limited = view { viewTuning = Just (P.defaultTuning { P.tunVisibilityBudget = 65536 }) }
   underBudget <- runMathDraw sockPath $ do
     cylinder <- meshCylinder (CylinderSpec (0, 0, 0) 0.7 (-0.8) 0.8 48 8 True)
     let scene = mempty { sceneMeshes = [MeshNode cylinder identityMat4 mat sil] }
@@ -389,12 +389,12 @@ main = do
       Right _ -> False)
 
   let budgetBytes t = case encTuning t of
-        MpMap pairs -> lookup "max_visibility_memory_bytes" pairs
+        MpMap pairs -> lookup "visibility_budget" pairs
         _ -> Nothing
   assertTrue "default visibility workspace is 512 MiB"
     (budgetBytes P.defaultTuning == Just (MpUInt (512 * 1024 * 1024)))
   assertTrue "zero visibility budget is preserved"
-    (budgetBytes (P.defaultTuning { P.tunMaxVisibilityMemoryBytes = 0 }) == Just (MpUInt 0))
+    (budgetBytes (P.defaultTuning { P.tunVisibilityBudget = 0 }) == Just (MpUInt 0))
 
   -- 6. Optional live daemon end-to-end test.
   mSock <- lookupEnv "MATHDRAW_TEST_SOCKET"

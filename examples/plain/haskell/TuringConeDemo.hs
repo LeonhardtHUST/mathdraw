@@ -317,7 +317,7 @@ buildConePanel fonts turingAsset = do
       ren = defaultRender { bgColor = Just (rgb 0.984 0.989 0.995) }
       tun = defaultTuning
         { tunPanelBorderWidthPt       = 0.0
-        , tunMaxVisibilityMemoryBytes = 1024 * 1024 * 1024
+        , tunVisibilityBudget = 1024 * 1024 * 1024
         }
       vw  = defaultView
         { viewCamera   = cam

@@ -61,7 +61,7 @@ def cas_protocol_errors(root: Path = ROOT) -> list[str]:
     patterns = {
         "crates/mathdraw-cas-worker/src/protocol.rs": r"pub const VERSION: u8 = (\d+);",
         "scripts/text_audit/session.py": r"^CAS_PROTOCOL_VERSION = (\d+)$",
-        "docs/CAS_ADAPTER.md": r"CAS (\d+)\)",
+        "docs/dev/CAS_ADAPTER.md": r"CAS (\d+)\)",
     }
     versions = {path: re.findall(pattern, (root / path).read_text(encoding="utf-8"), re.MULTILINE)
                 for path, pattern in patterns.items()}
@@ -80,7 +80,7 @@ def cas_protocol_errors(root: Path = ROOT) -> list[str]:
 def shared_tolerance_errors() -> list[str]:
     # Only values with identical physical meaning and defaults are shared.
     pairs = {
-        "visibilityMemoryDefaultBytes": "VISIBILITY_MEMORY_DEFAULT_BYTES",
+        "visibilityBudgetDefault": "VISIBILITY_BUDGET_DEFAULT",
         "strokeMiterDefault": "STROKE_MITER_DEFAULT",
         "cutPlaneDefault": "LIGHTCUT_PLANE_EPS",
         "sweepClosureDefault": "SWEEP_CLOSURE_EPS",
@@ -133,7 +133,7 @@ def main() -> int:
     errors.extend(shared_tolerance_errors())
     errors.extend(core_rpc_errors())
     errors.extend(cas_protocol_errors())
-    if re.search(r"L\d+", (ROOT / "docs/PRIMITIVES.md").read_text(encoding="utf-8")):
+    if re.search(r"L\d+", (ROOT / "docs/manual/en/PRIMITIVES.md").read_text(encoding="utf-8")):
         errors.append("Line-number reference in PRIMITIVES.md")
     result = subprocess.run(
         ["cargo", "run", "--quiet", "--locked", "--manifest-path",

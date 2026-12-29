@@ -13,17 +13,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Unified visibility workspace budget naming to `visibility_budget` (`VISIBILITY_BUDGET_DEFAULT` in Rust, `tunVisibilityBudget` / `visibilityBudgetDefault` in Haskell, wire key `"visibility_budget"` in Core RPC v14; byte units, default 512 MiB) to align with `withTransformBudget`.
+- Reorganized documentation into bilingual `docs/manual/{en,zh-CN}/` (English default) and pure-English `docs/dev/`, added the read-only core consistency audit (`docs/dev/CORE_AUDIT.md`), updated `README.md` with a 4×4 gallery and four-tier frontend guide, and documented the multi-`MoveTo` brush convention.
 - Lab sketches regularized regions, shaped runs and math formulas as overlay nodes. `sketchRegion` clips full hatch strokes, `sketchText` preserves text metrics for both `PerGlyph` and `JoinedRun`, and `sketchFormula` keeps the layout of vector formula parts. [Sketch examples](lab/demos/SketchShowcase.hs)
 - `TriMesh3D` shares an `Arc<MeshGeometry>` across colour variants. Geometry edits use copy-on-write. The cache tracks retained buffers by capacity and counts each shared allocation once.
-- `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/ARCHITECTURE.md#投影变换六例)
+- `transformBox` applies ordered selections and edits to projected boxes. Each paint retains its input node, placement, role and pen. Lab can rewrite selected paths and bands in place, including inside clips and transparent groups. [Six projection examples](docs/dev/ARCHITECTURE.md#post-projection-transforms)
 - Core RPC v14 runs a transform as one transaction with bounded workspace. The daemon publishes the result after all edits succeed. The CLI, Haskell client and daemon use the same protocol version.
 - `shipoutSvg` takes an `SvgSpec`. Static exports keep their coordinate precision and RGB8 source colours. Animation frames can opt into bounded coordinate and colour errors. The 21-frame sphere eversion SVG occupies 2,078,946 bytes.
-- MathDraw Lab uses `Constraint` for construction, local assumptions, numerical tests and proof goals. Proof results expose explicit premises, remaining nonzero conditions and the number of exceptional cases checked. [Lab geometry API](lab/API_REFERENCE.md#数值解候选命题和证明)
-- SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Equal-colour facets at the same depth layer can share a path when their interiors are disjoint. Overlaps retain each application of opacity. [Measurements and references](docs/SVG.md)
+- MathDraw Lab uses `Constraint` for construction, local assumptions, numerical tests and proof goals. Proof results expose explicit premises, remaining nonzero conditions and the number of exceptional cases checked. [Lab geometry API](lab/API_REFERENCE.md#numerical-solving-conjectures-and-proofs)
+- SVG and PDF use the same coverage calculation for opaque facets. SVG writes the visible sources, cancels shared edges of equal-colour regions, and reuses glyph outlines. Equal-colour facets at the same depth layer can share a path when their interiors are disjoint. Overlaps retain each application of opacity. [Measurements and references](docs/dev/SVG.md)
 - Rust `write_vector_svg` returns `Result<String, RenderError>`. SVG, PDF and contour extraction apply the scene's visibility workspace budget before allocating the coverage index.
 - Group PDF Type 4 gradients by their visible bounds while preserving the backing paint and the order of overlapping colours. Multi-colour layers apply the outer silhouette once to a Form XObject. Each Form lists the resources it uses.
 - Refine the mesh used for edge sampling where neighbouring outlines or steep colour changes require it. Write coincident sampling and surface triangles once and omit shading resources for clips that collapse on the output grid.
-- The 146-page compendium occupies 42,641,273 bytes. Its 137 matched pages decreased from 43,860,324 to 41,830,183 bytes. [Measurements and rendering conditions](docs/ARCHITECTURE.md#性能基线)
+- The 146-page compendium occupies 42,641,273 bytes. Its 137 matched pages decreased from 43,860,324 to 41,830,183 bytes. [Measurements and rendering conditions](docs/dev/ARCHITECTURE.md#performance-baseline)
 
 ### Fixed
 
@@ -34,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Check exact signs and re-evaluate the original equations where a polynomial multiplier vanishes. Euler and Simson now pass under the noncollinearity assumption, including right triangles. Fixed numerical inputs retain their supplied values.
 - Keep dense SVG meshes opaque at reduced zoom and clip each multicolour surface to its outline. Preserve subpath origins and local references when packing SMIL animation frames.
 - Preserve narrow rings that still cover an area after PDF coordinate quantization. Regression checks cover empty clips, thin rings, edge colours, and overlapping translucent surfaces.
-- Reduce redraw work on the sphere-eversion frame `s35`. Five-run median draw time at 1,976 pixels went from 559.26 to 358.95 ms in MuPDF and from 678.23 to 291.86 ms in PDFium, against the previous build. [Measurement scope](docs/ARCHITECTURE.md#性能基线)
+- Reduce redraw work on the sphere-eversion frame `s35`. Five-run median draw time at 1,976 pixels went from 559.26 to 358.95 ms in MuPDF and from 678.23 to 291.86 ms in PDFium, against the previous build. [Measurement scope](docs/dev/ARCHITECTURE.md#performance-baseline)
 
 ## \[0.1.0\] - 2026-12-25
 
@@ -77,6 +79,6 @@ Initial public open-source release under **GNU General Public License v3.0 or la
 ### Known Boundaries
 
 * **Platform target**: packaged release scripts and binaries currently target Linux x86-64.
-* **PDF viewer behaviour** depends on antialiasing and zoom. See [Type 4 rendering measurements](docs/PDF_TYPE4.md).
+* **PDF viewer behaviour** depends on antialiasing and zoom. See [Type 4 rendering measurements](docs/dev/PDF_TYPE4.md).
 * **Formula text copy-paste**: `rtex`-rendered formula glyphs embed cleanly for display, while `ToUnicode` / `ActualText` mapping for clipboard copy is planned for a future release.
 * **Scope**: MathDraw focuses on vector publication and MDVA vector animation rather than raster video encoding optimization.

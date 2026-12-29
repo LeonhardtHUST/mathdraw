@@ -63,7 +63,7 @@ See [Section 19 of API_REFERENCE.md](API_REFERENCE.md) for the complete symbol t
 python3 -B lab/scripts/mathdraw-lab lab/demos/SketchShowcase.hs -o review/lab/28_sketch_showcase.pdf --both
 ```
 
-`sketchRegion` clips the full hatch strokes, including the tip of each pen. An optional outline is drawn separately. `sketchText` returns the original shaping metrics alongside the drawing. Select `JoinedRun` for connected lettering, or `PerGlyph` for independent glyph positions and angles. `sketchFormula` applies one deformation to all parts of a formula. See the [API and examples](API_REFERENCE.md#区域和文字).
+`sketchRegion` clips the full hatch strokes, including the tip of each pen. An optional outline is drawn separately. `sketchText` returns the original shaping metrics alongside the drawing. Select `JoinedRun` for connected lettering, or `PerGlyph` for independent glyph positions and angles. `sketchFormula` applies one deformation to all parts of a formula. See the [API and examples](API_REFERENCE.md#regions-and-text).
 
 ## Drawing on a projected scene
 
@@ -92,7 +92,7 @@ The [verification script](scripts/check_lab.py) checks each registered test name
 
 Use the same `Constraint` for a construction, a local premise in `assuming`, a numerical check with `geometricTest`, or a goal for `provePredicate`. Fixed values remain exact inputs to the numerical solver. The solver checks the residuals of the original relations against `scTol`. Samples supply candidate conjectures.
 
-The prover lifts finite `Double` values to exact binary rationals and uses integer polynomial arithmetic. It checks signs and revisits the original equations where an elimination multiplier vanishes. Only `ProofProved` makes `isProved` true. Inspect `prAssumptions` for the explicit premises, `prNonDegeneracy` for unresolved conditions and `prSummary` for the verdict. A proof establishes an implication for all configurations satisfying the premises. The [API reference](API_REFERENCE.md#数值解候选命题和证明) describes the supported relations and resource limits.
+The prover lifts finite `Double` values to exact binary rationals and uses integer polynomial arithmetic. It checks signs and revisits the original equations where an elimination multiplier vanishes. Only `ProofProved` makes `isProved` true. Inspect `prAssumptions` for the explicit premises, `prNonDegeneracy` for unresolved conditions and `prSummary` for the verdict. A proof establishes an implication for all configurations satisfying the premises. The [API reference](API_REFERENCE.md#numerical-solving-conjectures-and-proofs) describes the supported relations and resource limits.
 
 Euler and Simson each assume a noncollinear triangle. The Simson proof covers every point on the circumcircle. The [illustration](demos/GeometricSceneShowcase.hs) applies additional constraints only to select the displayed instance.
 
@@ -127,4 +127,4 @@ lab/scripts/mathdraw-lab lab/demos/CoaxialPencilsShowcase.hs -o lab/out/coaxial_
 
 ## Text studies
 
-[Typography and region layout](evidence/text-studies.md) covers the three typography examples and the glyph positioning proof. For file sizes and display times, see the [SVG measurements](../docs/SVG.md). [Formula backends](evidence/formula-backends.md) compares LaTeX, Typst and an optional live rtex session. The Lab uses public Core operations and its own Cabal project.
+[Typography and region layout](evidence/text-studies.md) covers the three typography examples and the glyph positioning proof. For file sizes and display times, see the [SVG measurements](../docs/dev/SVG.md). [Formula backends](evidence/formula-backends.md) compares LaTeX, Typst and an optional live rtex session. The Lab uses public Core operations and its own Cabal project.

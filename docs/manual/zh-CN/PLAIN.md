@@ -1,6 +1,6 @@
 # MathDraw Plain 格式库参考（`MathDraw.Plain`）
 
-> English version: [`PLAIN.md`](PLAIN.md)
+> English version: [`PLAIN.md`](../en/PLAIN.md)
 
 `MathDraw.Plain` 是直接构建在 `MathDraw.Core` 之上的单文件 Haskell2010 格式层（零 `LANGUAGE` 扩展），提供与 `mathdraw-core` 对齐的规范默认参数、纯记录管道运算符、三维向量/平面/矩阵代数、解析采样辅助函数与二维盒排版组合子。
 
@@ -8,7 +8,7 @@
 
 `MathDraw.Plain` 遵循 `plain.tex` 的定位：面向日常数学与工程绘图的轻量格式层，直接构建在 `MathDraw.Core` 微核之上，独立于未来的 `MathDraw.Std` 格式（两者互不依赖）。
 
-> **两份手册怎么配合使用？** 日常绘图优先直接使用 `MathDraw.Plain`（本手册）；仅在需要底层不可约原语或查阅完整记录字段列表时再查 [`PRIMITIVES.zh-CN.md`](PRIMITIVES.zh-CN.md)。绘制教科书/论文示意图的常见范式与避坑技巧（正交布局相机、居中标注、任意斜平面与绕序排查）见 [`COOKBOOK.zh-CN.md`](COOKBOOK.zh-CN.md)。
+> **两份手册怎么配合使用？** 日常绘图优先直接使用 `MathDraw.Plain`（本手册）；仅在需要底层不可约原语或查阅完整记录字段列表时再查 [`PRIMITIVES.md`](PRIMITIVES.md)。绘制教科书/论文示意图的常见范式与避坑技巧（正交布局相机、居中标注、任意斜平面与绕序排查）见 [`COOKBOOK.md`](COOKBOOK.md)。
 
 - **单行导入入口**：`import MathDraw.Plain` 完整重导出 `MathDraw.Core`、`MathDraw.Core.Tuning` 与 `MathDraw.Core.Dual`，并提供本手册列出的辅助符号。
 - **原生 Core 载体**：所有 `Plain` 辅助函数构造或变换的都是标准 `MathDraw.Core` 值（`Mesh3D`、`Curve3D`、`Scene3D`、`ViewSpec`、`Box2D`、`Draw a`）。可随时与底层 `Core` 原语及记录构造子自由混用，无需任何转换。
@@ -193,7 +193,7 @@ defaultSsi        :: SsiSpec
 | `defaultCamera` | `CameraSpec` | `camEye = (7.4, 5.4, 3.6)`、`camTarget = (0.95, 0.0, 0.32)`、`camFovDeg = 35.0`、`camOrthoHalfHeight = Nothing`、`camNear = Nothing`、`camFar = Nothing` |
 | `defaultLighting` | `LightingSpec` | `lightDir = (1.2, 1.0, 2.0)`、`lightAmbient = 0.34`、`lightDiffuse = 0.66` |
 | `defaultRender` | `RenderSpec` | `curveVisibility = HiddenLine`、`outlineVisibility = OpaqueOnly`、`bgColor = Nothing`、`renderFog = Nothing` |
-| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`、`tunHlrRayBiasMin = 0.012`、`tunHlrPierceEps = 1.0e-4`、`tunSilOpenRayBias = 0.004`、`tunSilSmoothNormBias = 0.0015`、`tunSilSmoothViewBias = 0.0004`、`tunSilCornerSplitDeg = 41.4`、`tunSilSimplifyPt = 0.35`、`tunRasterMaxPx = 420`、`tunAntiSeamBevelPt = 0.18`、`tunPanelBorderWidthPt = 0.5`、`tunMaxVisibilityMemoryBytes = 536870912`（每视图投影面可见性工作区，字节） |
+| `defaultTuning` | `TuningSpec` | `tunHlrRayBias = 0.0025`、`tunHlrRayBiasMin = 0.012`、`tunHlrPierceEps = 1.0e-4`、`tunSilOpenRayBias = 0.004`、`tunSilSmoothNormBias = 0.0015`、`tunSilSmoothViewBias = 0.0004`、`tunSilCornerSplitDeg = 41.4`、`tunSilSimplifyPt = 0.35`、`tunRasterMaxPx = 420`、`tunAntiSeamBevelPt = 0.18`、`tunPanelBorderWidthPt = 0.5`、`tunVisibilityBudget = 536870912`（每视图投影面可见性工作区，字节） |
 | `defaultView` | `ViewSpec` | `viewCamera = defaultCamera`、`viewLighting = defaultLighting`、`viewRender = defaultRender`、`viewTuning = Nothing` |
 | `defaultMaterial` | `MaterialSpec` | `matBaseColor = Color 0.70 0.78 0.87 0.56`、`matBackColor = Nothing`、`matSpecular = 0.18`、`matShininess = 24.0`、`matCreaseAngleDeg = 32.0`、`matCelBands = Nothing`、`matMeshEdge = Nothing`、`matTransparency = PerSheetGroup`、`matShading = Faceted` |
 | `defaultSilhouette` | `SilhouetteSpec` | `visibleOutline = Nothing`、`hiddenOutline = Nothing` |
@@ -217,7 +217,7 @@ defaultSsi        :: SsiSpec
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`、`ssiGridRes = 24`、`ssiTimeoutMs = Nothing`、`ssiMaxNewtonIters = 12`、`ssiTol = 1.0e-10`、`ssiMaxTraceSteps = 4000`、`ssiRequireSymbolic = False` |
 
 - `viewTuning = Nothing` 使用守护进程的默认调优参数。需要覆盖个别字段时，可传入 `Just (defaultTuning { ... })`。普通渲染的缓存键使用收到的视图配置，显式默认值与 `Nothing` 可能产生不同缓存键。
-- 每次投影面排序或覆盖计算都受 `tunMaxVisibilityMemoryBytes` 限制。PDF、SVG 和 `transformBox` 读取同一视图设置。守护进程缓存与输出文件另计。
+- 每次投影面排序或覆盖计算都受 `tunVisibilityBudget` 限制。PDF、SVG 和 `transformBox` 读取同一视图设置。守护进程缓存与输出文件另计。
 
 `defaultSsi` 的 `ssiTimeoutMs = Nothing` 表示采用守护进程的 CAS 超时配置，`ssiRequireSymbolic = False` 允许在符号求解失败时使用数值回退。
 
@@ -269,9 +269,9 @@ overlayNode      :: Overlay2DLayer -> Scene3D
 
 **注意：`meshNode` 与 `meshNodeAt` 返回 `Scene3D`，不是 `MeshNode` 记录。需要记录时使用 `MeshNode` 构造器。**
 
-`Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](SYMBOLS.md)
+`Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](../../dev/SYMBOLS.md)
 
-SVG 将相邻且同色的不透明矩形合并为完整矩形时保留图层顺序。透明叠加、描边和裁剪均有独立边界。[SVG 输出与复验](SVG.md)
+SVG 将相邻且同色的不透明矩形合并为完整矩形时保留图层顺序。透明叠加、描边和裁剪均有独立边界。[SVG 输出与复验](../../dev/SVG.md)
 
 ### 2.6 记录修改器
 
@@ -327,7 +327,7 @@ fitViewPreparedFrames :: Double -> Viewport -> ViewSpec -> PreparedScene -> [[No
 - **取景策略**：严格保留调用方的视线方向（`camTarget - camEye`）与投影模式（正交调整 `camOrthoHalfHeight`，透视保持 `camFovDeg` 并沿视线拉推 `camEye`）；若透视几何体初始位于相机后方（`smBehindCamera == True`）则先自动退回相机，同时精确计入固定 `pt` 尺寸的 `Label3D` 标注盒，并设置安全的 `camNear`/`camFar` 裁剪面。空场景原样返回 `view`。
 - `fitViewFrames marginPt viewport view frames` 在每轮迭代中对多帧 `SceneMeasure` 取并集，保证多帧动画共享同一固定相机、无缩放抖动。
 
-- `fitViewPreparedFrames marginPt viewport view prepared updates` 通过同一个准备场景测量所有帧。每帧提供一组节点更新。求出的统一相机可交给 `renderPreparedFrame` 使用。[十二面体样例](../examples/plain/stress/DodecaNetDemo.hs)
+- `fitViewPreparedFrames marginPt viewport view prepared updates` 通过同一个准备场景测量所有帧。每帧提供一组节点更新。求出的统一相机可交给 `renderPreparedFrame` 使用。[十二面体样例](../../../examples/plain/stress/DodecaNetDemo.hs)
 
 ### 2.9 二维盒排版与默认运行入口
 
@@ -377,7 +377,7 @@ animationSvgSpec  :: SvgSpec
 animSpecCompact   :: Int -> MdvaSpec
 ```
 
-- [MathDraw.Plain](../haskell/src/MathDraw/Plain.hs) 的 `rdoWash`、`rdoGrid`、`rdoRim` 分别取 `RdoProfile 0.65 0.5 0.035`、`RdoProfile 0.45 0.5 0.025`、`RdoProfile 0.25 0.25 0.01`。前两项是几何误差上限和坐标量化步长，单位为 pt。第三项是编码代价权重。
+- [MathDraw.Plain](../../../haskell/src/MathDraw/Plain.hs) 的 `rdoWash`、`rdoGrid`、`rdoRim` 分别取 `RdoProfile 0.65 0.5 0.035`、`RdoProfile 0.45 0.5 0.025`、`RdoProfile 0.25 0.25 0.01`。前两项是几何误差上限和坐标量化步长，单位为 pt。第三项是编码代价权重。
 - `transformLines grid rim` 分别化简空间曲线与网格边、轮廓线。`transformCompact` 与 `transformBalanced` 对曲面做 16 级与 24 级色带，再化简线条。两者的主成分方差占比要求均为 0.96，指数分别为 0.86 和 0.90，最小区域为 2 和 1 pt²。`transformContours levels st` 生成指定笔样的亮度等值线。用 `transformBox program panel` 执行，`<>` 按从左到右的顺序组合。
 - `shipoutSvg "page.svg" defaultSvgSpec panel` 保持原精度。`animationSvgSpec = SvgSpec 0.075 2` 允许动画网格附加位移不超过 0.075 pt，每个 RGB8 分量最多变化 2 级。静态导出和动画参数均由调用者显式传入。
 - `animSpecCompact fps` 构造帧率为 `fps` 的纯矢量循环 `MdvaSpec`，采用 `CoordI32PlanarDelta`、`mdvaCoordScale = 16.0`（量化步长 `1 / 16 pt`，与 daemon 默认值一致）及 `mdvaGopSize = 60`。
@@ -391,6 +391,6 @@ animSpecCompact   :: Int -> MdvaSpec
 
 ### 文字和出版
 
-`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../haskell/test/TextSpec.hs)。
+`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../../../haskell/test/TextSpec.hs)。
 
-`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.zh-CN.md#单段文字与-pdf-策略)。
+`pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.md#单段文字与-pdf-策略)。

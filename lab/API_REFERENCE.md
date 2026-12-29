@@ -1,8 +1,8 @@
-# MathDraw Lab 接口使用手册
+# MathDraw Lab API Reference
 
-`mathdraw-lab` 基于 `MathDraw.Core` 构建。模块声明位于 [mathdraw-lab.cabal](mathdraw-lab.cabal)，源码位于 [src/MathDraw/Lab](src/MathDraw/Lab)。在仓库根目录运行 `python3 -B lab/scripts/check_lab.py --all` 可以核对公开模块、手册覆盖、数值反例、证明状态和出图结果。
+`mathdraw-lab` is built directly on `MathDraw.Core`. Module declarations live in [mathdraw-lab.cabal](mathdraw-lab.cabal) and sources live in [src/MathDraw/Lab](src/MathDraw/Lab). Run `python3 -B lab/scripts/check_lab.py --all` from the repository root to verify public modules, manual coverage, numerical counterexamples, proof statuses, and rendered figures.
 
-## 导入约定
+## Import Convention
 
 ```haskell
 import MathDraw.Lab
@@ -11,101 +11,89 @@ import qualified MathDraw.Lab.Formula as F
 import qualified MathDraw.Lab.Picture as Pic
 ```
 
-包共公开 20 个模块。总入口 [MathDraw.Lab](src/MathDraw/Lab.hs) 重导出 16 个子模块，分别是 `Base`、`Layout`、`Style`、`Theme`、`Euclid`、`GeometricScene`、`Annotation`、`Calculus`、`Geometry`、`VectorFields`、`Surfaces`、`Topology`、`Animation`、`DiffusionCurves`、`Manifold` 和 `Sketch`。公式会话、批量导出和声明式作图分别显式导入 `MathDraw.Lab.Formula`、`MathDraw.Lab.Runner`、`MathDraw.Lab.Picture`。`MathDraw.Lab.Internal.*` 仅供包内实现使用。
+The package exposes 20 public modules. The umbrella module [MathDraw.Lab](src/MathDraw/Lab.hs) re-exports 16 submodules: `Base`, `Layout`, `Style`, `Theme`, `Euclid`, `GeometricScene`, `Annotation`, `Calculus`, `Geometry`, `VectorFields`, `Surfaces`, `Topology`, `Animation`, `DiffusionCurves`, `Manifold`, and `Sketch`. Import `MathDraw.Lab.Formula`, `MathDraw.Lab.Runner`, and `MathDraw.Lab.Picture` explicitly for formula sessions, batch export, and declarative pictures. `MathDraw.Lab.Internal.*` is package-internal.
 
----
+## 1. `MathDraw.Lab.Base` — Core Types, Pipelines & Palette
 
-## 1. `MathDraw.Lab.Base` — 核心类型、管道与配色
+All 2D and 3D figures share the unified type `type Figure = C.Draw C.Box2D`.
 
-所有二维与三维成品图统一表示为 `type Figure = C.Draw C.Box2D`。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 核心类型与管道 | `Figure`、`(\|>)`、`((>>>))` | `Figure` 为 `C.Draw C.Box2D`；`\|>` 用于正向流式管道组合（如 `plot f (-3, 3) \|> withGrid \|> render2d`）。 |
-| 资源作用域 | `panelScope :: Figure -> Figure` | 为单个子图隔离临时资源生命周期。 |
-| 颜色与描边 | `rgb`、`rgba`、`strokeOf`、`dashedStroke` | 构造颜色（`[0, 1]` 分量）以及实线/虚线 `C.StrokeStyle`。 |
-| 内置调色板 | `inkBlack`、`slateGray`、`gridGray`、`axisGray`、`steelBlue`、`crimsonRed`、`forestGreen`、`warmAmber`、`paperWhite` | 开箱即用的出版级基础色。 |
-| 诊断辅助 | `callerLocation`、`labError`、`labResult` | `labResult :: (HasCallStack, Show e) => Either e a -> C.Draw a` 将纯计算错误连同调用位置交给绘图会话。 |
+| Types & pipelines | `Figure`, `(\|>)`, `((>>>))` | `Figure` is `C.Draw C.Box2D`; `\|>` chains left-to-right pipelines (e.g. `plot f (-3, 3) \|> withGrid \|> render2d`). |
+| Resource scope | `panelScope :: Figure -> Figure` | Isolates temporary daemon resource lifetimes per panel. |
+| Color & strokes | `rgb`, `rgba`, `strokeOf`, `dashedStroke` | Constructs sRGB colors (`[0, 1]`) and solid/dashed `C.StrokeStyle` values. |
+| Built-in palette | `inkBlack`, `slateGray`, `gridGray`, `axisGray`, `steelBlue`, `crimsonRed`, `forestGreen`, `warmAmber`, `paperWhite` | Ready-to-use publication colors. |
+| Diagnostics | `callerLocation`, `labError`, `labResult` | `labResult :: (HasCallStack, Show e) => Either e a -> C.Draw a` lifts pure errors with call-site info into `C.Draw`. |
 
----
+## 2. `MathDraw.Lab.Layout` — Multi-Panel Composition
 
-## 2. `MathDraw.Lab.Layout` — 多子图拼装排版
+Supports horizontal, vertical, and grid composition on pure `C.Box2D` values or monadic `Figure` values (`M` suffix).
 
-支持对已生成的 `C.Box2D`（纯函数版）或 `Figure`（单子版 `M` 后缀）进行水平、垂直与网格排版。
-
-| 接口 | 签名 | 说明 |
+| Export | Signature | Description |
 | :--- | :--- | :--- |
-| `hstack` / `vstack` | `[C.Box2D] -> C.Box2D` | 紧凑水平/垂直拼接。 |
-| `hstackSep` / `vstackSep` | `Double -> [C.Box2D] -> C.Box2D` | 带间距（pt）的水平/垂直拼接。 |
-| `hstackM` / `vstackM` | `[Figure] -> Figure` | `Figure` 版本的水平/垂直拼接。 |
-| `hstackSepM` / `vstackSepM` | `Double -> [Figure] -> Figure` | 带间距（pt）的 `Figure` 水平/垂直拼接。 |
-| `gridM` / `gridSepM` | `Int -> [Figure] -> Figure` / `Int -> Double -> Double -> [Figure] -> Figure` | 按指定列数排成多行网格（`gridSepM cols colGap rowGap`）。 |
+| `hstack` / `vstack` | `[C.Box2D] -> C.Box2D` | Tight horizontal / vertical concatenation. |
+| `hstackSep` / `vstackSep` | `Double -> [C.Box2D] -> C.Box2D` | Horizontal / vertical concatenation with spacing in `pt`. |
+| `hstackM` / `vstackM` | `[Figure] -> Figure` | Monadic `Figure` horizontal / vertical concatenation. |
+| `hstackSepM` / `vstackSepM` | `Double -> [Figure] -> Figure` | Monadic `Figure` concatenation with spacing in `pt`. |
+| `gridM` / `gridSepM` | `Int -> [Figure] -> Figure` / `Int -> Double -> Double -> [Figure] -> Figure` | Multi-row grid with column count (`gridSepM cols colGap rowGap`). |
 
----
+## 3. `MathDraw.Lab.Style` — Local Style Overrides
 
-## 3. `MathDraw.Lab.Style` — 局部样式覆盖
+Uses `Setting a` (`Inherit | Set a`) `Semigroup` semantics so style fields override cleanly with `<>`.
 
-采用 `Setting a`（`Inherit | Set a`）单子/幺半群语义，支持用 `<>` 局部覆盖样式字段。
-
-| 接口 | 说明 |
+| Exports | Description |
 | :--- | :--- |
-| `StyleSpec`、`emptyStyle`、`defaultTheme2D` | 二维样式规格与默认值。 |
-| `fill`、`noFill`、`stroke`、`noStroke` | 控制填充色与描边色。 |
-| `strokeWidth`、`opacity`、`dashed`、`solidLine` | 控制线宽（pt）、透明度与虚线样式。 |
-| `validateStyle`、`resolveStyle`、`resolveMaterial3D` | 校验颜色合法性，并将 `StyleSpec` 解析为 `ResolvedStyle` 或三维材质。 |
+| `StyleSpec`, `emptyStyle`, `defaultTheme2D` | 2D style record and defaults. |
+| `fill`, `noFill`, `stroke`, `noStroke` | Fill and stroke color controls. |
+| `strokeWidth`, `opacity`, `dashed`, `solidLine` | Stroke width (`pt`), opacity, and dash settings. |
+| `validateStyle`, `resolveStyle`, `resolveMaterial3D` | Validates color ranges and resolves `StyleSpec` into `ResolvedStyle` or a 3D material. |
 
----
+## 4. `MathDraw.Lab.Theme` — Two-Layer Publication Themes
 
-## 4. `MathDraw.Lab.Theme` — 两层出版级视觉主题
+`AxisLayout`, `ArrowPlacement`, `TickPlacement`, `GridStyle`, `TickBackground`, and `LegendMode` describe axis layout, arrowheads, ticks, grids, tick backgrounds, and legends.
 
-`AxisLayout`、`ArrowPlacement`、`TickPlacement`、`GridStyle`、`TickBackground` 和 `LegendMode` 分别描述轴位置、箭头、刻度、网格、刻度底色和图例。
+Decouples **global figure grammar** (`FigureTheme`) from **composable 2D coordinate chrome** (`PlotChrome`), both overriding via `<>`.
 
-将**全局图形语法**（`FigureTheme`）与**二维坐标壳层**（`PlotChrome`）解耦，均支持 `<>` 组合覆盖。
+### Global Figure Grammar (`FigureTheme`)
+- **Stroke ladder**: `StrokeScale` and presets `tikzStrokeScale`, `monographStrokeScale`, `scientificStrokeScale`.
+- **Palette & typography**: `FigurePalette`, `TypographyMode` (`TypoTeXMath` / `TypoSans`), `ArrowTip`, `figureAccent :: FigureTheme -> Int -> C.Color`, `figureMonographDash :: Int -> [Double]`.
 
-### 全局图形语法（`FigureTheme`）
-- **线宽阶梯**：`StrokeScale` 及三套预设 `tikzStrokeScale`、`monographStrokeScale`、`scientificStrokeScale`。
-- **调色与排版**：`FigurePalette`、`TypographyMode`（`TypoTeXMath` / `TypoSans`）、`ArrowTip`、`figureAccent :: FigureTheme -> Int -> C.Color`、`figureMonographDash :: Int -> [Double]`。
+### Composable Coordinate Chrome (`PlotChrome`)
+Start from `emptyChrome` and compose with `<>`:
+- **Axes**: `axesOrigin` (origin cross), `axesBoxed` (four-sided frame), `axesHalfOpen` (bottom/left open axes).
+- **Arrows & ticks**: `arrowsNone` / `arrowsPositive` / `arrowsBoth`, `ticksStraddle` / `ticksOutside`, `axisOvershoot`, `tickHalfLength`.
+- **Grid, tick background & legend**: `gridOff` / `gridMajor`, `tickBgTransparent` / `tickBgHalo`, `legendOff` / `legendBox`.
+- **Resolution**: `resolvePlotChrome :: PlotChrome -> PlotChrome -> ResolvedPlotChrome`.
 
-### 可组合坐标壳层（`PlotChrome`）
-使用 `emptyChrome` 为起点，用 `<>` 任意拼装：
-- **坐标轴布局**：`axesOrigin`（原点十字轴）、`axesBoxed`（四边框）、`axesHalfOpen`（左/下开放轴）。
-- **箭头与刻度**：`arrowsNone` / `arrowsPositive` / `arrowsBoth`、`ticksStraddle` / `ticksOutside`、`axisOvershoot`、`tickHalfLength`。
-- **网格、刻度底纹与图例**：`gridOff` / `gridMajor`、`tickBgTransparent` / `tickBgHalo`、`legendOff` / `legendBox`。
-- **解析**：`resolvePlotChrome :: PlotChrome -> PlotChrome -> ResolvedPlotChrome`。
+### Built-In Publication Presets (`PlotTheme`)
+- `themeTextbook`: textbook style (origin axes, stealth arrows, transparent tick backgrounds, TeX math labels).
+- `themeMonograph`: monochrome print monograph style (black ink + automatic dash hierarchy).
+- `themeScientific`: scientific journal style (boxed frame, sans-serif, major grid, legend box).
 
-### 开箱即用出版预设（`PlotTheme`）
-- `themeTextbook`：教材风格（原点轴、stealth 箭头、透明刻度底纹、TeX 数学字体）。
-- `themeMonograph`：黑白印刷专著风格（单色墨黑 + 自动虚线层级区分多曲线）。
-- `themeScientific`：科研论文风格（四边框、无衬线、主网格、图例盒）。
+## 5. `MathDraw.Lab.Calculus` — 2D Calculus & Function Plotting
 
----
+`CurveSpec` describes a single curve. Automatic y-ranges are estimated from finite samples, leaving clearance around declared discontinuities. Because discrete sampling alone cannot decide continuity, declare known singularities via `withDiscontinuities`. `render2d` fails when no valid curves or ranges exist.
 
-## 5. `MathDraw.Lab.Calculus` — 二维微积分与函数绘图
+Standard pipeline: `plot f (a, b) |> addCurveAuto ... |> withPlotTheme themeTextbook |> render2d`.
 
-`CurveSpec` 描述单条曲线。自动纵轴从有限样本估计，采样会在已声明的断点旁留出空间。仅靠离散取样无法判定函数连续性，已知奇点应通过 `withDiscontinuities` 标明。没有可用曲线或取值范围无效时，`render2d` 报错。
-
-典型流水线：`plot f (a, b) |> addCurveAuto ... |> withPlotTheme themeTextbook |> render2d`。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 创建与加曲线 | `plot`、`plotWith`、`addCurve`、`addCurveAuto`、`addCurveStyled` | 创建 `Plot2D` 并叠加多条曲线；`addCurveAuto` 自动按当前主题分配颜色或虚线层级。 |
-| 阴影与标点 | `addShadedIntegral`、`addPointMarker` | 绘制定积分填充区域与离散点标记。 |
-| 数学标注 | `addMathLabel`、`labelAt`、`labelOnCurve` | `labelAt` 与 `labelOnCurve` 支持直接在曲线/坐标旁放置 LaTeX 公式标注。 |
-| 主题与外观 | `withPlotTheme`、`withChrome`、`withTheme`、`withViewport` | 绑定出版主题、局部覆盖 `PlotChrome` 与画布尺寸（pt）。 |
-| 坐标与结构 | `withXRange`、`withYRange`、`withXTicks`、`withYTicks`、`withAxes`、`withGrid`、`withTitle`、`withLabels`、`withLegend` | 配置坐标范围、刻度、标题、轴名与图例。 |
-| 奇点处理 | `withAsymptotes`、`withDiscontinuities` | 绘制竖直渐近线并在间断点处自动断开曲线避免错误连线。 |
-| 渲染 | `render2d :: Plot2D -> Figure` | 生成最终矢量 `Figure`。 |
+| Creation & curves | `plot`, `plotWith`, `addCurve`, `addCurveAuto`, `addCurveStyled` | Build a `Plot2D` and add curves; `addCurveAuto` assigns theme colors or monograph dash styles automatically. |
+| Shading & points | `addShadedIntegral`, `addPointMarker` | Definite-integral fill regions and discrete point markers. |
+| Math labels | `addMathLabel`, `labelAt`, `labelOnCurve` | Place LaTeX formula annotations at coordinates or directly along curves. |
+| Themes & viewport | `withPlotTheme`, `withChrome`, `withTheme`, `withViewport` | Attach publication themes, override `PlotChrome`, and set viewport dimensions (`pt`). |
+| Axes & layout | `withXRange`, `withYRange`, `withXTicks`, `withYTicks`, `withAxes`, `withGrid`, `withTitle`, `withLabels`, `withLegend` | Configure domain/range, ticks, title, axis labels, and legend. |
+| Singularities | `withAsymptotes`, `withDiscontinuities` | Draw vertical asymptotes and break curves cleanly across discontinuities. |
+| Rendering | `render2d :: Plot2D -> Figure` | Render the final vector `Figure`. |
 
----
+## 6. `MathDraw.Lab.Euclid` — 2D Synthetic Geometry, Inversion, Hyperbolic Geometry & Auto-Labels
 
-## 6. `MathDraw.Lab.Euclid` — 二维尺规作图、反演、双曲几何与自动避让
-
-### 纯几何构造
-- **向量与变换**：`dist2`、`midpoint2`、`lerp2`、`unit2`、`perp2`、`projectOntoLine`、`reflectOverLine`、`parallelThrough`、`squareFromEdge`。
-- `interLL a b p q` 返回 `Either ConstructionError C.Pt2`，区分退化、平行和重合。`unit2`、`projectOntoLine`、`reflectOverLine` 也会拒绝零长度方向。
-- `interLC a b center radius` 返回 `Either ConstructionError CircleHit`。无交点返回 `Left NoIntersection`，相切为 `Right (Tangent p)`，双交为按直线方向排列的 `Right (Secant p q)`。`chordEnds` 和 `euLineInCircle` 要求两个不同交点。`interLCNextTo`、`interLCOther` 分别取离参考点较近、较远的交点，后者拒绝切线。
-- `invertPoint` 在反演中心报 `InversionPole`。`invertCircle` 对过反演中心的圆报 `LineImage`。`poincareGeodesic` 接受单位开圆盘内的两个不同点，返回 `Either ConstructionError Geodesic`，结果为 `Diameter` 或 `OrthogonalCircle center radius`。
-- `Triangle` 是三个二维点的元组。依赖非退化三角形的中心和圆构造返回 `Either ConstructionError a`。`centroid` 与 `medialTriangle` 只做仿射计算。判别式和行列式按传入浮点值的精确有理数计算。根式与输出点仍是浮点近似，双交点舍入后重合时返回 `UnrepresentableResult`。
+### Pure Geometric Constructions
+- **Vectors & transforms**: `dist2`, `midpoint2`, `lerp2`, `unit2`, `perp2`, `projectOntoLine`, `reflectOverLine`, `parallelThrough`, `squareFromEdge`.
+- `interLL a b p q` returns `Either ConstructionError C.Pt2`, distinguishing degenerate, parallel, and coincident lines. `unit2`, `projectOntoLine`, and `reflectOverLine` also reject zero-length directions.
+- `interLC a b center radius` returns `Either ConstructionError CircleHit`: `Left NoIntersection`, `Right (Tangent p)`, or `Right (Secant p q)` ordered along the line. `chordEnds` and `euLineInCircle` require two distinct intersections. `interLCNextTo` and `interLCOther` pick the closer/farther hit (the latter rejects tangents).
+- `invertPoint` reports `InversionPole` at the inversion center; `invertCircle` reports `LineImage` for circles passing through the center. `poincareGeodesic` accepts two distinct points inside the open unit disk and returns `Either ConstructionError Geodesic` (`Diameter` or `OrthogonalCircle center radius`).
+- `Triangle` is a 3-tuple of 2D points. Centers and circles requiring non-degeneracy return `Either ConstructionError a`; `centroid` and `medialTriangle` are purely affine. Discriminants and determinants are evaluated in exact rationals from the input floats; square roots and output points are floating-point approximations, returning `UnrepresentableResult` if two distinct intersections collapse after rounding.
 
 ```haskell
 chord = interLC (-2,0) (2,0) (0,0) 1 >>= chordEnds
@@ -116,60 +104,56 @@ drawing = do
   renderEuclid scene
 ```
 
-- **三角形心与特殊三角形**：`centroid`、`circumcenter`、`orthocenter`、`eulerCenter`、`incenter`、`lemoinePoint`、`excenters`、`spiekerCenter`、`medialTriangle`、`incentralTriangle`、`symmedianTriangle`、`ninePointCircle`、`excircle`。
+- **Triangle centers & derived triangles**: `centroid`, `circumcenter`, `orthocenter`, `eulerCenter`, `incenter`, `lemoinePoint`, `excenters`, `spiekerCenter`, `medialTriangle`, `incentralTriangle`, `symmedianTriangle`, `ninePointCircle`, `excircle`.
 
-### 主题化作图原语与自动标签避让
-- **场景构建与渲染**：`euclidScene th bounds viewport items` 将一组 `EuclidItem` 组成 `EuclidScene`，由 `renderEuclid` 输出。
-- **实心标记**　`EuPolygonMark [Pt2] Color` 使用世界坐标表示具有固定实心填充的多边形标注。用于需要随图定位、又须在排线时保持实心的符号。普通区域使用 `euFillPolygon`。
-- **图形原语**：`euSegment`、`euDashed`、`euPolygon`、`euFillPolygon`、`euFillEvenOdd`、`euCircle`、`euFillCircle`、`euSemicircle`、`euLineInCircle`、`euPoincarePoly`。
-- **圆内外裁切**：`euClipCircleIn`、`euClipCircleOut`（基于 `OverlayGroup` 精确裁切子图元）。
-- **记号与点**：`euPoint`、`euHollowPoint`、`euRightAngle`、`euSegmentMark`。
-- **标签排版**：
-  - 手动方位：`euLabel`（配合 `LabelPos` 8 方位）、`euCenterLabel`。
-  - `euAutoLabel`、`euAutoLabels` 按实际文字包围盒排布，每个圆形裁剪组在自身作用域内排版，组内文字也受该组裁剪。避让属于有限次搜索，拥挤时仍可能重叠。
-- `euFillEvenOdd` 接受至少三点的多边形、圆和半圆边界。传入线段、标签等不支持的子项会报 `LAB_EVEN_ODD`。
+### Themed Primitives & Automatic Label Placement
+- **Scene & rendering**: `euclidScene th bounds viewport items` builds an `EuclidScene` rendered via `renderEuclid`.
+- **Solid marks**: `EuPolygonMark [Pt2] Color` represents a solid-filled polygon mark in world coordinates that stays solid under sketch hatching (use `euFillPolygon` for ordinary filled regions).
+- **Primitives**: `euSegment`, `euDashed`, `euPolygon`, `euFillPolygon`, `euFillEvenOdd`, `euCircle`, `euFillCircle`, `euSemicircle`, `euLineInCircle`, `euPoincarePoly`.
+- **Circle clipping**: `euClipCircleIn`, `euClipCircleOut` (exact `OverlayGroup` clipping).
+- **Marks & points**: `euPoint`, `euHollowPoint`, `euRightAngle`, `euSegmentMark`.
+- **Labels**:
+  - Manual direction: `euLabel` (8-direction `LabelPos`), `euCenterLabel`.
+  - Automatic placement: `euAutoLabel`, `euAutoLabels` place labels using actual ink bounding boxes; each circle-clip group lays out and clips its own labels independently. Search is bounded, so dense scenes may still overlap.
+- `euFillEvenOdd` accepts polygons (`>= 3` points), circles, and semicircles; unsupported items raise `LAB_EVEN_ODD`.
 
----
+## 7. `MathDraw.Lab.GeometricScene` — Declarative Constraint Solver & Wu Prover
 
-## 7. `MathDraw.Lab.GeometricScene` — 声明式几何约束求解与吴方法自动证明
+Pure Haskell hybrid symbolic-numerical engine inspired by Wolfram `GeometricScene` (forward-mode dual Levenberg–Marquardt solver + Ritt–Wu characteristic-set automated theorem prover).
 
-受 Wolfram `GeometricScene` 启发的纯 Haskell 混合符号-数值引擎（前向对偶数 LM 求解器 + Ritt–Wu 特征列自动定理证明器）。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 场景与变量 | `emptyScene`、`GeometricScene` (`SceneSpec`)、`PtVar`、`CircVar`、`ScalarVar` | 声明点、圆、标量自由变量。 |
-| 添加实体 | `addFreePoint` / `addFreePointNamed`、`addFixedPoint` / `addFixedPointNamed`、`addFreeCircle` / `addFreeCircleNamed`、`addFixedCircle`、`addFreeScalar` | 自由/固定几何实体注册，命名实体可参与自动猜想发现与证明。 |
-| 未约束参数与步骤 | `addUnconstrainedPoint`、`addUnconstrainedScalar`、`addStep`、`sceneSteps`、`scenePointNames`、`sceneCircleNames` | 对应 `UnconstrainedParameters`（供 `RandomInstance` 随机采样）与 `GeometricStep`。 |
-| 声明式约束（`Constraint`） | `CFixPoint`、`CFixCircle`、`CFixCircleCenter`、`CFixScalar`、`CDistEq`、`CEqualDist`、`CRatioEq`、`CMidpoint`、`CCollinear`、`CParallel`、`CPerpendicular`、`CConcyclic`、`CAngleEq`、`CAngleVal`、`CConvex`、`CCongruentTri`、`CSimilarTri`、`COnCircle`、`CTangentLineSigned`、`CTangentExt`、`CTangentInt`、`CInDisk`、`CInTriangle`、`COnSegment`、`CEqualExpr`、`CPositiveRadius`、`CPositiveArea`、`CDistMin` | 覆盖相切、共线、共圆、角度、全等、相似、凸性、区域内点与符号表达式相等。 |
-| 数值求解与随机采样 | `defaultSolveConfig`、`solveScene`、`randomInstance`、`randomInstances`、`solvedPoint`、`solvedCircle`、`solvedScalar` | 多起点 LM 阻尼最小二乘求解与随机实例批量生成。 |
-| 符号量求值与断言校验 | `GeoExpr`（`ExprDist`、`ExprAngle`、`ExprArea`、`ExprRadius` 及四则运算）、`geometricSolveValue`、`geometricSolveValues`、`geometricTest`、`TestOutcome` | 对应 `GeometricSolveValues` 与 `GeometricTest`。 |
-| 自动发现 + 吴方法证明 | `findGeometricConjectures`、`formatConjecture`、`provePredicate`、`proveConjecture`、`findAndProveConjectures`、`ProofResult`、`ProofStatus`、`ProvedConjecture`、`isProved` | 数值样本只筛选 `Conjecture`，`ConjectureKind` 指明待证关系。证明器独立检查代数蕴含。 |
-| 内置著名定理场景 | `sceneMalfatti`、`sceneVarignon`、`sceneEulerLine`、`sceneSimsonLine` | 开箱即用的经典定理声明式场景。 |
+| Scenes & variables | `emptyScene`, `GeometricScene` (`SceneSpec`), `PtVar`, `CircVar`, `ScalarVar` | Declare point, circle, and scalar free variables. |
+| Entities | `addFreePoint` / `addFreePointNamed`, `addFixedPoint` / `addFixedPointNamed`, `addFreeCircle` / `addFreeCircleNamed`, `addFixedCircle`, `addFreeScalar` | Register free/fixed geometric entities; named entities participate in conjecture discovery and proofs. |
+| Unconstrained & steps | `addUnconstrainedPoint`, `addUnconstrainedScalar`, `addStep`, `sceneSteps`, `scenePointNames`, `sceneCircleNames` | Unconstrained sampling parameters and construction steps. |
+| Declarative constraints (`Constraint`) | `CFixPoint`, `CFixCircle`, `CFixCircleCenter`, `CFixScalar`, `CDistEq`, `CEqualDist`, `CRatioEq`, `CMidpoint`, `CCollinear`, `CParallel`, `CPerpendicular`, `CConcyclic`, `CAngleEq`, `CAngleVal`, `CConvex`, `CCongruentTri`, `CSimilarTri`, `COnCircle`, `CTangentLineSigned`, `CTangentExt`, `CTangentInt`, `CInDisk`, `CInTriangle`, `COnSegment`, `CEqualExpr`, `CPositiveRadius`, `CPositiveArea`, `CDistMin` | Tangency, collinearity, concyclicity, angles, congruence, similarity, convexity, containment, and symbolic expression equality. |
+| Solving & sampling | `defaultSolveConfig`, `solveScene`, `randomInstance`, `randomInstances`, `solvedPoint`, `solvedCircle`, `solvedScalar` | Multi-start damped LM solver and random instance generation. |
+| Symbolic eval & testing | `GeoExpr` (`ExprDist`, `ExprAngle`, `ExprArea`, `ExprRadius`, arithmetic), `geometricSolveValue`, `geometricSolveValues`, `geometricTest`, `TestOutcome` | Evaluate geometric expressions and test assertions across solved instances. |
+| Conjectures & Wu prover | `findGeometricConjectures`, `formatConjecture`, `provePredicate`, `proveConjecture`, `findAndProveConjectures`, `ProofResult`, `ProofStatus`, `ProvedConjecture`, `isProved` | Numerical samples filter candidate `Conjecture`s (`ConjectureKind`); the prover checks algebraic implication independently. |
+| Built-in theorem scenes | `sceneMalfatti`, `sceneVarignon`, `sceneEulerLine`, `sceneSimsonLine` | Ready-to-run classical theorem scenes. |
 
-### 数值解、候选命题和证明
+### Numerical Solving, Conjectures and Proofs
 
-`Constraint` 统一表示构造条件、局部假设、数值检验和待证目标。`addConstraint`、`addConstraints`、`addStep` 记录构造，`assuming :: [Constraint] -> SceneSpec -> SceneSpec` 在派生场景中追加假设，多次调用取合取。变量句柄记录声明前缀，派生场景可以使用前缀中的变量。重名、越界、声明不匹配及非有限值均在计算前检查。
+`Constraint` uniformly expresses construction relations, local premises in `assuming`, numerical assertions in `geometricTest`, and goals in `provePredicate`. `addConstraint`, `addConstraints`, and `addStep` record constructions; `assuming :: [Constraint] -> SceneSpec -> SceneSpec` conjoins local assumptions in derived scenes. Variable handles record their declaration prefix; duplicate names, out-of-range handles, mismatches, and non-finite inputs are rejected before solving.
 
-| 关系 | 数学语义 |
+| Relation | Mathematical Semantics |
 | --- | --- |
-| `Distinct a b`、`NonCollinear a b c` | 两点不同、三点不共线。非共线允许两种绕向，蕴含三条边长度均为正。 |
-| `NonZero e`、`Positive e`、`NonNegative e` | 表达式分别满足 $e \ne 0$、$e>0$、$e \ge 0$。用 `Positive (ExprSub x y)` 表示 $x>y$。 |
-| `CPositiveArea a b c m`、`CPositiveRadius c m`、`CDistMin a b m` | 两倍有向面积、半径、距离分别至少为 $m$。前两项还要求严格为正。无向面积 `ExprArea` 取行列式绝对值的一半。 |
-| `CParallel`、`CPerpendicular`、`CConcyclic` | 向量行列式为零、点积为零、四点不同且前三点不共线并满足共圆行列式。需要非零向量时可用 `Distinct` 约束两端点。 |
+| `Distinct a b`, `NonCollinear a b c` | Two distinct points; three noncollinear points (either orientation, implying positive side lengths). |
+| `NonZero e`, `Positive e`, `NonNegative e` | $e \ne 0$, $e > 0$, $e \ge 0$ (express $x > y$ as `Positive (ExprSub x y)`). |
+| `CPositiveArea a b c m`, `CPositiveRadius c m`, `CDistMin a b m` | Twice signed area, radius, or distance at least $m$ (first two also strictly positive). Unsigned `ExprArea` is half the absolute determinant. |
+| `CParallel`, `CPerpendicular`, `CConcyclic` | Zero cross product, zero dot product, or four distinct points with first three noncollinear satisfying the concyclicity determinant (add `Distinct` when non-zero vectors are required). |
 
-`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` 用对偶数计算雅可比矩阵，固定值直接代入，只迭代自由坐标。默认最多迭代 160 次、重启 8 次、扰动幅度 0.35、最大绝对残差容限 `1e-10`。求解结果公开 `srValues`、`srMaxResidual`、`srIterations`、`srRestartUsed`。`solvedPoint`、`solvedCircle`、`solvedScalar`、`geometricSolveValue`、`geometricSolveValues` 返回 `Either String a`。半径须非负。`CInTriangle` 和 `CConvex` 接受任一绕向。相切要求正半径，圆与圆的圆心必须不同。`CTangentInt outer inner` 的外圆半径大于内圆。`CTangentLineSigned` 的方向参数为 +1 或 −1。`geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome` 检查样本残差及定义域。严格符号和非退化条件独立于残差容差。
+`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` computes exact Jacobians via dual numbers, substituting fixed values directly and iterating only over free coordinates (defaults: 160 iterations, 8 restarts, perturbation 0.35, max residual `1e-10`). Results expose `srValues`, `srMaxResidual`, `srIterations`, and `srRestartUsed`. `solvedPoint`, `solvedCircle`, `solvedScalar`, `geometricSolveValue`, and `geometricSolveValues` return `Either String a`. Radii must be non-negative; `CInTriangle` and `CConvex` accept either winding; tangency requires positive radii and distinct circle centers (`CTangentInt outer inner` requires outer radius > inner radius; `CTangentLineSigned` takes direction `+1` or `-1`). `geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome` checks residuals and domains.
 
-`provePredicate :: SceneSpec -> Constraint -> ProofResult` 与 `proveConjecture` 共用精确证明过程。有限 `Double` 先按实际二进制值转成有理数，之后才平方和通分。多项式系数和指数使用 `Integer`。例如 `0.1 :: Double` 代表 `3602879701896397/36028797018963968`。传入前已丢失的精度无法恢复。采样区间、初值和数值容差只用于寻找实例与猜想。
+`provePredicate :: SceneSpec -> Constraint -> ProofResult` and `proveConjecture` share the exact prover: finite `Double` constants lift to exact binary rationals before squaring and clearing denominators, using `Integer` polynomial arithmetic.
 
-| `prStatus` | 含义 |
+| `prStatus` | Meaning |
 | --- | --- |
-| `ProofProved` | 所有满足构造和显式假设的构型都满足目标。仅此状态令 `isProved` 返回 `True`。 |
-| `ProofConditional` | 一般情形的精确伪余为零，仍需 `prNonDegeneracy` 中的非零条件。 |
-| `ProofUnproved` | 发现矛盾、输入无效、关系不受支持、推导不足或预算耗尽等。无法据此断言目标为假。 |
+| `ProofProved` | Every configuration satisfying constructions and explicit premises satisfies the goal. Only this makes `isProved` return `True`. |
+| `ProofConditional` | Exact pseudo-remainder vanishes generically, subject to remaining nonzero conditions in `prNonDegeneracy`. |
+| `ProofUnproved` | Contradiction, invalid input, unsupported relation, insufficient deduction, or budget exhaustion (does not assert falsehood). |
 
-`prAssumptions` 原样返回 `assuming` 的输入。`prNonDegeneracy` 只列消元所需且尚未消解的额外条件。`prCaseSplits` 记录检查的零值分支数，`prTriangularSize` 记录主分支的三角列长度。后两种状态的 `prSummary` 以 `MathDraw Lab Prover can not prove it now.` 开头。证明针对逻辑蕴含，构型是否存在须单独判断。
-
-符号推导支持多项式、有理式、直接比较距离或无向面积等关系。分母必须非零，平方比较保留符号限制。角度、一般嵌套根式和部分负边距区域超出当前能力。符号推导以实数单项式的线性约束、偶次幂非负性和已知界的乘积为依据。三角化、伪除、符号消元和分类按 2,500 的工作预算限制规模。未能覆盖的零值分支保留原非零条件。
+`prAssumptions` echoes `assuming` inputs; `prNonDegeneracy` lists unresolved elimination conditions; `prCaseSplits` counts checked zero-branches; `prTriangularSize` gives the main triangular-set size. Non-proved `prSummary` values begin with `MathDraw Lab Prover can not prove it now.`. Symbolic deduction supports polynomials, rationals, and direct distance/area comparisons (angles, general nested radicals, and some negative-margin regions are outside scope), bounded by a 2,500-step work budget.
 
 ```haskell
 demoProof :: IO ()
@@ -186,52 +170,43 @@ demoProof = do
   mapM_ (putStrLn . prSummary) [conditional, proved]
 ```
 
-上例从 $xy=0$ 推出 $y=0$ 时，$x=0$ 的分支允许任意 $y$。声明 $x \ne 0$ 后才可消去 $x$。如果增加等式 $(x-1)y=0$，证明器也能在 $x=0$ 时推出 $y=0$，此时无需额外假设。
+From $xy = 0$ alone, $x = 0$ allows arbitrary $y$, so `conditional` reports `ProofConditional`; adding `NonZero u` yields `ProofProved`. Both `sceneEulerLine` and `sceneSimsonLine` assume only `NonCollinear a b c` (including right triangles and vertex coincidences); see [GeometricSceneShowcase.hs](demos/GeometricSceneShowcase.hs).
 
-`sceneEulerLine` 与 `sceneSimsonLine` 都只显式假设 `NonCollinear a b c`。前者证明外心、重心、垂心的共线行列式为零，允许三心重合。后者对外接圆上的任意点证明三个垂足共线，包括直角三角形和圆周点恰为顶点的情形。[第 21 号示例](demos/GeometricSceneShowcase.hs) 另在取图时选择便于排版的实例，图注读取实际证明状态。
+## 8. `MathDraw.Lab.Annotation` — 2D Labels & Collision Avoidance
 
-## 8. `MathDraw.Lab.Annotation` — 二维通用标注与避让
+Lightweight 2D label placement for `Calculus` and `VectorFields`:
+- **Measurement**: `measureFormula :: C.Color -> String -> C.Draw MeasuredLabel`, `measureText :: Double -> C.Color -> String -> C.Draw MeasuredLabel`.
+- **Layout & rendering**: `Rect2D`, `LabelSpec`, `PlacedLabel`, `rectsOverlapArea`, `placeLabels`, `renderPlacedLabels`.
 
-供 `Calculus`、`VectorFields` 等通用二维画布使用的轻量标签避让工具。
+## 9. `MathDraw.Lab.VectorFields` — Vector Fields, Streamlines & Contours
 
-- **测量**：`measureFormula :: C.Color -> String -> C.Draw MeasuredLabel`、`measureText :: Double -> C.Color -> String -> C.Draw MeasuredLabel`。
-- **排版与渲染**：`Rect2D`、`LabelSpec`、`PlacedLabel`、`rectsOverlapArea`、`placeLabels`、`renderPlacedLabels`。
+`IntegrateSpec` configures integration; `Streamline` and `StopReason` describe trajectories; `ArrowSample` and `ContourSegment` store arrows and contour segments. Saddle cells use the bilinear discriminant, keeping both crossing segments when passing through the saddle.
 
----
-
-## 9. `MathDraw.Lab.VectorFields` — 向量场、流线与等高线
-
-`IntegrateSpec` 配置积分。`Streamline` 与 `StopReason` 描述轨迹和停止原因。`ArrowSample`、`ContourSegment` 分别保存箭头及等值线段。鞍点格使用四角相对等值的双线性判别式，恰好穿过鞍点时保留两条交线。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 数值计算 | `defaultIntegrateSpec`、`integrateRK4Dir`、`integrateStreamline`、`sampleVectorGrid`、`marchingSquares`、`finiteDiffGrad`、`colorRamp` | RK4 双向流线积分、规则网格向量采样、Marching Squares 等高线提取与有限差分梯度。 |
-| 画布构建 | `fieldPlot2d`、`withFieldArrows`、`withStreamlines`、`withContours`、`withColorbar`、`withFieldTitle`、`withFieldLabels`、`withFieldViewport`、`withFieldPoints` | 流式配置向量箭头、流线、等高线、色带与奇点标记。 |
-| 渲染 | `renderField2d :: FieldPlot2D -> Figure` | 输出二维场图 `Figure`。 |
+| Numerics | `defaultIntegrateSpec`, `integrateRK4Dir`, `integrateStreamline`, `sampleVectorGrid`, `marchingSquares`, `finiteDiffGrad`, `colorRamp` | Bidirectional RK4 streamlines, grid sampling, Marching Squares contours, and finite-difference gradients. |
+| Plot builder | `fieldPlot2d`, `withFieldArrows`, `withStreamlines`, `withContours`, `withColorbar`, `withFieldTitle`, `withFieldLabels`, `withFieldViewport`, `withFieldPoints` | Pipeline configuration for vector arrows, streamlines, contours, colorbars, and singularity markers. |
+| Rendering | `renderField2d :: FieldPlot2D -> Figure` | Render the 2D field `Figure`. |
 
----
+## 10. `MathDraw.Lab.Geometry` — 3D Modeling, Booleans & Section Rendering
 
-## 10. `MathDraw.Lab.Geometry` — 三维建模、布尔运算与剖分渲染
+`Shape3D` represents mesh computations, `Item3D` composes scenes, and `SplitSection` describes cuts and sections.
 
-`Shape3D` 表示形体计算，`Item3D` 用于组合场景，`SplitSection` 描述剖分及截面。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 三维变换 | `Axis`、`Transform3D`、`identity3d`、`translate3d`、`scale3d`、`rotate3d`、`rotateAxis3d`、`mirror3d`、`compose3d`、`transformMatrix`、`transformShape` | 刚体/仿射变换构造与组合。 |
-| 基础几何体与扫掠 | `curve3d`、`curve3dWithTangents`、`circleProfile`、`sweep`、`sweepWith`、`cylinder`、`cylinderAt`、`sphere`、`sphereAt` | 参数曲线、圆截面扫掠与常见解析实体。 |
-| 布尔与平面剖分 | `planeZ`、`planeFromNormalPoint`、`planeCutter`、`planeCutterWith`、`defaultSplitSpec`、`defaultBoolSpec`、`differenceWith`、`unionWith`、`intersectWith`、`cutBy`、`lowerHalf`、`upperHalf`、`negativeHalf`、`positiveHalf` | CSG 布尔运算与剖分前后半体提取。 |
-| 作用域与贴花 | `withShape`、`withShapeIn`、`withSplit`、`withSplitIn`、`wrapFormula`、`wrapFormulaWith` | 共享网格句柄避免重复计算，支持曲面公式贴花。 |
-| 场景项与渲染 | `solid`、`solidAt`、`line3d`、`line3dHidden`、`arrow3d`、`decal3d`、`label3d`、`titleOverlay2d`、`scene3d`、`matteMaterial`、`glossyMaterial`、`silhouetteOutline`、`cameraFrom`、`defaultLighting`、`defaultRender`、`defaultView`、`render3d` | 组装 3D 场景与 2D 叠加层并渲染成 `Figure`。 |
-| 底层互操作 | `shapeFromDraw`、`itemFromDraw`、`transformFromMat4` | 与 `MathDraw.Core` 底层原语无缝桥接。 |
+| 3D transforms | `Axis`, `Transform3D`, `identity3d`, `translate3d`, `scale3d`, `rotate3d`, `rotateAxis3d`, `mirror3d`, `compose3d`, `transformMatrix`, `transformShape` | Rigid/affine transform constructors and composition. |
+| Primitives & sweeps | `curve3d`, `curve3dWithTangents`, `circleProfile`, `sweep`, `sweepWith`, `cylinder`, `cylinderAt`, `sphere`, `sphereAt` | Parametric curves, circular sweeps, and basic analytic solids. |
+| Booleans & cuts | `planeZ`, `planeFromNormalPoint`, `planeCutter`, `planeCutterWith`, `defaultSplitSpec`, `defaultBoolSpec`, `differenceWith`, `unionWith`, `intersectWith`, `cutBy`, `lowerHalf`, `upperHalf`, `negativeHalf`, `positiveHalf` | CSG boolean operations and half-space extraction. |
+| Scopes & decals | `withShape`, `withShapeIn`, `withSplit`, `withSplitIn`, `wrapFormula`, `wrapFormulaWith` | Share mesh handles across panels and wrap formulas onto surfaces. |
+| Scene & rendering | `solid`, `solidAt`, `line3d`, `line3dHidden`, `arrow3d`, `decal3d`, `label3d`, `titleOverlay2d`, `scene3d`, `matteMaterial`, `glossyMaterial`, `silhouetteOutline`, `cameraFrom`, `defaultLighting`, `defaultRender`, `defaultView`, `render3d` | Assemble 3D scenes and 2D overlays into a `Figure`. |
+| Core interop | `shapeFromDraw`, `itemFromDraw`, `transformFromMat4` | Seamless bridge to `MathDraw.Core`. |
 
----
+## 11. `MathDraw.Lab.Surfaces` — Parametric Surfaces & 3D Scalar Fields
 
-## 11. `MathDraw.Lab.Surfaces` — 参数曲面与隐式标量场
-
-- **参数曲面与微分几何**：`paramSurfaceDual`（基于对偶数自动微分计算精确法向量）、`surfacePointNormal`、`tangentPlanePatch`。
-- `implicitCutter` 创建隐式切割体，`smin` 计算平滑最小值。
-- `Field3D` 绑定 `C.Field3Spec` 与按 x 最快、其次 y、最后 z 排列的双精度小端采样。`field3FromBytes` 或 `sampleField3D` 返回 `Either String Field3D`。每轴至少两点，坐标跨度必须有限且为正，总数据最多 128 MiB，样本必须有限。`blendField3D` 要求维度和空间边界相同。用 `field3Spec` 和 `field3Bytes` 传给 Core。
-- `fitOrthoCamera margin viewport camera scenes` 在相机平面内平移眼点和目标，用所有场景的墨迹范围校正正交半高。边距以 pt 计。若有物体在相机背后则退后重测，无法满足边距时报告 `LAB_CAMERA`。
+- **Parametric surfaces & differential geometry**: `paramSurfaceDual` (exact normals via dual-number AD), `surfacePointNormal`, `tangentPlanePatch`.
+- `implicitCutter` builds an implicit cutter; `smin` computes polynomial smooth-minimum.
+- `Field3D` pairs `C.Field3Spec` with X-fastest, Y-next, Z-slowest little-endian `f64` samples (`field3FromBytes`, `sampleField3D` return `Either String Field3D`; `>= 2` samples/axis, finite positive spans, max 128 MiB, finite values; `blendField3D` requires matching grid specs; pass `field3Spec` and `field3Bytes` to Core).
+- `fitOrthoCamera margin viewport camera scenes` shifts eye/target in the camera plane and adjusts ortho half-height from projected ink bounds (`margin` in `pt`; retreats if geometry is behind the camera; fails with `LAB_CAMERA` if margin cannot be satisfied).
 
 ```haskell
 sphereField spec = do
@@ -239,33 +214,27 @@ sphereField spec = do
   C.meshFromField3D (field3Spec field) 0 C.FieldOpen (field3Bytes field)
 ```
 
----
+## 12. `MathDraw.Lab.Topology` — Tori, Knots & Polyhedron Nets
 
-## 12. `MathDraw.Lab.Topology` — 环面、纽结与多面体展开
+- **Tori & torus knots**: `torusSurface`, `torusKnotPoint`, `torusKnotCurve`, `closedSweep`.
+- **Polyhedron unfolding**: `Hinge`, `PolyNet`, `dodecahedronNet`, `unfoldTransforms`, `verifyNetEdges`, `polyNetItems`.
 
-- **环面与环面纽结**：`torusSurface`、`torusKnotPoint`、`torusKnotCurve`、`closedSweep`。
-- **多面体展开动画**：`Hinge`、`PolyNet`、`dodecahedronNet`、`unfoldTransforms`、`verifyNetEdges`、`polyNetItems`。
+## 13. `MathDraw.Lab.Animation` — Timelines, 3D Rigs & Offline Export
 
----
+- **Time & easing**: `Easing`, `Timeline`, `defaultTimeline`, `applyEasing`, `frameProgress`, `frameTime`.
+- **Motion**: `Motion`, `stillMotion`, `translateMotion`, `spinMotion`.
+- **Prepared 3D rigs**: `NamedSolid`, `PreparedRig`, `FrameUpdate`, `prepareRig`, `resolveUpdates`, `renderRigFrame`, `measureRigFrame`, `renderTriptych`, `shipoutRigMdva`.
 
-## 13. `MathDraw.Lab.Animation` — 时间线、3D Rig 与离线动画
+## 14. `MathDraw.Lab.DiffusionCurves` — Diffusion Canvases, Ribbons & Flow Veils
 
-- **时间与缓动**：`Easing`、`Timeline`、`defaultTimeline`、`applyEasing`、`frameProgress`、`frameTime`。
-- **运动组合**：`Motion`、`stillMotion`、`translateMotion`、`spinMotion`。
-- **3D 刚体 Rig 增量更新**：`NamedSolid`、`PreparedRig`、`FrameUpdate`、`prepareRig`、`resolveUpdates`、`renderRigFrame`、`measureRigFrame`、`renderTriptych`、`shipoutRigMdva`。
-
----
-
-## 14. `MathDraw.Lab.DiffusionCurves` — 扩散画布、丝带与流场
-
-| 用途 | 接口及单位 |
+| Area | Exports & Units |
 | --- | --- |
-| 路径与颜色 | `sampleCubicBezier`、`sampleBezierSpline` 产生折线。`DiffusionCurve` 按累计弧长插值两侧的 `ColorStop` 和 `BlurStop`。参数在 [0,1] 且严格递增，`RGB` 各通道在 [0,1]，模糊标准差为非负域长度。`evalColorStops`、`evalBlurStops` 分别计算颜色和标准差。 |
-| 画布 | `defaultDiffusionCanvasSpec :: DiffusionCanvasSpec` 默认 136×96，240 次迭代。`buildDiffusionCanvasScene` 生成场景，`renderDiffusionCanvas` 输出图形。 |
-| 丝带 | `DiffusionRibbonSpec` 给定上下边界、颜色和高度函数。`buildDiffusionRibbonScene` 在参数方形内做 80 次调和插值迭代。`renderDiffusionRibbon` 绘制丝带，丝线延伸到末列。 |
-| 涡流 | `VortexSpec` 定义高斯涡量。`defaultFlowVeilSpec :: FlowVeilSpec` 默认 128×96，300 次流函数迭代。`buildFlowVeilNodes (x,y,w,h) spec` 返回 `Either String [C.OverlayNode]`，目标矩形单位为 pt。`renderFlowVeil` 输出完整图形。 |
+| Paths & stops | `sampleCubicBezier`, `sampleBezierSpline` generate polylines. `DiffusionCurve` interpolates two-sided `ColorStop` and `BlurStop` by cumulative arc length (strictly increasing parameters in `[0, 1]`, RGB in `[0, 1]`, non-negative blur std-dev in domain units). `evalColorStops`, `evalBlurStops` evaluate color and blur. |
+| Canvas | `defaultDiffusionCanvasSpec :: DiffusionCanvasSpec` (default 136×96, 240 iterations); `buildDiffusionCanvasScene`, `renderDiffusionCanvas`. |
+| Ribbon | `DiffusionRibbonSpec` (top/bottom curves, colors, height function); `buildDiffusionRibbonScene` (80 harmonic iterations), `renderDiffusionRibbon`. |
+| Flow veil | `VortexSpec` (Gaussian vorticity); `defaultFlowVeilSpec :: FlowVeilSpec` (128×96, 300 stream-function iterations); `buildFlowVeilNodes (x,y,w,h) spec` (`Either String [C.OverlayNode]`, rect in `pt`); `renderFlowVeil`. |
 
-三种计算共用按两个方向实际步长加权的红黑超松弛迭代。迭代结果属于数值近似。网格每轴至少两点，范围、步长和输入必须有效。`dcsBudgetBytes`、`drsBudgetBytes`、`fvsBudgetBytes` 分别指定各自的网格工作预算。`defaultGridBudget` 为 256 MiB。分配前以 `Integer` 计算画布每格 512 字节、丝带 256 字节、流场 64 字节，并计入相应的丝线或轨迹坐标。嵌入流场的颜色画布使用自身预算和分辨率。预算不覆盖运行时堆开销、导出器或完整进程的驻留内存。
+All three solvers share red-black SOR weighted by actual directional grid steps (at least 2 points/axis). `dcsBudgetBytes`, `drsBudgetBytes`, and `fvsBudgetBytes` cap per-grid memory (`defaultGridBudget` = 256 MiB, computed in `Integer` prior to allocation at 512 B/cell for canvas, 256 B/cell for ribbon, 64 B/cell for flow veil plus streamline/curve storage).
 
 ```haskell
 figure :: Figure
@@ -273,61 +242,51 @@ figure = renderDiffusionCanvas (C.Viewport 280 200) defaultDiffusionCanvasSpec
   [DiffusionCurve [(-1,0),(1,0)] [ColorStop 0 (1,0,0)] [ColorStop 0 (0,0,1)] []]
 ```
 
----
+## 15. `MathDraw.Lab.Formula` — Formula Typesetting & Sessions
 
-## 15. `MathDraw.Lab.Formula` — 公式排版与会话
+`SimpleRenderer` wraps synchronous `latex` and `typst` rendering; `liftSimple` lifts them into `FormulaRenderer`. `Formula`, `FormulaMetrics`, and `FormulaItem` hold layout and content; `formulaToOverlay`, `formulaToBox`, and `formulaToPaths` convert outputs.
 
-`SimpleRenderer` 封装 `latex`、`typst` 的同步绘图。`liftSimple` 将它们提升为 `FormulaRenderer`。`Formula`、`FormulaMetrics`、`FormulaItem` 保存布局和内容。`formulaToOverlay`、`formulaToBox`、`formulaToPaths` 转换输出。
+`withTeXSession` manages a `TeXSession` from `TeXConfig`; `realtimeTeX` exchanges one line per request (canceling or I/O errors close the session and return `FormulaError` on subsequent calls). `fromRecording` replays recorded results.
 
-`withTeXSession` 根据 `TeXConfig` 管理 `TeXSession`。`realtimeTeX` 每次交换一行输入和一个应答。已开始的交换被取消或遇到 I/O 错误时，会话关闭，后续请求返回 `FormulaError`。`fromRecording` 读取已记录的完整结果。
+## 16. `MathDraw.Lab.Runner` — Export & CLI Driver (Explicit Import)
 
----
+- **Environment**: `daemonSocketFromEnv`, `mathdrawBinFromEnv`, `defaultMdvaSpec`.
+- **Single-figure export**: `exportFigure`, `exportFigureBoth`, `runFigure`.
+- **Serial & parallel animation export**: `wrapMdvaHtml`, `exportAnimMdva`, `exportAnimMdvaPar`, `exportAnimMdvaParWith`, `exportAnimHtml`, `exportAnimHtmlPar`, `exportAnimHtmlParWith`, `runAnimHtml`, `runAnimHtmlPar`, `runAnimHtmlParWith`.
 
-## 16. `MathDraw.Lab.Runner` — 导出与 CLI 驱动（需显式导入）
+`exportFigure` selects format by case-insensitive extension; `exportFigureBoth` shares one daemon session. CLI `--both` validates staged files and destinations before atomic per-file renames, restoring the first file if the second rename fails. `--watch` tracks local module imports via `ghc -M` and retains the last published output on compile errors.
 
-- **环境探测**：`daemonSocketFromEnv`、`mathdrawBinFromEnv`、`defaultMdvaSpec`。
-- **单图导出**：`exportFigure`、`exportFigureBoth`、`runFigure`。
-- **动画导出（串行 / 并行）**：`wrapMdvaHtml`、`exportAnimMdva`、`exportAnimMdvaPar`、`exportAnimMdvaParWith`、`exportAnimHtml`、`exportAnimHtmlPar`、`exportAnimHtmlParWith`、`runAnimHtml`、`runAnimHtmlPar`、`runAnimHtmlParWith`。
+## 17. `MathDraw.Lab.Manifold` — Manifold & Topology Diagram Primitives
 
-`exportFigure` 按扩展名选择格式，大小写均可。`exportFigureBoth` 共享一次绘图会话。CLI 的 `--both` 先校验两个临时文件和目标路径，再逐个改名，第二次改名失败时恢复首次改名之前的文件状态。两个独立路径无法保证同时可见或断电时跨文件原子性。
+Deterministic, analytically differentiable manifold primitives built on pure PRNGs and `MathDraw.Core.Dual` (bit-identical for a given seed):
 
-串行与并行动画共用帧分配、作用域释放和结束流程。取消或异常时先停止并等待工作线程退出，再中止动画。`--watch` 按 GHC 列出的本地模块依赖监视变动，语法错误时保留成功出版的文件。
-
----
-
-## 17. `MathDraw.Lab.Manifold` — 流形与拓扑示意图原语
-
-确定性、解析可微的流形与拓扑示意图构建原语，全部基于纯函数 PRNG 与 `MathDraw.Core.Dual`，相同 seed 输出逐比特一致：
-
-| 用途 | 接口及说明 |
+| Area | Exports & Description |
 | --- | --- |
-| 光滑流形轮廓 | `LocalDent`、`BlobSpec`、`defaultBlobSpec` 定义有限阶傅里叶径向基与局部高斯凹陷，半径做正下界钳位保证简单闭曲线不自交。`evalBlob`、`evalBlobDual`、`blobPoints`、`blobAnchor`、`blobContains`、`blobMaxCurvature` 提供求值、锚点、内外判定与最大曲率估计；`smoothBlob`、`blobOverlapItems` 与 `intersectConvexPolys` 直接生成填充/描边与凸交集图元。 |
-| 映射箭头 | `MapArrowSpec`、`defaultMapArrow`、`mapArrow` 绘制带弯曲度、起止缩进、均匀弧长虚线与 TeX 公式标签的映射箭头。尖端用 `EuPolygonMark`，尺寸 `maHeadSize` 与端点使用相同的世界坐标单位。 |
-| 道路同伦族 | `HomotopySpec`、`defaultHomotopySpec`、`evalHomotopy`、`homotopyFamily` 生成固定或自由端点的连续同伦曲线族 $H(t,s)$ 与见证点标注。 |
-| 管状邻域 | `TubularSpec`、`TubularCheck`、`checkTubular`、`tubularNeighborhood` 基于 `Dual` 自动微分计算单位法向与最大曲率 $\kappa_{\max}$，同时校验局部无折叠（$\epsilon < 1/\kappa_{\max}$）与离散全局无自交；`tubularDomainStrip` 绘制对应平直矩形域 $(-\epsilon,\epsilon)\times[a,b]$。 |
-| 纤维丛示意图 | `FiberShape`、`FiberBundleSpec`、`fiberBundleDiagram` 沿基空间曲线按弧长均匀挂载纤维，并用 Catmull-Rom 样条连接截面曲线与可选局部对称箭头。 |
-| 3D 切空间 | `TangentSpaceSpec`、`evalTangentFrame`、`tangentSpaceScene` 基于 `paramSurfaceDual` 与 `Dual` 构造 3D 光滑曲面、半透明切平面 $T_x M$、曲面曲线 $\gamma(t)$ 与严格正交于法向的切向量 $v$。 |
+| Smooth blobs | `LocalDent`, `BlobSpec`, `defaultBlobSpec` (Fourier radial basis + Gaussian dents, positive radius clamp). `evalBlob`, `evalBlobDual`, `blobPoints`, `blobAnchor`, `blobContains`, `blobMaxCurvature`, `smoothBlob`, `blobOverlapItems`, `intersectConvexPolys`. |
+| Map arrows | `MapArrowSpec`, `defaultMapArrow`, `mapArrow` (curved arrows with endpoint trim, uniform arc-length dashes, TeX labels, and world-unit `EuPolygonMark` tips via `maHeadSize`). |
+| Path homotopy | `HomotopySpec`, `defaultHomotopySpec`, `evalHomotopy`, `homotopyFamily` (fixed or free-endpoint families $H(t, s)$ with witness annotations). |
+| Tubular neighborhoods | `TubularSpec`, `TubularCheck`, `checkTubular`, `tubularNeighborhood` (`Dual` normals & $\kappa_{\max}$, checking local $\epsilon < 1/\kappa_{\max}$ and discrete global non-self-intersection) and `tubularDomainStrip`. |
+| Fiber bundles | `FiberShape`, `FiberBundleSpec`, `fiberBundleDiagram` (arc-length fiber placement with Catmull-Rom sections and optional local symmetry arrows). |
+| 3D tangent spaces | `TangentSpaceSpec`, `evalTangentFrame`, `tangentSpaceScene` (`paramSurfaceDual` smooth surface, translucent $T_x M$, curve $\gamma(t)$, and strictly orthogonal tangent vector $v$). |
 
----
+## 18. `MathDraw.Lab.Sketch` — Orthogonal Hand-Drawn Style Converter
 
-## 18. `MathDraw.Lab.Sketch` — 正交手绘轮廓风格转换器
+Given identical seed and geometry, `Sketch` emits reproducible hand-drawn strokes, hatching, and glyphs in paper coordinates (`pt`).
 
-给定相同种子与几何，`Sketch` 在纸面坐标中生成可复现的描边、排线和字形。所有长度均以 pt 表示。
-
-| 用途 | 接口及说明 |
+| Area | Exports & Description |
 | --- | --- |
-| 风格配置与预设 | `SketchFillStyle`（`SketchFillSolid`、`SketchFillHachure`、`SketchFillCrossHatch`、`SketchFillZigZag`）、`GlyphSketchMode`（`GlyphWobble`、`GlyphHatch`、`GlyphOutlineOnly`）、`SketchStyle` 及预设 `defaultSketchStyle`、`sketchExcalidraw`、`sketchPencil`、`sketchGlyph`、`sketchTitleHatch`。 |
-| 底层路径手绘化 | `sketchSegment`、`sketchPolyline`、`sketchPolygon`、`sketchCircle`、`sketchPath`、`sketchPathItem` 与通用带洞奇偶扫描线排线填充 `hachureFillRings`。 |
-| 正交图层与场景转换 | `sketchOverlay` 递归手绘化 `Overlay2DLayer` 中的路径与分组；`sketchEuclid` 将现有 `EuclidItem`（含 `Manifold` 图元）直接转为手绘风格。映射箭头的箭杆参与手绘，实心标记和标签保留原形。 |
-| 区域 | `sketchRegion` 对 `Region2` 的全部分量、孔与孔中岛使用同一个排线起点和矢量裁剪。 |
-| 文字 | `GlyphLayout` 的 `PerGlyph` 与 `JoinedRun` 分别用于逐字形手绘和整段连写。`sketchText` 保留原始 `TextMetrics`。`sketchGlyphOutlines` 适合已经定位的独立字形。 |
-| 数学公式 | `sketchFormula` 在公式的局部坐标中处理字形、横线和矢量素材，各部分共用一套变形。 |
-| 投影描边 | `sketchPen` 读取源笔链、弧长和端点，按 `SketchStyle` 生成可复现的笔画。 |
-| 投影排线 | `hatchShadow` 读取可见色带的外环与孔洞。暗部交叉排线，中间调单向排线，亮部留白。 |
+| Styles & presets | `SketchFillStyle` (`SketchFillSolid`, `SketchFillHachure`, `SketchFillCrossHatch`, `SketchFillZigZag`), `GlyphSketchMode` (`GlyphWobble`, `GlyphHatch`, `GlyphOutlineOnly`), `SketchStyle`, `defaultSketchStyle`, `sketchExcalidraw`, `sketchPencil`, `sketchGlyph`, `sketchTitleHatch`. |
+| Low-level paths | `sketchSegment`, `sketchPolyline`, `sketchPolygon`, `sketchCircle`, `sketchPath`, `sketchPathItem`, and holed even-odd scanline hatching `hachureFillRings`. |
+| Layers & Euclid | `sketchOverlay` recursively sketches `Overlay2DLayer` paths/groups; `sketchEuclid` converts `EuclidItem` (including `Manifold` items) while keeping solid marks and labels crisp. |
+| Regions | `sketchRegion` hatches all components, holes, and nested islands of a `Region2` from one shared origin and vector clip. |
+| Text | `GlyphLayout` (`PerGlyph` / `JoinedRun`), `sketchText` (preserves original `TextMetrics`), `sketchGlyphOutlines`. |
+| Formulas | `sketchFormula` applies one shared deformation across formula glyphs, rules, and vector stamps. |
+| Projected strokes | `sketchPen` reads source stroke chain, arc length, and endpoints to emit reproducible strokes. |
+| Projected hatching | `hatchShadow` reads visible band outer rings and holes (cross-hatch darks, single-hatch midtones, leave highlights clean). |
 
-### 区域和文字
+### Regions and Text
 
-[Sketch](src/MathDraw/Lab/Sketch.hs) 返回 `C.OverlayNode` 列表。把这些节点按顺序放入 `C.Overlay2DLayer`，即可保留排线的裁剪和填充之上的轮廓。这里的 `F` 指 [MathDraw.Lab.Formula](src/MathDraw/Lab/Formula.hs)。
+[Sketch](src/MathDraw/Lab/Sketch.hs) returns `[C.OverlayNode]`. Place them in order inside a `C.Overlay2DLayer` to preserve hatch clipping and outlines above fills (`F` refers to [MathDraw.Lab.Formula](src/MathDraw/Lab/Formula.hs)).
 
 ```text
 sketchRegion :: SketchStyle -> Int -> Maybe C.Color -> Maybe C.StrokeStyle
@@ -340,24 +299,21 @@ sketchText :: SketchStyle -> GlyphLayout -> C.TextSpec -> C.Pt2 -> C.Color
 sketchFormula :: SketchStyle -> C.Pt2 -> Double -> F.Formula -> C.Draw [C.OverlayNode]
 ```
 
-**区域。** `sketchRegion style tag fill outline region` 从 `C.Region2` 读取各分量的外环与孔。已有路径可直接交给纯函数 `sketchPathItem`。`tag` 区分同一种子下的笔迹。`fill` 与 `outline` 可分别传 `Nothing`。空区域或两者都关闭时返回空列表。
+**Regions.** `sketchRegion style tag fill outline region` extracts outer rings and holes from `C.Region2` (`sketchPathItem` handles pure paths directly). `tag` distinguishes strokes under the same seed; `fill` and `outline` may each be `Nothing`. Hatching clips completed strokes (including wobble, caps, and turnbacks) under even-odd winding; `skHachureAngle` is in degrees, and `skHachureGap` / `skHachureWidth` are finite positive `pt`.
 
-实色填充沿用原区域。排线共用纸面坐标和起点，按奇偶规则保留孔与孔中岛。裁剪对完成的笔画生效，包括弯曲、端帽和折返连接。轮廓另用居中画笔绘制，笔宽可以跨过边界。`skHachureAngle` 用度，`skHachureGap` 与 `skHachureWidth` 是以 pt 计的有限正数。
+**Text.** `sketchText style layout spec origin ink text` shapes once at baseline `origin` and returns original `TextMetrics` (pure whitespace advances without ink):
+- `PerGlyph` perturbs each positioned glyph independently (use `sketchGlyphOutlines` for already-positioned glyph outlines).
+- `JoinedRun` merges the entire run's ink before deforming along one baseline, ideal for cursive scripts and combining marks (see [Joined-Run Geometry](../docs/dev/ARCHITECTURE.md#joined-run-geometry)).
 
-**文字。** `sketchText style layout spec origin ink text` 以 `origin` 为基线起点，按 `TextSpec` 的语言、脚本、特性和方向塑形一次。未指定脚本时由塑形器推断。两种布局都返回原始度量，纯空白仍有前进量且不生成墨迹。
+Zero `skGlyphJitter` and `skRoughness` preserve exact coordinates; `skGlyphMode` selects solid, outline-only, or hatched glyphs.
 
-- `PerGlyph` 分别调整每个已定位字形的姿态。若已持有独立字形的轮廓，可直接调用 `sketchGlyphOutlines`。
-- `JoinedRun` 先合并整段墨迹，再沿同一条基线变形，适合连写字母和附标。参见[连写文字的几何精度](../docs/ARCHITECTURE.md#连写文字的几何精度)。
+**Formulas.** `sketchFormula style origin em formula` uses finite positive `em` to scale wobble and pen width while `formula` sets layout size, subdividing long segments so fraction bars and radicals follow the hand-drawn wave:
 
-`skGlyphJitter` 控制姿态变化，`skRoughness` 控制轮廓扰动。两者都取零时保持原坐标。`skGlyphMode` 可选实心、空心轮廓或带轮廓的排线。
-
-**公式。** `sketchFormula style origin em formula` 以 `origin` 为公式局部原点。`em` 为有限正数，控制变形和笔宽，公式的排版尺寸由 `formula` 决定。各部件共用同一变形，长边补入采样点，使分数线和根号横线跟随手写起伏。
-
-| 公式部件 | 手绘结果 |
+| Formula Part | Sketched Output |
 | --- | --- |
-| `FormulaGlyphs` | 使用已排版的字形段，保留位置和颜色。 |
-| `FormulaPath` | 保留原填充规则与描边。 |
-| `FormulaStamp` | 将矢量资产的填充区域合并为单色轮廓，按印章宽高与偏移放回公式。优先使用 `stampColor`，缺省用深色墨水。位图无法提取矢量区域。 |
+| `FormulaGlyphs` | Uses shaped runs preserving positions and colors. |
+| `FormulaPath` | Preserves fill rule and stroke. |
+| `FormulaStamp` | Merges vector asset fills into monochrome outlines scaled by stamp size/offset (`stampColor` or dark ink; rasters cannot be vectorized). |
 
 ```haskell
 shadeRegion :: C.Region2 -> C.Draw [C.OverlayNode]
@@ -375,32 +331,28 @@ handwrittenIntegral = do
   sketchFormula (sketchGlyph 29) (10,12) 12 formula
 ```
 
-### 手绘验收
+### Sketch Acceptance
 
-从仓库根目录运行。第一条命令检查接口示例、几何和导出结果，第二条保留[手绘海报](demos/SketchShowcase.hs)的 PDF 和同名 SVG。
+Run from the repository root:
 
 ```sh
 python3 -B lab/scripts/check_lab.py --all
 python3 -B lab/scripts/mathdraw-lab lab/demos/SketchShowcase.hs --target figure -o review/lab/28_sketch_showcase.pdf --both
 ```
 
-| 对象 | [回归测试](test/Regressions.hs)与审阅要点 |
+| Target | [Regressions.hs](test/Regressions.hs) & Review Checks |
 | --- | --- |
-| 排线连接与覆盖 | 12 × 12 pt 正方形中挖去 `[4,8] × [4,8]` 方孔，间距 4 pt 的折返线不得穿孔。10 × 500 pt 矩形按 1 pt 间距排线，末行应到达 `y = 499.5`。 |
-| 布尔区域 | `regionProbe` 核对并、交、差、异或、孔中岛和连接两块区域的 2 pt 窄桥。排线宽 5 pt、间距 4 pt。空区域和无画笔时均无墨迹。 |
-| 导出像素 | [`check_region_ink`](scripts/check_lab.py) 用 Poppler 和 librsvg 按 8 像素/pt 渲染 PDF 和 SVG，与解析矩形集合比较。排除页面外框和轮廓上 1 像素的抗锯齿带，分别检查内侧漏画和外侧溢墨。 |
-| 连写与定位 | `joinedArabic` 对 `الرياضيات والهندسة` 单句、八次重复及带附标和首尾空格的文字，比较显式脚本与自动推断的结果。零扰动时逐点核对墨迹坐标，排线裁剪与第一笔轮廓重合。`shapedText` 另查拉丁、中文、希伯来文和纯空白。 |
-| 公式与标注 | `formulaInk` 核对字形、描边和缩放印章。`mapArrow` 的实心箭头在嵌套裁剪与四种填充下均须保留。 |
+| Hatching & coverage | 12×12 pt square with `[4,8]×[4,8]` hole (4 pt gap) must not cross the hole; 10×500 pt rect at 1 pt gap reaches `y = 499.5`. |
+| Boolean regions | `regionProbe` verifies union, intersect, diff, xor, nested islands, and a 2 pt narrow bridge (5 pt width, 4 pt gap); empty/no-pen produces zero ink. |
+| Export pixels | [`check_region_ink`](scripts/check_lab.py) renders PDF and SVG at 8 px/pt via Poppler and `librsvg`, checking interior misses and exterior ink bleed outside a 1 px AA band. |
+| Cursive & positioning | `joinedArabic` compares explicit vs. inferred script on `الرياضيات والهندسة` (single, 8× repeated, diacritics, padding); zero wobble matches coordinates exactly; `shapedText` also checks Latin, CJK, Hebrew, and whitespace. |
+| Formulas & marks | `formulaInk` verifies glyphs, strokes, and scaled stamps; `mapArrow` solid tips remain solid under nested clips and all four fill styles. |
 
-合订本第 117 页的第 01 栏展示四种布尔区域。第 02 栏 C 行对照连写阿拉伯文和逐字形希伯来文，E 行对照高斯积分的 LaTeX 原稿与手绘稿，重点核对上下限、指数、根号和分数线。第 04 栏的流形映射应有实心箭头。第 118 页 B 图使用另一种选择条件，见[投影变换六例](../docs/ARCHITECTURE.md#投影变换六例)。
+Compendium page 117 ([SketchShowcase.hs](demos/SketchShowcase.hs)) shows boolean regions, cursive Arabic vs. per-glyph Hebrew, LaTeX vs. sketched Gaussian integral, and manifold arrows. Page 118 Panel B illustrates alternative selections in [Post-Projection Transforms](../docs/dev/ARCHITECTURE.md#post-projection-transforms).
 
-### 投影笔迹
+### Projected Brushes
 
-[Sketch.hs](src/MathDraw/Lab/Sketch.hs) 中两支笔均交给 `MathDraw.Core.rewrite`。`sketchPen` 选择 `StrokeForm`，`hatchShadow` 在 `makeBands` 之后选择 `BandForm`。色带按编号除以级数分档，阈值为 0.25、0.5。常量场取实际亮度。排线间距和笔宽按 pt 指定，须为有限正数。
-
-两者的签名均为 `SketchStyle -> C.PaintView -> Either C.DrawError C.Edit`。
-
-例如，`firstCurve` 只保留第二个面板中输入序号为 0 的曲线的可见描边。`drawRims` 在原位置改写可见轮廓，保留其余内容。
+Both brushes in [Sketch.hs](src/MathDraw/Lab/Sketch.hs) pass to `MathDraw.Core.rewrite` with signature `SketchStyle -> C.PaintView -> Either C.DrawError C.Edit`: `sketchPen` targets `StrokeForm`, and `hatchShadow` targets `BandForm` after `makeBands` (splitting shadow tiers at band fractions `0.25` and `0.5`, or actual luminance for constant fields).
 
 ```haskell
 firstCurve :: C.BoxTransform
@@ -414,26 +366,24 @@ drawRims panel =
   in C.transformBox (C.rewrite rims (sketchPen (sketchPencil 11))) panel
 ```
 
-内核保持裁剪、父组透明度、虚线相位和原画序。完整案例见 [BoxTransformShowcase](demos/BoxTransformShowcase.hs) 和[六页验收表](../docs/ARCHITECTURE.md#投影变换六例)。
+The kernel preserves clips, parent opacity, dash phase, and paint order. See [BoxTransformShowcase](demos/BoxTransformShowcase.hs) and [Post-Projection Transforms](../docs/dev/ARCHITECTURE.md#post-projection-transforms).
 
----
+## 19. `MathDraw.Lab.Picture` — Declarative 2D & 3D Picture EDSL (Explicit Import)
 
-## 19. `MathDraw.Lab.Picture` — 声明式二维与三维作图 EDSL（需显式导入）
+TikZ-inspired declarative EDSL providing `picture3d` (`Pic3D ()`), `picture2d` (`Pic2D ()`), and axis-free `canvas2d` (`Canvas2D ()`). Not re-exported from `MathDraw.Lab` to avoid short-name collisions (`fill`, `stroke`, `sphere`, `plot`). User scripts only need `import MathDraw.Lab.Picture` with **zero `LANGUAGE` pragmas** (GHC type-level extensions are confined to library internals).
 
-面向入门与快速构图的 TikZ 风格声明式作图模块，同时提供 `picture3d`（`Pic3D ()`）、`picture2d`（`Pic2D ()`）与无坐标轴自由画布 `canvas2d`（`Canvas2D ()`），不从 `MathDraw.Lab` 重导出，以避免与底层 `Style`/`Geometry`/`Calculus` 同名符号冲突。用户文件只需 `import MathDraw.Lab.Picture`，无需任何 `LANGUAGE` 扩展声明。
-
-| 分类 | 接口 | 说明 |
+| Category | Exports | Description |
 | :--- | :--- | :--- |
-| 入口与导出 | `Figure`、`Pic3D`、`picture3d`、`Pic2D`、`picture2d`、`Canvas2D`、`canvas2d`、`savePdf`、`saveSvg` | `picture3d :: [SceneOpt] -> Pic3D () -> Figure`；`picture2d :: [PlotOpt] -> Pic2D () -> Figure`；`canvas2d :: [CanvasOpt] -> Canvas2D () -> Figure`；`savePdf` / `saveSvg` 读取 `MATHDRAW_SOCKET` 导出成品。 |
-| 共享与三维场景选项 | `SceneCanvasOpt`、`size`、`postProcess`、`SceneOpt`、`LightPreset`、`HiddenStyle`、`view`、`eyeAt`、`camRadius`、`autoFit`、`lighting`、`studio`、`soft`、`dramatic`、`flat`、`background`、`hiddenLine`、`autoHidden`、`dashedHidden`、`noHidden`、`penAndWash`、`engraving`、`sketchOnly`、`compactIso` | `size` 与 `postProcess` 同时适用于 `picture3d`、`picture2d` 与 `canvas2d`；其余选项控制三维视角、自动取景、预设光照、隐线策略及 `Core.transformBox` 风格预设。 |
-| 二维绘图选项 | `PlotOpt`、`textbook`、`monograph`、`scientific`、`xrange`、`yrange`、`xticks`、`yticks`、`showGrid`、`plotTitle`、`axisLabels`、`asymptotes`、`showLegend` | 映射 `MathDraw.Lab.Theme` 出版主题与坐标范围、刻度、网格、标题、渐近线及图例开关。 |
-| 三维原语与逃生口 | `SurfaceResult`、`surface`、`surfaceNum`、`plane`、`sphere`、`cylinder`、`draw`、`curve`、`node`、`nodeWith`、`mathNode`、`textNode`、`rawItem`、`rawShape` | `surface` 通过多态 `Dual` 自动微分求精确法向；`surfaceNum` 接受普通 `Double` 函数；`node` 自动识别 `$...$` 数学公式与普通文本；`rawItem`/`rawShape` 直接嵌入底层 `Item3D`/`Shape3D`。 |
-| 二维原语与逃生口 | `plot`、`shade`、`point2d`、`node2d`、`node2dWith`、`rawPlot` | `plot []` 自动沿用主题线型/墨色层级（支持 `monograph` 实线/虚线/点线自动递增），也可显式传颜色、线宽、虚线和 `legendLabel`；`shade` 填充积分阴影，`point2d` 标点，`node2d`/`node2dWith` 放置内联 LaTeX 标签，`rawPlot` 透传底层 `Plot2D` 组合子。 |
-| 自由二维画布选项 | `CanvasOpt`、`bounds`、`padding`、`canvasBg`、`handDrawn` | 无坐标轴自由二维矢量画布；默认按几何内容自动等比取景（保证圆不变形），`handDrawn` 一键切换为手绘排线风格同时保留清晰公式。 |
-| 自由二维原语与逃生口 | `draw2d`、`circle`、`arc`、`polygon`、`dot2d`、`label2d`、`label2dWith`、`rawOverlay` | 支持折线/箭头、圆、圆弧/扇形、多边形、标点、自动识别 `$...$` 的 LaTeX/文本标签及底层 `OverlayNode` 逃生口。 |
-| 路径拼接 | `Path3`、`ToPath3`、`(.--)`、`polyline`、`closed` | 用 `(0,0,0) .-- (1,0,0) .-- (1,1,0)` 链式构造三维折线或闭合多边形。 |
-| 分域选项与类型约束 | `Target`、`OptKind`、`Allows`、`Opt`、`fill`、`stroke`、`thin`、`medium`、`thick`、`veryThick`、`width`、`dashed`、`dotted`、`dashPattern`、`arrow`、`bothArrows`、`matte`、`glossy`、`glass`、`opacity`、`grid`、`noOutline`、`outlineWidth`、`domain`、`domain2`、`samples`、`samples2`、`extent`、`hiddenDashed`、`noHiddenStroke`、`fontSize`、`offset2d`、`legendLabel` | 编译期按目标原语校验合法选项组合，误配选项会输出可读的 `TypeError` 提示。 |
-| 调色板与颜色 | `ColorLike`、`rgb`、`rgba`、`red`、`blue`、`teal`、`skyBlue`、`orange`、`amber`、`green`、`navy`、`gray`、`ink`、`white` | 既可直接作为选项传入，也可作为 `fill`/`stroke` 的颜色参数。 |
+| Entrypoints & export | `Figure`, `Pic3D`, `picture3d`, `Pic2D`, `picture2d`, `Canvas2D`, `canvas2d`, `savePdf`, `saveSvg` | `picture3d :: [SceneOpt] -> Pic3D () -> Figure`; `picture2d :: [PlotOpt] -> Pic2D () -> Figure`; `canvas2d :: [CanvasOpt] -> Canvas2D () -> Figure`; `savePdf` / `saveSvg` export via `MATHDRAW_SOCKET`. |
+| Shared & 3D scene options | `SceneCanvasOpt`, `size`, `postProcess`, `SceneOpt`, `LightPreset`, `HiddenStyle`, `view`, `eyeAt`, `camRadius`, `autoFit`, `lighting`, `studio`, `soft`, `dramatic`, `flat`, `background`, `hiddenLine`, `autoHidden`, `dashedHidden`, `noHidden`, `penAndWash`, `engraving`, `sketchOnly`, `compactIso` | `size` and `postProcess` work across all three entrypoints; remaining options configure 3D camera, auto-fit, lighting, hidden-line policy, and `Core.transformBox` style presets. |
+| 2D plot options | `PlotOpt`, `textbook`, `monograph`, `scientific`, `xrange`, `yrange`, `xticks`, `yticks`, `showGrid`, `plotTitle`, `axisLabels`, `asymptotes`, `showLegend` | Maps `MathDraw.Lab.Theme` presets, ranges, ticks, grid, title, asymptotes, and legend. |
+| 3D primitives & escapes | `SurfaceResult`, `surface`, `surfaceNum`, `plane`, `sphere`, `cylinder`, `draw`, `curve`, `node`, `nodeWith`, `mathNode`, `textNode`, `rawItem`, `rawShape` | `surface` computes exact normals via polymorphic `Dual` AD; `surfaceNum` takes plain `Double` functions; `node` auto-detects `$...$` math vs. plain text; `rawItem` / `rawShape` embed `Item3D` / `Shape3D`. |
+| 2D plot primitives & escapes | `plot`, `shade`, `point2d`, `node2d`, `node2dWith`, `rawPlot` | `plot []` follows theme color/dash progression (`monograph` solid/dashed/dotted); `shade` fills integrals; `point2d`, `node2d` / `node2dWith` place markers and inline LaTeX labels; `rawPlot` embeds `Plot2D` combinators. |
+| Free 2D canvas options | `CanvasOpt`, `bounds`, `padding`, `canvasBg`, `handDrawn` | Axis-free 2D vector canvas with isotropic auto-framing (preserving circles) and one-line `handDrawn` hatching preset. |
+| Free 2D primitives & escapes | `draw2d`, `circle`, `arc`, `polygon`, `dot2d`, `label2d`, `label2dWith`, `rawOverlay` | Polylines/arrows, circles, arcs/sectors, polygons, dots, auto-`$...$` labels, and raw `OverlayNode` escape hatch. |
+| Path chaining | `Path3`, `ToPath3`, `(.--)`, `polyline`, `closed` | Chain 3D polylines or closed polygons via `(0,0,0) .-- (1,0,0) .-- (1,1,0)`. |
+| Scoped options & type constraints | `Target`, `OptKind`, `Allows`, `Opt`, `fill`, `stroke`, `thin`, `medium`, `thick`, `veryThick`, `width`, `dashed`, `dotted`, `dashPattern`, `arrow`, `bothArrows`, `matte`, `glossy`, `glass`, `opacity`, `grid`, `noOutline`, `outlineWidth`, `domain`, `domain2`, `samples`, `samples2`, `extent`, `hiddenDashed`, `noHiddenStroke`, `fontSize`, `offset2d`, `legendLabel` | Compile-time option compatibility checking per primitive with readable `TypeError` diagnostics. |
+| Palette & colors | `ColorLike`, `rgb`, `rgba`, `red`, `blue`, `teal`, `skyBlue`, `orange`, `amber`, `green`, `navy`, `gray`, `ink`, `white` | Accepted both as standalone options and as arguments to `fill` / `stroke`. |
 
 ```haskell
 pictureDemo :: Figure
