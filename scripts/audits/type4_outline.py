@@ -6,9 +6,9 @@ import numpy as np
 from PIL import Image
 
 
-ROOT = Path(__file__).resolve().parents[2] / "smooth_Type4_outline"
-BEFORE = ROOT / "before"
-ACCEPTED = ROOT / "t64all"
+CROP_RENDERER = Path(__file__).with_name("render_pdf_crop.c")
+FIXTURES = Path(__file__).resolve().parents[2] / "assets" / "type4"
+ACCEPTED_CONES = FIXTURES / "stress-accepted.pdf"
 # Pixels/pt, x, y, width and height in pt from the top left of page one.
 CONE_CROP = (8, 284, 245, 145, 110)
 EDGE_CROPS = {
@@ -24,6 +24,10 @@ STRESS_PANELS = {
 }
 
 
+def before_pdf(name):
+    return FIXTURES / f"{Path(name).stem}-before.pdf"
+
+
 def render(mu, pdf, path, crop, aa=8):
     subprocess.run([mu, pdf, path, *map(str, crop), str(aa)], check=True)
     with Image.open(path) as image:
@@ -34,7 +38,8 @@ def edge_error(mu, pdf, crop, tmp):
     # Independent reference: average 6x6 samples of the unmodified scene.
     n = 6
     scale, x, y, w, h = crop
-    high = render(mu, BEFORE / pdf.name, tmp / "hi.png", (n * scale, x, y, w, h))
+    before = before_pdf(pdf.name)
+    high = render(mu, before, tmp / "hi.png", (n * scale, x, y, w, h))
     blocks = high.reshape(h * scale, n, w * scale, n, 3)
     mask = np.ptp(blocks, axis=(1, 3)).max(axis=2) >= 30
     if not mask.any():
@@ -45,7 +50,7 @@ def edge_error(mu, pdf, crop, tmp):
         low = render(mu, source, tmp / "low.png", crop)
         return round(float(np.abs(low[mask] - reference).mean()), 3)
 
-    old, new = mae(BEFORE / pdf.name), mae(pdf)
+    old, new = mae(before), mae(pdf)
     # Stress already had antialiased outlines. Require preservation there.
     limit = 1.05 if pdf.stem == "stress" else 0.6
     return dict(crop=crop, samples=int(mask.sum()), before=old, candidate=new,
@@ -72,7 +77,7 @@ def check_silhouette(mu, pdf, crop, tmp):
     def measure(source, aa):
         return partial_samples(render(mu, source, tmp / "panel.png", crop, aa))
 
-    old = measure(BEFORE / pdf.name, 8)
+    old = measure(before_pdf(pdf.name), 8)
     new = measure(pdf, 8)
     hard = measure(pdf, 0)
     # Both the old AA result and an explicit AA-off control must be meaningful.

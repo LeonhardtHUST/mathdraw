@@ -27,7 +27,40 @@
 
 反馈样本里的同一批数据平均要读 73.38 遍。即使每个流只读一次，把几个相距很远的色块放到同一个流里仍会产生开销。为了让边缘像素始终能取到颜色，补色三角形覆盖整个面板。阅读器可能先在裁剪框内的空白处也计算颜色，再套用不规则的轮廓。
 
-[`shading_regions`](../crates/mathdraw-core/src/visibility/shading_regions.rs) 用可见片段估算加入一组着色时包围框增加的面积，保留整层底色和所有局部冲突的先后关系。外轮廓裁剪一次 Form，Form 中每个色区只处理自己的裁剪路径。对同一个 `s35` 单页，[逐个累加裁剪框面积](../smooth_Type4_outline/research/masks.py) 得到的结果由 10,074,648 降到 4,506,831 平方点。这个量包含重叠部分。阅读器实测和面积估计需要分别报告。参见[测量方法和原始对照](../smooth_Type4_outline/research/README.md)与[性能基线](ARCHITECTURE.md#性能基线)。
+着色面积、裁剪和顶点遍历需要分别计量。MuPDF 的 `fz_draw_clip_path` 在一般的非矩形裁剪中建立掩模和目标缓冲，`fz_draw_pop_clip` 再将结果合回上一层。PDFium 在构建页对象时为网格读取顶点以确定边界，软件绘制时再顺序解码并按扫描线填色。PDF.js 根据真实顶点范围与缩放倍率准备网格画布，外部裁剪未必能缩小画布。PDF.js 结论来自源码阅读。有关函数见 [MuPDF 的 draw-device.c](https://github.com/ArtifexSoftware/mupdf/blob/master/source/fitz/draw-device.c)、[PDFium 的 GetShadingBBox](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/core/fpdfapi/page/cpdf_streamcontentparser.cpp#85) 和 [PDF.js 的 _createMeshCanvas](https://github.com/mozilla/pdf.js/blob/master/src/display/pattern_helper.js#L389-L521)。
+
+`shading_regions` 先约束真实交叠与邻面底色的先后关系，再按可见包围框的面积增量估计合批成本。外轮廓裁剪一次 Form，Form 内每个色区只处理各自的裁剪路径。相同 `s35` 单页的裁剪框面积之和从 10,074,648 降到 4,506,831 平方点。面积按每次绘制的轴对齐裁剪框累加，重叠照计。实际绘制时间另测。[分组实现](../crates/mathdraw-core/src/visibility/shading_regions.rs) · [性能基线](ARCHITECTURE.md#性能基线)
+
+分组试算采用最小包围框面积增量，思路可参照 R-tree 的 `ChooseLeaf`。矩形用来估计阅读器的工作量。能否移动色区仍取决于局部画序和底色依赖。两个色区相近时也要核对它们的覆盖和深度关系。外部资料见 [Guttman 的 R-trees 论文](https://www.cs.jhu.edu/~misha/ReadingSeminar/Papers/Guttman84.pdf#page=4) 与 [WebRender 的透明合批](https://github.com/mozilla-firefox/firefox/blob/main/gfx/wr/webrender/src/batch.rs#L240-L376)。
+
+### 裁剪分组的控制实验
+
+同一渐变裁成 64 个分离的菱形。每四个菱形一组，共 16 次 `sh`，每个着色流含两个三角形。两份 PDF 均为 7,458 字节。唯一变动是把相隔较远或彼此相邻的四个菱形放进同一个裁剪。页面为 988 × 748 pt，分散组与相邻组的裁剪框面积之和分别为 `16 × 536 × 406` 和 `16 × 176 × 136` 平方点。
+
+| 阅读器，1,976 像素宽 | 分散分组 | 相邻分组 | 测量轮数 |
+| --- | ---: | ---: | ---: |
+| MuPDF 1.28.7 | 84.81 ms | 11.70 ms | 9 |
+| PDFium 153.0.7999.0 | 50.19 ms | 9.76 ms | 5 |
+
+同一阅读器内比较两份 PDF，倍率覆盖 0.125 至 4 px/pt。最大单通道差为 MuPDF 1、PDFium 1、Ghostscript 0、Poppler 3。菱形之间留有空隙，提速幅度只适用于这个受控样本。实页中的共边、相切和透明交叠另用相应回归检查。
+
+从仓库根目录运行以下命令。实验需要 MuPDF 开发库、qpdf，以及装有 NumPy、Pillow、pypdfium2 的 Python。像素对照还需要 `pdftoppm` 和 `gs`。
+
+```sh
+audit_dir=target/type4-grouping
+mkdir -p "$audit_dir"
+cc -std=c11 -O2 scripts/audits/render_pdf_crop.c -lmupdf -o "$audit_dir/render"
+cc -std=c11 -O2 scripts/audits/benchmark_pdf.c -lmupdf -o "$audit_dir/benchmark_pdf"
+python3 -B scripts/audits/type4_grouping_fixture.py "$audit_dir"
+qpdf --check "$audit_dir/spread.pdf"
+qpdf --check "$audit_dir/local.pdf"
+"$audit_dir/benchmark_pdf" "$audit_dir/spread.pdf" 1 -988 -1976
+"$audit_dir/benchmark_pdf" "$audit_dir/local.pdf" 1 -988 -1976
+python3 -B scripts/audits/compare_type4_readers.py \
+  --render "$audit_dir/render" --pair "$audit_dir" --out "$audit_dir/readers"
+```
+
+计时比较应交替两份文件的顺序并取中位数。阅读器脚本输出 `pdfium.tsv` 与 `pixels.tsv`。可附加 `label=file.pdf` 复测独立实页。用 `qpdf --empty --pages "$release_book" 116 -- "$audit_dir/release-s35.pdf"` 从发布版 119 页合册抽取同帧，可避免把整册页树与资源混入测量。
 
 ## 共边完全重合，为什么会漏出背景
 
@@ -40,12 +73,16 @@
 
 本项目用两类对照区分原因。保留每个透明组的外层裁剪和分组透明度，将组内内容换成统一的纯色填充。若仍有三角形细线，先查分层和覆盖。若纯色图干净，再查边色支撑、共享顶点的量化坐标和颜色。遇到真正的多层重叠，需要逐层应用透明度。只在共边相接的连续面，应共享该处的覆盖。
 
+连续表面的着色可以合批。管道遮挡、孔缘和锥底与侧壁之间的色差也可能落在整体外轮廓内部，需对照共边重合区间的两端颜色来确定裁剪边界。单个 `/BBox` 只能表示矩形，过小会裁掉边缘。`/Background` 只服务于着色图案，`/AntiAlias` 允许阅读器忽略。相关约定见 [PDF 规范的着色字典](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=190)。
+
 ## 怎样区分轮廓错误与着色缺口
 
 1. 在同一坐标、相同倍率下，分别绘制轮廓填充和原始着色。Core `Type4ClipStressDemo` 第四图以 8 px/pt 取左上角为 `(284,245)`、大小为 `145 × 110 pt` 的区域。试验中像素 `(903,452)` 在轮廓内，单独绘制着色仍为白色。将顶点复用标志全部展开成独立三角形或调换绕向都无效。
 2. 检查着色三角形的实际分段。上述像素旁的面用两条短边，边色支撑只用一条长边。把支撑沿同一个顶点切开后，像素恢复成 `RGB(118,37,80)`。取色三角形与真实轮廓共享每个连接点。对应测试见 [gouraud_outline.rs](../crates/mathdraw-core/tests/gouraud_outline.rs)。
 3. 检查进入多边形求并时的整数网格。在球面外翻的无网格线对照中，仅将长边按邻接短边端点分段，整层轮廓环总数从 17,382 降到约 4,900。两侧分段相同，端点取整后才仍然相同。不能按环面积判断一个孔是真实开口还是取整误差。
 4. 区分可见轮廓和底色范围。可见轮廓必须约束整段折线的误差，逐个判定近共线会让密集采样的圆消失。纯色底色可以把同色区域的外扩轮廓先求并，减少阅读器处理的连接角。最终填充仍保留每个真实色块和孔洞。
+
+简化共享边时应保护端点、孔洞、窄缝和颜色转折，同时约束整段弦误差。CGAL 的折线简化可参考共享子链和邻线间距。GEOS 的覆盖简化适用于无重叠的共边面，扩展底色后的裁剪区域可能有意相叠，适用条件不同。[CGAL 2D Polyline Simplification](https://doc.cgal.org/6.2/Polyline_simplification_2/index.html) · [GEOS CoverageSimplifier](https://libgeos.org/doxygen/classgeos_1_1coverage_1_1CoverageSimplifier.html)
 
 ## 为什么缩小时有白点，放大后会消失
 
@@ -71,6 +108,8 @@
 
 这个样本里有大量相互穿插的细边，平滑内部遮挡边需要记录裁剪区域。与 `1fb2e76` 相比，路径及其他流增加 3,894 字节，网格减少 279,674 字节。计入字典和对象引用后，整份 PDF 减少 257,996 字节。与平滑前相比多 40,039 字节，增幅为 5.39%。每个渐变流都只读一次。
 
+同一优化中，`19-borromean-seifert` 的路径与着色流均占显著份额，`23-halvorsen-attractor` 需要同时减少重复路径和取色记录。早期三个偏大样本用 qpdf 加对象流只节省了 1,219、3,187、1,301 字节，重做九级 Flate 后文件均变大。对象流不能封装着色等流对象，线性化主要影响传输与逐步打开。分别评估重绘耗时和压缩字节。[qpdf 对象流](https://qpdf.readthedocs.io/en/stable/object-streams.html#object-streams) · [qpdf 线性化](https://qpdf.readthedocs.io/en/stable/linearization.html)
+
 ## 如何复验
 
 从项目根目录运行下列命令。渲染计时将打开文档、加载页面、生成显示列表和绘制像素分开。用同一份显示列表多次绘制，避免把 PDF 解析时间计入缩放。页码从 1 开始，0 遍历整本，负参数指定目标像素宽度。
@@ -80,6 +119,7 @@ python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 cargo test --locked -p mathdraw-core a_partial_translucent_fold
 cargo test --locked -p mathdraw-core --test gouraud_outline
 cargo test --locked -p mathdraw-export --test pdf_shading_b
+cargo test --locked -p mathdraw-export --test export_regression
 python3 -B scripts/audits/check_type4.py
 python3 -B scripts/audits/check_stage_b.py
 cc -std=c11 -O2 scripts/audits/benchmark_pdf.c -lmupdf -o target/benchmark_pdf
@@ -90,3 +130,14 @@ target/benchmark_pdf review/mathdraw_demos.pdf 0 -988
 选择同一画面、同一尺寸比较。合册的页码可能随示例增减，先核对目录。性能测试与构建串行运行，保留每轮原始计时。压缩率、流数、调用次数、解码量、实际绘制时间和局部图像差异都应单独报告。
 
 [`check_type4.py`](../scripts/audits/check_type4.py) 针对 MathDraw 自己生成的单页文件，解析页内容和嵌套 Form 的资源名，沿 `Do` 进入实际调用的内容流。它同时检查单流最大调用次数、相同构图的顶点读取总量和亮点。带 `--eversion FILE` 可以复测指定的球面外翻原始单页。运行 `--book-baseline FILE` 时另查合册页数和体积。最新数字与实测范围见[架构手册](ARCHITECTURE.md#性能基线)。
+
+| 样例 | 审阅文件 | 重点 |
+| --- | --- | --- |
+| [CylinderGeodesicsDemo](../examples/plain/stress/CylinderGeodesicsDemo.hs) | `review/stress/full/18-cylinder-geodesics.pdf` | 浅斜管道、竖管接头、高光、顶部紫球 |
+| [ChmutovSurfaceDemo](../examples/plain/haskell/ChmutovSurfaceDemo.hs) | `review/chmutov_surface_demo.pdf` | 中图孔缘、右图右孔顶部及侧缘 |
+| [Plain Type4ClipStressDemo](../examples/plain/haskell/Type4ClipStressDemo.hs) | `review/type4_clip_stress_demo.pdf` | 圆形轮廓、锥底和邻锥接触处 |
+| [Core Type4ClipStressDemo](../examples/core/haskell/Type4ClipStressDemo.hs) | `review/visibility/type4/core_type4_clip_stress_demo.pdf` | 第四图的锥底与侧壁色差 |
+| [BlenderUvSphereDemo](../examples/plain/haskell/BlenderUvSphereDemo.hs) | `review/blender_uv_sphere.pdf` | UV 线和格点小球轮廓 |
+| [HalvorsenAttractorDemo](../examples/plain/stress/HalvorsenAttractorDemo.hs) | `review/stress/full/23-halvorsen-attractor.pdf` | 交叉遮挡、弯折前后壁颜色、局部亮点 |
+
+[`assets/type4/`](../assets/type4/) 的三个 `*-before.pdf` 提供边缘误差的参考输入和文件大小基线。审计将参考边缘在同一位置做 6×6 子采样并取均值。`stress-accepted.pdf` 提供锥体覆盖的审阅对照。历次标注、对照 PDF 和原始计时保留在 Git 提交 `14e59df` 的研究目录中。

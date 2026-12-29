@@ -220,7 +220,7 @@ PDF 通过 `coverage_layers` 取得可见片段及其批内源三角形。对不
 
 [绘制时](../crates/mathdraw-export/src/pdf/drawing.rs) 用一次 `W* n` 约束整层外形和孔洞。多色层将绘制指令放入一个 Form，外轮廓只裁剪一次 `Do`。第一种颜色覆盖整层，其余颜色在 Form 内按可见片段及相邻色区的掩模绘制。每个渐变资源在一次面板绘制中只执行一次 `sh`。单个不透明渐变直接着色，单一纯色直接填充外轮廓。
 
-[页面与 Form](../crates/mathdraw-export/src/pdf/resources.rs) 按各自实际引用的名称写入资源表。普通 Form 保留调用处的合成状态，透明层使用隔离 Form，在层外施加一次透明度。边界框取局部绘制范围，计入掩模重叠或描边宽度后向外取整并与视口相交。复验同时检查唯一顶点量、按调用展开的读取量、着色面积和阅读器耗时。参见[阅读器源码与测量方法](PDF_TYPE4.md)及[轮廓样本](../smooth_Type4_outline/README.md)。
+[页面与 Form](../crates/mathdraw-export/src/pdf/resources.rs) 按各自实际引用的名称写入资源表。普通 Form 保留调用处的合成状态，透明层使用隔离 Form，在层外施加一次透明度。边界框取局部绘制范围，计入掩模重叠或描边宽度后向外取整并与视口相交。复验同时检查唯一顶点量、按调用展开的读取量、着色面积和阅读器耗时。参见[阅读器源码、轮廓样例与复验方法](PDF_TYPE4.md)。
 
 [SVG 面片](../crates/mathdraw-export/src/svg/mesh.rs) 将直接投影和二维 `TriBatch` 中能连续绘制的不透明面放在一起。遇到独立描边、贴印、裁剪、透明绘制或分组边界时结束当前批次。`paint_ranks` 只返回每个源面能否看见及绘制次序。完全被遮住的面不写出，局部可见的面保留原顶点和原色。投影内部有重叠时，后方的面先画。在同一次序内按颜色首次出现的顺序合批。
 
@@ -411,11 +411,11 @@ Core RPC v14 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
 | `09-gouraud-800-2048` 含 128 万个投影面。顶点着色复制了整份几何，缓存还把网格数组乘二估算临时 BVH。加上面板共需 581,646,584 字节，超过默认的 512 MiB。 | [网格缓存回归](../crates/mathdraw-daemon/src/cache.rs) 检查共享、写入隔离、缓冲容量、最后一次释放和差一字节时拒绝面板。原始网格占 145,017,232 字节，着色增加 8,388,608 字节，面板增加 194,561,032 字节，合计 347,966,872 字节。`python3 -B scripts/render_stress.py --full --figure 9 --format pdf --warm 1` 复验冷、热会话。PDF 为 2,885,008 字节，和修复前放宽缓存生成的文件逐字节相同。 |
 | 压力图报告把每次 RPC 后的缓存快照相加，同一块内存随请求次数重复计入。 | [统计回归](../scripts/tests/test_review_assembly.py) 构造独占字节和共享字节分别在不同时刻达到最大值的序列。`cache_peak_bytes` 取同一快照内两项之和的最大值，条目和引用数取自该快照，请求字节和耗时仍按调用累计。 |
 | 圆管浅斜交界和 Chmutov 中图孔缘在同一流内呈台阶。同为正面的近缘与远壁被合成了一个外轮廓。 | `coverage_layers` 先解析可见片段，`shading_regions` 分开颜色跳变的共边。回归 `occluding_front_faces_have_a_separate_antialiased_clip` 覆盖单网格和跨网格。维护者另确认 `BlenderUvSphereDemo` 的 UV 格点黑球轮廓平滑。 |
-| 圆管穿过玻璃时，交界两侧同时切开导致竖管出现缝隙，横管与竖管交接处出现台阶和裂口。 | 先画完整不透明底面，再合成位于它前方的透明区域。回归 [`crossing_glass_blends_once_over_an_unbroken_opaque_base`](../crates/mathdraw-export/tests/export_regression.rs) 核对合成次数，另检查 [joints](../smooth_Type4_outline/evidence/joints.png) 与 [tubes](../smooth_Type4_outline/evidence/tubes.png)。 |
+| 圆管穿过玻璃时，交界两侧同时切开导致竖管出现缝隙，横管与竖管交接处出现台阶和裂口。 | 先画完整不透明底面，再合成位于它前方的透明区域。回归 [`crossing_glass_blends_once_over_an_unbroken_opaque_base`](../crates/mathdraw-export/tests/export_regression.rs) 核对合成次数。圆柱样例重点检查竖管接头和浅斜交界。 |
 | Chmutov 孔缘有短灰线，右图右孔顶部及侧缘也会出现细线。相邻轮廓的延伸颜色可能覆盖对侧。 | 相对边在同一个取色域内沿角平分线分界，各区内部由真实面片覆盖。回归 `narrow_opening_preserves_both_nearby_rim_colours` 和[孔缘的 6×6 子采样对照](PDF_TYPE4.md#如何复验)。 |
-| 圆管高光内部出现两个暗点。简化共线顶点会丢失渐变转折，补色也可能盖住真实高光。 | `outline` 保留共线分段，各分区先铺边色再绘真实渐变。回归 `straight_rim_keeps_a_highlight_between_two_dark_ends` 和[两处高光的审阅截图](../smooth_Type4_outline/evidence/tubes.png)。 |
+| 圆管高光内部出现两个暗点。简化共线顶点会丢失渐变转折，补色也可能盖住真实高光。 | `outline` 保留共线分段，各分区先铺边色再绘真实渐变。回归 `straight_rim_keeps_a_highlight_between_two_dark_ends` 核对暗色两端之间的高光。 |
 | Core `Type4ClipStressDemo` 第四图的锥底与侧壁只共边，没有投影面积重叠，按重叠拆分仍有锯齿。 | 检查共线边的重合区间及两端色差。回归 `creases_split_even_without_area_overlap_in_meshes_and_raw_overlays` 覆盖网格和原始三角形叠层，并保留锥底与邻锥接触处的像素检查。 |
-| 球体轮廓外侧出现间断的深色弧线。仅共享一个顶点的不同曲面会互相借色。 | `edge_colors` 对整条轮廓段选择同一源边。回归 `grazing_contact_does_not_transfer_colour_across_a_vertex` 与 [sphere](../smooth_Type4_outline/evidence/sphere.png)。[实页检查及三种阅读器的接缝对照](../smooth_Type4_outline/README.md#复验)覆盖当前导出。 |
+| 球体轮廓外侧出现间断的深色弧线。仅共享一个顶点的不同曲面会互相借色。 | `edge_colors` 对整条轮廓段选择同一源边。回归 `grazing_contact_does_not_transfer_colour_across_a_vertex` 验证顶点接触。实页检查圆柱样例顶部紫球的外轮廓。 |
 | 半透明环面（`PerSheetGroup`）环绕圆锥时正面出现多边形白缝（透明度与消隐示例第一图）。原画序将同一正面的侧翼与中心拆成多个独立透明组。 | `face_pool::link_scope` 连接同一透明片集，`face_resolve` 按作用域统一调度。回归 `near_flank_stays_with_the_front_center_across_an_intervening_sheet`。 |
 | Type 4 渐变极掠射圆锥底缘出现深色锯齿，底缘共顶点处曾误取暗色背盖。 | `edge_colors` 按前景优先匹配整条源边，回归 `bleed_skirt_samples_frontmost_triangle_at_shared_rim_vertex` 及 `Type4ClipStressDemo` 第四图。 |
 | 3D 圆锥箭头侧面轮廓在锥尖附近出现约 `2 pt` 断口（`SignpostDemo` / `04-default` 的 `F_{z1}`、`w_z`、`b_2`），以及示例内 `x_1`/`z_1`/`F_{z1}`/`b_2` 箭头三维穿模埋入招牌或钢柱导致轮廓遮挡与底缘咬口。 | `visibility/silhouette.rs::extend_crease_chain` 在连接点法线反向（$\mathbf{n}_1\cdot\mathbf{n}_2 \le 0$）处立即断链，避免跨锥尖插值翻转法线触发自遮挡；同步修正 `examples/{plain,core}/stress/SignpostDemo.hs` 中 `yf = -0.305`、`fz1Arrow`（`y = -0.30`）与 `dimB2`（`y = -0.255`）的三维净空。单测见 `cone_marker_horizon_has_no_near_apex_gap`；MuPDF 1600 dpi 全箭头验收清零。 |
@@ -482,7 +482,7 @@ Core RPC v14 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
   - **轮廓与共边**。圆管、Chmutov 孔缘、锥底与原始网格的 6×6 子采样均值比较，边缘 RGB 平均绝对误差从 `16.248 / 33.796 / 9.003` 降到 `6.527 / 6.271 / 4.586`。三联图十档缩放的纯黑覆盖差异均为零，原色检查中三通道同时偏亮的最大值为 40.8125，低于 50。Halvorsen 十个弯折处最大通道差为 3，交叉处超限亮点为零。MuPDF、Poppler、Ghostscript 的 36 项接缝和 6 项遮挡检查通过。
   - **球面外翻**。132 页对照册第 129 页 `s35`（146 页册第 143 页） 对应发布版第 116 页。与 `1fb2e76` 比较，独立单页从 2,399,366 缩到 2,036,440 字节，裁剪框面积合计从 10,074,648 降到 4,506,831 平方点。透明组保持 28 个，着色流从 582 增到 848 个，每个仅执行一次。读到的顶点数据从 4,139,050 降到 3,102,640 字节。两档缩放分别检查蓝色、橙色和下方折叠区，最大局部偏亮为 7.5 个色阶。
 
-  [MuPDF](../scripts/audits/benchmark_pdf.c) 和 [PDFium](../smooth_Type4_outline/research/readers.py) 在同一台机器上对独立的 `s35` 交替测量五轮。每轮重新打开文件，先绘制 988 像素宽，再用同一页放大到 1,976 像素宽。下表为各项中位数，单位为毫秒。MuPDF 使用已建好的显示列表，PDFium 调用页面渲染接口。各自的绘制时间不含打开文档和阅读器界面调度。
+  [MuPDF](../scripts/audits/benchmark_pdf.c) 和 [PDFium](../scripts/audits/compare_type4_readers.py) 在同一台机器上对独立的 `s35` 交替测量五轮。每轮重新打开文件，先绘制 988 像素宽，再用同一页放大到 1,976 像素宽。下表为各项中位数，单位为毫秒。MuPDF 使用已建好的显示列表，PDFium 调用页面渲染接口。各自的绘制时间不含打开文档和阅读器界面调度。
 
   | 输入 | MuPDF 建显示列表 | MuPDF 988 px | MuPDF 1,976 px | PDFium 988 px | PDFium 1,976 px |
   | --- | ---: | ---: | ---: | ---: | ---: |
@@ -491,7 +491,7 @@ Core RPC v14 的 `meshRegion :: Region2 -> Draw Mesh3D` 与 `meshExtrude :: Extr
   | 按可见范围合批 | 39.35 | 175.78 | 358.95 | 151.36 | 291.86 |
 
   - **范围**。这张单页在 MuPDF 的两档绘制时间均短于发布版，建立显示列表仍较慢。PDFium 的两档绘制时间均短于 `1fb2e76`，仍长于发布版。测量不代表整册或其他平台的交互帧率。
-  - **复验**。运行 `python3 -B scripts/audits/check_type4.py` 读取正式单页，查看 `target/visibility-audit/type4/report.json` 和 `size-report.tsv`。带 `--book-baseline FILE` 复核发布版合册。运行 `python3 -B scripts/audits/check_stage_b.py` 复核三阅读器接缝和画序。[几何与着色回归](../smooth_Type4_outline/README.md#复验) 检查完整取色、窄缝及量化前后的覆盖。用 `cargo test --locked -p mathdraw-export --test visibility_red_green` 验证交叉遮挡和内存预算。
+  - **复验**。[实页、几何与三种阅读器的检查入口](PDF_TYPE4.md#如何复验)覆盖完整取色、窄缝、量化前后的覆盖及画序。用 `cargo test --locked -p mathdraw-export --test visibility_red_green` 验证交叉遮挡和内存预算。
 
 - **投影变换与矢量动画**。[第 123 页的动画](../lab/demos/BoxTransformAnimation.hs)使用相同视角序列、20 帧、10 fps、402 × 250 pt。原始投影与变换后的 MDVA 分别为 182,859 和 47,450 字节，含播放器的 HTML 分别为 261,793 和 107,040 字节。单次运行分别耗时 1.21 和 1.53 秒，客户端峰值常驻内存分别为 30,960 和 32,884 KiB，均不含守护进程内存。样片位于 `review/animations/sample/box-transform/`。见[投影变换六例](#投影变换六例)。
 - **马克杯变圆环的矢量动画**。比较 [Haskell](../examples/plain/haskell/mug_to_torus/MugToTorus.hs) 和 [Rust](../examples/rust/examples/mug_to_torus/main.rs) 的 20 帧、1 fps 短片。绘图区均为 960 × 720 pt。Haskell 四周各留 14 pt，保留玻璃前后面、双色网格、高光和两道阴影。参考线为 Rust 文件大小加允许的 80% 增量。短片单项另有 11 KiB 余量，脚本打印超过参考线的字节数。

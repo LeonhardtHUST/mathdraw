@@ -62,7 +62,7 @@ def check_cones(mu, pdf, tmp):
     # Losing one pixel of a dark rim barely changes a whole-panel average.
     # Exclude antialiased edge samples from the foreground/background test.
     crop = outline.CONE_CROP
-    old = outline.render(mu, outline.ACCEPTED / "stress.pdf", tmp / "cones-ref.png", crop).min(axis=2)
+    old = outline.render(mu, outline.ACCEPTED_CONES, tmp / "cones-ref.png", crop).min(axis=2)
     new = outline.render(mu, pdf, tmp / "cones.png", crop).min(axis=2)
     missing = int(((old < 90) & (new > 230)).sum())
     extra = int(((new < 90) & (old > 230)).sum())
@@ -355,7 +355,7 @@ def check_extruded_text(mu, pdf, tmp):
 
 def audit(mu, tmp):
     sizes = {HALVORSEN: 1329445, "blender_uv_sphere.pdf": 1607966}  # 3284da4
-    report = {name: check_pdf(tmp / name, sizes[name] if name in sizes else (outline.BEFORE / name).stat().st_size)
+    report = {name: check_pdf(tmp / name, sizes[name] if name in sizes else outline.before_pdf(name).stat().st_size)
               for name in PAGES}
     for stem, crop in outline.EDGE_CROPS.items():
         report[f"{stem}_edge"] = outline.edge_error(mu, tmp / f"{stem}.pdf", crop, tmp)
@@ -426,7 +426,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=out) as folder:
         tmp = Path(folder)
         mu = tmp / "render"
-        subprocess.run(["cc", "-std=c11", "-O2", outline.ROOT / "render.c", "-o", mu, "-lmupdf"], check=True)
+        subprocess.run(["cc", "-std=c11", "-O2", outline.CROP_RENDERER, "-o", mu, "-lmupdf"], check=True)
         for name, source in PAGES.items():
             shutil.copyfile(args.candidate / name if args.candidate else REVIEW / source, tmp / name)
         report = audit(mu, tmp)

@@ -154,6 +154,8 @@ python3 -B scripts/tests/test_release.py
 - `scripts/audits/`：专项导出审计与排查工具
   - `check_type4.py`：校验 Type 4 的外轮廓、共边、局部亮点和流调用，并输出 48 份压力 PDF 的体积对比。可用 `--book-baseline FILE` 核对合册页数和体积
   - `check_stage_b.py`：用 MuPDF、Poppler 和 Ghostscript 核对接缝和画序
+  - `render_pdf_crop.c`：以 MuPDF 按指定倍率和抗锯齿级别栅格化页面局部，供像素审计使用
+  - `type4_grouping_fixture.py` 与 `compare_type4_readers.py`：生成只改变裁剪分组的两份 PDF，跨阅读器比较像素差并记录 PDFium 重绘时间。[实验条件与复验命令](../docs/PDF_TYPE4.md#裁剪分组的控制实验)
   - `benchmark_svg.py` 统计同名 SVG 与 PDF 的实际字节、gzip 大小及路径数，核对本地引用。指定 `--repeat 3` 测量 librsvg 解析、首次绘制及 2 倍重绘，`--check-grid` 检查三种 Mandelbrot 网格的中心颜色。[复验说明](../docs/SVG.md)
   - `benchmark_pdf.c`：按页记录 MuPDF 的加载、显示列表构建和缩放绘制时间
   - `check_text_exports.py`：原生文字与 PDF 字体嵌入回读审计

@@ -76,7 +76,8 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
-    run(["cc", "-std=c11", "-O2", root / "smooth_Type4_outline/render.c", "-o", out_dir / "render", "-lmupdf"])
+    renderer = Path(__file__).with_name("render_pdf_crop.c")
+    run(["cc", "-std=c11", "-O2", renderer, "-o", out_dir / "render", "-lmupdf"])
     env["MATHDRAW_STAGE_B_OUT"] = str(out_dir)
     run(["cargo", "test", "-p", "mathdraw-export", "--test", "pdf_shading_b", "b0_b1_b2_dump_audit_pdfs_when_requested", "--locked"], env=env)
 
