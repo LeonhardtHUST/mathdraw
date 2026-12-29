@@ -232,23 +232,23 @@ Samples d ── 放置、连接 ───────────────�
 
 ## 7. 十三类图怎样组合
 
-按用户给出的文字编号。第 3 至第 5 张配图中的吸引子、场线和星团按图意交叉参考。示例均要求可复现的数据来源或固定种子。示意场与真实模拟输出在图注中区分。
+验收项目沿用原文字编号，配图按图意对应。原图 4、5、3 分别对应等离子体、星团 N 体和三维 Lorenz 流。配图取自最初讨论中的 13 张参考图，点击可查看原始尺寸。这些配图用于对照预期效果。验收示例需注明可复现的数据来源或固定种子，并在图注区分示意场与真实模拟。
 
-| 编号与验收图 | 上层的绘制意图 | Core 需要提供的运算与检查 |
-| --- | --- | --- |
-| 1 高程地形 | 高程映射到色标，保留山脊和海岸 | 已有高度网格、顶点色与等值线。规则场直接输入，免造粒子 |
-| 2 概率云与剖切壳 | 同一分布的随机点、阈值壳和径向曲线并列 | 批量放置、等值面、切分与折线。核对归一、节点与壳的孔 |
-| 3 等离子体 | 带电粒子按时间连线，磁场线按弧长描画 | 同一连接运算接两组样本，核对积分参数与速度色标 |
-| 4 星团 N 体 | 同一快照左侧质量密度，右侧选星体和历史轨迹 | 同一位置列复用。质量不因重叠丢失，轨迹不串 ID |
-| 5 三维 Lorenz 流 | 多条初值轨迹按时间或速度着色 | 分段索引、颜色与透明交叠。测长轨迹段数和重绘 |
-| 6 暗物质丝状点云 | 立方体剖窗中看点云，另画柱密度 | 稀疏范围查询、直接二维累积。测高密核心与孤立薄丝 |
-| 7 SPH 绕柱 | 由给定核重建速度，选种子绘流线 | 支撑邻域、加权分量、连接和障碍物消隐。检查边界和零分母 |
-| 8 螺旋混合器 | 叶片、筒壁、示踪点和有限尾迹 | 复用网格遮挡。完全藏在叶片后的点为零输出，露出的一角保留 |
-| 9 半透明圆柱 | 显示内外不同深度的轨迹 | 复用透明作用域。核对前壁、后壁、圆柱外和穿壁事件 |
-| 10 烟雾与云雾 | 先验收柱密度，再验收独立视口的发射吸收 | 稀疏累积、区间积分、自适应三角网。均匀体、细丝和空域分测 |
-| 11 二维涡旋 | 按间距布流线，叠加方向箭头 | 二维路径、模板放置和局部裁剪。检查停滞点及环绕方向 |
-| 12 星系 | 旋臂统计场与上层选定的明亮恒星叠放 | 复用同一批的权重和选集。明确亮星是否从统计场扣除，避免重复计光 |
-| 13 混沌与动力系统 | 同一轨迹上叠加当前点、历史尾迹和截面点 | 时间窗、行索引和断点。检查跨帧身份及相机运动时的闪烁 |
+| 编号与验收图 | 参考图 | 上层的绘制意图 | Core 需要提供的运算与检查 |
+| --- | --- | --- | --- |
+| 1 高程地形 | <a href="assets/particle-references/01-terrain-height.webp"><img src="assets/particle-references/01-terrain-height.webp" width="200" alt="按高程着色的地形"></a><br>原图 1 · 按高程着色的地形 | 高程映射到色标，保留山脊和海岸 | 已有高度网格、顶点色与等值线。规则场直接输入，免造粒子 |
+| 2 概率云与剖切壳 | <a href="assets/particle-references/02-probability-cloud-and-shells.webp"><img src="assets/particle-references/02-probability-cloud-and-shells.webp" width="200" alt="概率点云、剖切等值壳与径向概率曲线"></a><br>原图 2 · 概率点云、剖切等值壳与径向概率曲线 | 同一分布的随机点、阈值壳和径向曲线并列 | 批量放置、等值面、切分与折线。核对归一、节点与壳的孔 |
+| 3 等离子体 | <a href="assets/particle-references/03-plasma-field-and-tracks.webp"><img src="assets/particle-references/03-plasma-field-and-tracks.webp" width="200" alt="月面上方的电场、磁力线与测试粒子轨迹"></a><br>原图 4 · 月面上方的电场、磁力线与测试粒子轨迹 | 带电粒子按时间连线，磁场线按弧长描画 | 同一连接运算接两组样本，核对积分参数与速度色标 |
+| 4 星团 N 体 | <a href="assets/particle-references/04-star-cluster-tracks.webp"><img src="assets/particle-references/04-star-cluster-tracks.webp" width="200" alt="星团的密集点分布与轨道"></a><br>原图 5 · 星团的密集点分布与轨道 | 同一快照左侧质量密度，右侧选星体和历史轨迹 | 同一位置列复用。质量不因重叠丢失，轨迹不串 ID |
+| 5 三维 Lorenz 流 | <a href="assets/particle-references/05-lorenz-flow.webp"><img src="assets/particle-references/05-lorenz-flow.webp" width="200" alt="沿轨迹着色的 Lorenz 吸引子"></a><br>原图 3 · 沿轨迹着色的 Lorenz 吸引子 | 多条初值轨迹按时间或速度着色 | 分段索引、颜色与透明交叠。测长轨迹段数和重绘 |
+| 6 暗物质丝状点云 | <a href="assets/particle-references/06-dark-matter-filaments.webp"><img src="assets/particle-references/06-dark-matter-filaments.webp" width="200" alt="立方体内的丝状密度分布"></a><br>原图 6 · 立方体内的丝状密度分布 | 立方体剖窗中看点云，另画柱密度 | 稀疏范围查询、直接二维累积。测高密核心与孤立薄丝 |
+| 7 SPH 绕柱 | <a href="assets/particle-references/07-sph-cylinder-flow.webp"><img src="assets/particle-references/07-sph-cylinder-flow.webp" width="200" alt="绕过柱体的彩色流线"></a><br>原图 7 · 绕过柱体的彩色流线 | 由给定核重建速度，选种子绘流线 | 支撑邻域、加权分量、连接和障碍物消隐。检查边界和零分母 |
+| 8 螺旋混合器 | <a href="assets/particle-references/08-helical-mixer-tracers.webp"><img src="assets/particle-references/08-helical-mixer-tracers.webp" width="200" alt="螺旋混合器管道内的示踪点与尾迹"></a><br>原图 8 · 螺旋混合器管道内的示踪点与尾迹 | 叶片、筒壁、示踪点和有限尾迹 | 复用网格遮挡。完全藏在叶片后的点为零输出，露出的一角保留 |
+| 9 半透明圆柱 | <a href="assets/particle-references/09-transparent-cylinder-paths.webp"><img src="assets/particle-references/09-transparent-cylinder-paths.webp" width="200" alt="半透明圆柱内的彩色轨迹"></a><br>原图 9 · 半透明圆柱内的彩色轨迹 | 显示内外不同深度的轨迹 | 复用透明作用域。核对前壁、后壁、圆柱外和穿壁事件 |
+| 10 烟雾与云雾 | <a href="assets/particle-references/10-smoke-and-clouds.webp"><img src="assets/particle-references/10-smoke-and-clouds.webp" width="200" alt="发亮的烟雾细丝与云团"></a><br>原图 10 · 发亮的烟雾细丝与云团 | 先验收柱密度，再验收独立视口的发射吸收 | 稀疏累积、区间积分、自适应三角网。均匀体、细丝和空域分测 |
+| 11 二维涡旋 | <a href="assets/particle-references/11-vortices-and-flow.webp"><img src="assets/particle-references/11-vortices-and-flow.webp" width="200" alt="带方向箭头的二维涡旋与流线"></a><br>原图 11 · 带方向箭头的二维涡旋与流线 | 按间距布流线，叠加方向箭头 | 二维路径、模板放置和局部裁剪。检查停滞点及环绕方向 |
+| 12 星系 | <a href="assets/particle-references/12-spiral-galaxy.webp"><img src="assets/particle-references/12-spiral-galaxy.webp" width="200" alt="星系的明亮核心和螺旋臂"></a><br>原图 12 · 星系的明亮核心和螺旋臂 | 旋臂统计场与上层选定的明亮恒星叠放 | 复用同一批的权重和选集。明确亮星是否从统计场扣除，避免重复计光 |
+| 13 混沌与动力系统 | <a href="assets/particle-references/13-chaotic-trajectories.webp"><img src="assets/particle-references/13-chaotic-trajectories.webp" width="200" alt="混沌轨迹及叠加的采样点"></a><br>原图 13 · 混沌轨迹及叠加的采样点 | 同一轨迹上叠加当前点、历史尾迹和截面点 | 时间窗、行索引和断点。检查跨帧身份及相机运动时的闪烁 |
 
 ## 8. 实施顺序和验收
 
