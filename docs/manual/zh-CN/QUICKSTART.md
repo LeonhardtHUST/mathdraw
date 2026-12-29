@@ -30,7 +30,7 @@ mathdraw daemon
 
 ### 第 3 步：在终端 2 初始化并编译运行你的绘图项目
 
-使用安装目录附带的模板快速建工程（以 `0.2.0` 版本为例）：
+请用尚不存在的 `my-drawing` 目录。下例采用 v0.2.0 和默认用户安装前缀。自定义安装时请调整 `share`。离线构建要求本地已有 GHC、Cabal 及 `network` 等 Haskell 依赖。
 
 ```bash
 share="$HOME/.local/share/mathdraw/0.2.0"
@@ -66,7 +66,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 运行后，当前目录会出现 `sphere.pdf`、`sphere.svg` 和 `sphere.glb`。`meshSphere` 在绘图会话内创建网格，`meshNode` 把它放进 `Scene3D`，`renderScene` 返回用于二维导出的 `Box2D`，`shipoutGlb` 直接接收三维场景。
 
-在浏览器中打开 SVG 就能查看矢量图。若曲面采用顶点着色，SVG 在每片内使用顶点平均色，PDF 则在片内平滑插值。[文件体积和显示效果](../../dev/SVG.md)
+可直接在浏览器打开 SVG。使用 Gouraud 着色时，SVG 对每个源三角形取顶点均色，PDF 在三角形内插值。参见[文件体积和显示效果](../../dev/SVG.md)。
 
 `runMathDrawDefault` 来自 `MathDraw.Plain`。它读取 `MATHDRAW_SOCKET`，未设置时连接 `/tmp/mathdraw-daemon.sock`。Core 的对应入口 `runMathDraw` 接受显式套接字路径。`main` 将 `Draw` 动作交给会话运行，遇到 `Left` 时打印错误并以非零状态退出。
 
@@ -74,11 +74,11 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 ## 2. 先学会查文档：该看哪份、怎么看
 
-MathDraw 提供四个按**使用难度依次递减**划分的 Haskell 前端层级（并非强制代码依赖链，可按需直接切入任意层级）：
+按任务选择 Haskell 接口。模板依赖的 `mathdraw` 包提供 Core 和 Plain。[Lab 模块](../../../lab/API_REFERENCE.md)属于独立的 `mathdraw-lab` 包。
 
 | 层级 | 前端 | 定位 |
 | --- | --- | --- |
-| 1 | `MathDraw.Core`（Core Primitive） | 底层不可约原语，零默认值，最大控制权 |
+| 1 | `MathDraw.Core` | 原语、记录与显式导出策略，包括 `defaultSvgSpec` |
 | 2 | `MathDraw.Plain` | 函数式组合（`\|>`、`default*`、`with*`）与通用二维/三维绘图 |
 | 3 | `MathDraw.Lab`（`Figure` + Libraries） | 多面板排版、出版主题、欧氏/双曲几何、声明式约束求解与吴方法证明、手绘排线 |
 | 4 | `MathDraw.Lab.Picture`（`Picture` + Libraries） | TikZ 风格、类型安全的声明式绘图 EDSL（`picture3d`、`picture2d`、`canvas2d`）；用户代码无需任何 `LANGUAGE` pragma（语言扩展仅限库内部） |
@@ -87,12 +87,12 @@ MathDraw 提供四个按**使用难度依次递减**划分的 Haskell 前端层�
 
 | 你的目标 | 打开哪份文档 |
 | --- | --- |
-| 第一次上手、照着例子跑通第一张 2D / 3D 图 | 本手册 `docs/QUICKSTART.zh-CN.md` |
-| 查找日常绘图函数、默认配置（`default*`）、管道修改器（`with*`）、向量/矩阵工具 | [`docs/PLAIN.md`](PLAIN.md) |
-| 查找教材/论文示意图常见写法与避坑技巧（正交相机、标注居中、斜平面绕序等） | [`docs/COOKBOOK.md`](COOKBOOK.md) |
-| 查询所有底层原语、记录类型的**完整字段列表**与枚举的**全部构造子** | [`docs/PRIMITIVES.md`](PRIMITIVES.md) |
-| 使用 Giac 符号计算（CAS）或排查协议问题 | [`docs/CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
-| 了解 Rust 内核、消隐（HLR）与导出器架构 | [`docs/ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
+| 第一次上手、照着例子跑通第一张 2D / 3D 图 | 本手册 `QUICKSTART.md` |
+| 查找日常绘图函数、默认配置（`default*`）、管道修改器（`with*`）、向量/矩阵工具 | [`PLAIN.md`](PLAIN.md) |
+| 查找教材/论文示意图常见写法与避坑技巧（正交相机、标注居中、斜平面绕序等） | [`COOKBOOK.md`](COOKBOOK.md) |
+| 查询所有底层原语、记录类型的**完整字段列表**与枚举的**全部构造子** | [`PRIMITIVES.md`](PRIMITIVES.md) |
+| 使用 Giac 符号计算（CAS）或排查协议问题 | [`CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
+| 了解 Rust 内核、消隐（HLR）与导出器架构 | [`ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
 [Plain/Core 符号速查](../../dev/SYMBOLS.md)列出本教程常用助手的签名与导入位置。
 
@@ -125,7 +125,7 @@ let mat = defaultMaterial
       |> withShading Gouraud
 ```
 
-另外，看到 `Maybe a` 类型的参数时，只有两种填法：`Nothing`（不启用/留空）或 `Just 值`（启用并传入具体值）。
+`Maybe a` 可填 `Just 值` 或 `Nothing`。后者的含义取决于字段。例如 `viewTuning = Nothing` 使用守护进程的默认调优参数，`matMeshEdge = Nothing` 则省略网格边描边。
 
 ### 2.2 怎么知道一个参数有哪些可用选项（构造子与记录字段）
 
@@ -177,11 +177,11 @@ drawPlot = do
       axisGray = rgb 0.82 0.82 0.82
       axis = Path2DItem [MoveTo (16, 24), LineTo (160, 24)]
                Nothing FillNonZero (Just (strokeSolid axisGray 1.0))
-      line = Path2DItem [MoveTo (16, 24), LineTo (145, 76)]
+      line = Path2DItem [MoveTo (16, 24), LineTo (146, 76)]
                Nothing FillNonZero (Just (strokeSolid (withAlpha 0.50 blue) 2.0))
       baseLayer = overlayFromPaths [axis]
 
-  label <- assetText (defaultTextSpec { textSizePt = 10 }) black "y = x"
+  label <- assetText (defaultTextSpec { textSizePt = 10 }) black "y = 0.4x"
   let (wPt, hPt) = assetSizePt label
       stamp = StampedAsset2D 115 82 wPt hPt label Nothing
       topLayer = overlayFromNodes [OverlayPath line, OverlayStamp stamp]
@@ -205,7 +205,7 @@ main = do
 - `StampedAsset2D x y width height asset color` 依次接收左下角坐标、显示宽高、资产和颜色覆盖。坐标与尺寸都用 PostScript 点（bp）。`Nothing` 保留原颜色，`Just col` 指定覆盖色。例子直接用 `assetSizePt` 保留文字的自然尺寸。
 - `Overlay2DLayer clip clipRule opacity nodes` 按节点顺序绘制路径、贴印和子组。Plain 的 `overlayFromNodes` 默认无裁剪、非零绕数、整层不透明度 1。`overlayFromPaths` 只接收路径项。`Path2DItem cmds fill fillRule stroke` 的填充规则与图层裁剪规则独立。
 - `Overlay2DLayer` 自身没有 `Monoid` 实例。`overlayNode` 把每层包装成 `Scene3D`，再用 `mconcat` 按给定顺序合成，保留各层裁剪。这里的矢量底层先画，文字和蓝线所在上层后画。
-- `defaultView` 提供默认视图。两层记录更新分别设置 `viewTuning` 和 `tunPanelBorderWidthPt`，后者为 `0.0` 时隐藏边框。`renderScene` 返回布局盒，接下来可送给两个输出函数。
+- `defaultView` 提供默认视图。在 `viewTuning` 中设置 `tunPanelBorderWidthPt = 0` 可隐藏面板边框。以 `(16, 24)` 为图中坐标原点，蓝线向右 130 bp、向上 52 bp。180 × 108 bp 的视口加上四边各 14 bp 的页边距，输出页面为 208 × 136 bp。
 - `main` 先创建相对于当前目录的 `review/`，再调用 `runMathDrawDefault`。`True` 允许目录已经存在，也允许按需创建父目录。
 
 #### 给第一张图加上一个尖角三角形
@@ -257,7 +257,7 @@ toPt :: Pt2 -> Pt2
 toPt (x, y) = ((x + 8.0) * scalePt, (y + 8.0) * scalePt)
 ```
 
-这个视口边长为 360 个 PostScript 点（360 bp），即 5 in。TeX 的单位为 1 in = 72.27 pt。在 LaTeX 中按原尺寸对齐这个视口时，用 `360bp` 或 `5in`。导出的整页还包含排版边距。
+视口边长为 360 bp，即 5 in。TeX 中 1 in 等于 72.27 pt。按自然尺寸对齐视口时使用 `360bp` 或 `5in`。含页边距的输出页面为 388 × 388 bp。
 
 有了 `toPt` 之后，所有数学坐标都可以先用自然数学值计算，再在生成 `PathCmd` 时统一转为画布坐标：
 
@@ -282,7 +282,7 @@ fillPolygon col pts = Path2DItem (polygonCmds pts) (Just col) FillNonZero Nothin
 点标记可以通过极小半径的正多边形或矩形填充来绘制，支持任意颜色、透明度（`withAlpha`）与尺寸：
 
 ```haskell
--- 圆点标记（半径单位 pt）
+-- Filled circle marker with radius in pt
 dotMarker :: Color -> Double -> Pt2 -> Path2DItem
 dotMarker col radPt (mx, my) =
   let rMath = radPt / scalePt
@@ -292,7 +292,7 @@ dotMarker col radPt (mx, my) =
             | i <- [0 .. n - 1] ]
   in fillPolygon col pts
 
--- 半透明方块标记（半边长单位 pt）
+-- Translucent square marker with half-size in pt
 squareMarker :: Color -> Double -> Pt2 -> Path2DItem
 squareMarker col halfPt (mx, my) =
   let h = halfPt / scalePt
@@ -301,7 +301,7 @@ squareMarker col halfPt (mx, my) =
 
 文字标注使用随运行时分发的默认字体。使用 `assetText` 生成 `Asset2D`，再通过 `StampedAsset2D` 贴到指定的画布坐标上：
 
-在 `buildDemo` 里先用 `let` 定义配色，再用 `<-` 取得绘图会话生成的文字资产。
+在 `buildDemo` 中用 `let` 定义配色，用 `<-` 取得文字资产。字符串中的 `cm` 和 `em` 只是标签文字。实际锚点采用绘图坐标 `pA1 = (-4, 1.65)` 与 `pA2 = (-4, 4)`。
 
 ```haskell
   let redCol  = rgb 0.92 0.10 0.10
@@ -319,10 +319,10 @@ squareMarker col halfPt (mx, my) =
 
 1. **直线**：直接给出两点坐标，如橙色直线 $y = 2x + 1$（$x \in [-3, 3]$）与青色直线 $y = -0.9x + 7$（$x \in [-1, 7.6]$）。
 2. **显式函数与奇点处理**：
-   - 绿色指数曲线 $y = x e^{-x}$ 在 $[-1.5, 7.5]$ 上均匀采样 320 点。
-   - 黑色高频振荡曲线 $y = 3\sin(1/x)$ 在 $x = 0$ 处有奇点，因此拆成 $[-7, -0.018]$ 与 $[0.018, 7.8]$ 两段各采样 750 点（总计 1500 点），避免在原点处错误连线。
-3. **参数曲线**：红色椭圆 $(7\sin t, 4\cos t)$ 在 $t \in [0, 2\pi]$ 上采样 240 点闭合。
-4. **纯 Haskell 数值求交**：写一个 6 行二分法 `bisectRoot`，即可数值求出 $p_1 \sim p_4$ 以及橙色直线与椭圆的两个交点，无需手工硬编码坐标：
+   - 绿色指数曲线 $y = x e^{-x}$ 在 $[-1.5, 7.5]$ 上均匀划分 320 段，含端点共 321 个采样点。
+   - 黑色曲线 $y = 3\sin(1/x)$ 分为 $[-7, -0.018]$ 和 $[0.018, 7.8]$ 两支，每支 750 段（751 点）。分开绘制可避免跨零连线。均匀采样仍可能漏掉缺口附近的振荡。
+3. 红色椭圆 $(7\sin t, 4\cos t)$ 在 $[0, 2\pi]$ 上划分为 240 段，首尾采样点重合。
+4. 对每个交点，先选择残差函数连续且两端异号的区间，再用 `bisectRoot` 二分 50 次。青色直线分别与橙色直线交于 $p_1$、与椭圆交于 $p_2,p_3$、与振荡曲线交于 $p_4$。另外两个区间定位橙色直线与椭圆的两个交点。
 
 ```haskell
 bisectRoot :: (Double -> Double) -> Double -> Double -> Double
@@ -344,7 +344,7 @@ bisectRoot f = go (50 :: Int)
 
 `buildDemo :: Draw ()` 从纯 Haskell 的几何数据出发，调用 `assetText` 生成标签。`stampLeftOf` 让标签贴在锚点左侧，`stampAbove` 在锚点上方居中，`stampBelowRight` 贴在右下方。三者都用 `toPt` 映射锚点，再由 `assetSizePt` 的宽高比和指定高度计算占用宽度。
 
-这是 `buildDemo` 的最后一段。`baseLayer` 先画网格和坐标轴，两个带裁剪的剖面层随后绘制，`topLayer` 最后画曲线、标记和文字。
+下面用 Plain 的辅助函数写出模板中 `buildDemo` 结尾的等价图层。`baseLayer` 先画网格和坐标轴，两个带裁剪的剖面层随后绘制，`topLayer` 最后画曲线、标记和文字。
 
 ```haskell
   let labelStamps =
@@ -377,7 +377,7 @@ bisectRoot f = go (50 :: Int)
   shipoutSvg "review/quickstart_2d_demo.svg" defaultSvgSpec panel
 ```
 
-这是同一文件的模块头和入口，中间是几何 helper 与 `buildDemo`。`main` 供 Cabal 可执行程序使用，导出的 `renderPreview` 也可作为 `ghcid --test=renderPreview` 的热重载入口。
+下面是模块头和入口。几何辅助函数与 `buildDemo` 放在两者之间，完整内容见模板。Cabal 调用 `main`。交互预览时，运行 `cabal repl exe:quickstart-2d-demo` 后调用 `renderPreview`。
 
 ```haskell
 module Main (main, renderPreview) where
@@ -408,7 +408,7 @@ main = renderPreview
 
 ## 4. 第二部分：三维图形（面 → 体：Chmutov 代数曲面）
 
-进入三维后，我们直接复刻经典的 **$d = 4, 6, 8$ 三联 Chmutov 代数曲面**，展示如何把隐式曲面离散为光滑法线网格，再组装成带高洛德着色、高光与彩虹高度映射的出版级三维实体图。
+`ChmutovSurfaceDemo.hs` 的三幅图分别取 $d = 4, 6, 8$。我们采样隐式曲面，计算解析法向，按高度配色并采用 Gouraud 着色。
 
 运行模板中的 `ChmutovSurfaceDemo.hs`，输出 `review/chmutov_surface_demo.pdf` 和 `review/chmutov_surface_demo.svg`。模板的目标已经声明 `directory` 和 `filepath`。`Control.Exception` 与 `System.Exit` 来自 `base`。
 
@@ -418,11 +418,11 @@ cabal run --offline exe:chmutov-surface-demo
 
 ![Chmutov 代数曲面三联图](../../assets/quickstart_3d.png)
 
-### 4.1 数学背景：什么是 Chmutov 曲面？
+### 4.1 样例采用的曲面方程
 
-根据 [Wolfram MathWorld: Chmutov Surface](https://mathworld.wolfram.com/ChmutovSurface.html)，**$d$ 次 Chmutov 曲面**由第一类切比雪夫多项式（Chebyshev polynomial of the first kind）$T_d$ 定义为隐式方程：
+样例使用 Banchoff 受 Chmutov 启发构造的偶数次光滑曲面族，见 [MathWorld 式（8）](https://mathworld.wolfram.com/ChmutovSurface.html)。该页式（1）给出 Chmutov 原本研究奇点的构造。记第一类切比雪夫多项式为 $T_d$，样例绘制以下零水平集。
 
-$$T_d(x) + T_d(y) + T_d(z) = 0$$
+$$f_d(x,y,z) = T_d(x) + T_d(y) + T_d(z) = 0$$
 
 其中 $T_d(t)$ 满足简洁的三项递推关系，其导数 $T_d'(t)$ 也有解析递推式：
 
@@ -430,24 +430,29 @@ $$T_0(t) = 1,\quad T_1(t) = t,\quad T_{n+1}(t) = 2t\,T_n(t) - T_{n-1}(t)$$
 
 $$T_0'(t) = 0,\quad T_1'(t) = 1,\quad T_{n+1}'(t) = 2T_n(t) + 2t\,T_n'(t) - T_{n-1}'(t)$$
 
-1992 年，S. V. Chmutov 构造这类曲面用于在给定次数 $d$ 下产生尽可能多的实普通二重点（nodes）。对于偶数次 $d = 4, 6, 8$：
-- **有界闭合性**：当 $|t| > 1$ 时 $T_d(t) \to +\infty$，而在 $[-1, 1]$ 上 $T_d(t) \in [-1, 1]$。因此 $T_d(x)+T_d(y)+T_d(z) \le 0$ 严格封闭在一个类立方体区域 $[-x_{\max}, x_{\max}]^3$ 内，边界上界为 $x_{\max} = \cosh(\operatorname{arccosh}(2)/d)$：
-  - **$d = 4$**：$T_4(x) = 8x^4 - 8x^2 + 1$，$x_{\max} \approx 1.055$，每个面中央有 $1$ 个通孔，每条棱有 $2$ 个波峰；
-  - **$d = 6$**：$T_6(x) = 32x^6 - 48x^4 + 18x^2 - 1$，$x_{\max} \approx 1.024$，每个面有 $2 \times 2 = 4$ 个孔（顶面中央为实心凸起），每条棱有 $3$ 个波峰；
-  - **$d = 8$**：$T_8(x) = 128x^8 - 256x^6 + 160x^4 - 32x^2 + 1$，$x_{\max} \approx 1.014$，每个面有 $3 \times 3 = 9$ 个孔（顶面中央为孔洞），每条棱有 $4$ 个波峰。
-- **解析外法线**：因为外部满足 $f_d > 0$、内部满足 $f_d < 0$，曲面上任意一点的外法线就是精确的归一化梯度：
-  $$\mathbf{n}(x,y,z) = \frac{\nabla f_d}{\|\nabla f_d\|} = \frac{(T_d'(x),\, T_d'(y),\, T_d'(z))}{\sqrt{T_d'(x)^2 + T_d'(y)^2 + T_d'(z)^2}}$$
+偶数次多项式在实轴上满足 $T_d(t)\geq -1$。当 $f_d\leq0$ 时，每项至多为 2。在 $[-1,1]$ 以外，$T_d(t)=\cosh(d\,\operatorname{arcosh}|t|)$，所以每个坐标都满足
+
+$$|t| \leq x_{\max} = \cosh(\operatorname{arcosh}(2)/d).$$
+
+| $d$ | $T_d(t)$ | $x_{\max}$ 近似值 | 采样范围半宽 $b$ |
+| --- | --- | --- | --- |
+| 4 | $8t^4-8t^2+1$ | 1.055 | 1.16 |
+| 6 | $32t^6-48t^4+18t^2-1$ | 1.024 | 1.10 |
+| 8 | $128t^8-256t^6+160t^4-32t^2+1$ | 1.014 | 1.07 |
+
+$T_d$ 在驻点处的值只能是 $+1$ 或 $-1$，三个这样的值之和不可能为零。因此曲面上的 $\nabla f_d$ 处处非零。取 $f_d\leq0$ 为实体，外单位法向量为
+
+$$\mathbf{n}(x,y,z) = \frac{\nabla f_d}{\|\nabla f_d\|} = \frac{(T_d'(x),\,T_d'(y),\,T_d'(z))}{\sqrt{T_d'(x)^2 + T_d'(y)^2 + T_d'(z)^2}}.$$
 
 ### 4.2 「面」：从隐式方程到光滑法线与彩虹着色
 
 在 `ChmutovSurfaceDemo.hs` 中，我们分三步把隐式曲面变成高质量三角网格：
 
-1. **Surface Nets 等值面提取 + Newton 投影**：
-   在 $[-b, b]^3$ 均匀三维网格上找出跨零点的体素单元，取边交点均值后做 5 步限幅牛顿迭代：
+1. Surface Nets 在 $[-b,b]^3$ 网格中找出符号变化的单元，取边交点的均值。样例最多执行五步牛顿迭代，每步将结果限制在略微放宽的单元范围内。限幅前的更新式为
    $$\mathbf{p} \leftarrow \mathbf{p} - \frac{f_d(\mathbf{p})}{\|\nabla f_d(\mathbf{p})\|^2}\nabla f_d(\mathbf{p})$$
-   让网格顶点更接近零水平集 $f_d(\mathbf{p}) = 0$，并赋予归一化的解析梯度法线 $\mathbf{n}(\mathbf{p})$。
+   残差或梯度模平方足够小时提前结束迭代，再用所得顶点计算单位法向量。
 2. **统一外法向绕序**：对每个跨零网格边生成的四边形按短对角线剖分为两个三角形，并检查 $(p_b - p_a) \times (p_c - p_a)$ 与顶点法线之和的点积符号，确保所有面片绕序一致朝外。
-3. **按高度 $z$ 连续彩虹着色**：将顶点高度归一化到 $[0, 1]$，通过 7 段线性插值（紫 → 宝蓝 → 青 → 薄荷绿 → 暖黄 → 珊瑚橙 → 正红）生成逐顶点 RGB 颜色列表。
+3. 将顶点高度 $z$ 归一化到 $[0,1]$。在紫、蓝、青、薄荷绿、暖黄、珊瑚橙和红这七个色标之间做六段线性插值。
 
 ### 4.3 「体」：导入实体、材质光照与三联排版
 
@@ -458,11 +463,11 @@ $$T_0'(t) = 0,\quad T_1'(t) = 1,\quad T_{n+1}'(t) = 2T_n(t) + 2t\,T_n'(t) - T_{n
 ```haskell
 renderChmutovPanel :: Pt3 -> FilePath -> [(Double, Double, Double)] -> Draw Box2D
 renderChmutovPanel camPos objPath faceColors = do
-  -- 1. 导入外部网格（保留解析平滑法线 vn，并自动归一化到单位尺寸）
+  -- 1. Preserve OBJ normals and scale the longest bounding-box edge to 2
   rawMesh     <- meshImport defaultMeshImport objPath
-  -- 2. 绑定逐顶点彩虹颜色
+  -- 2. Attach per-vertex rainbow RGB colors
   coloredMesh <- meshSetVertexColors faceColors rawMesh
-  -- 3. 配置材质：白底 + 0.26 高光 + 32 光泽度 + Gouraud 平滑着色
+  -- 3. Set the base color, specular strength, shininess and shading
   let mat = defaultMaterial
         |> withBaseColor white
         |> withSpecular 0.26
@@ -470,12 +475,12 @@ renderChmutovPanel camPos objPath faceColors = do
         |> (\m -> m { matShininess = 32.0 })
       vp = Viewport 180.0 165.0
       noBorder = defaultTuning { tunPanelBorderWidthPt = 0.0 }
-      -- 4. 配置对称 3/4 视角相机、柔和前上方光照与无边框微调
+      -- 4. Symmetric 3/4 camera, bright front-top lighting, borderless panel
       viewSpec = (defaultView
         |> withCamera (CameraSpec camPos (0.0, 0.0, 0.0) 24.0 Nothing Nothing Nothing)
         |> withLighting (LightingSpec (2.2, 2.0, 2.2) 0.58 0.44))
         { viewTuning = Just noBorder }
-  -- 5. 渲染为二维盒子（noSilhouette 取消外轮廓黑边，呈现纯光泽曲面）
+  -- 5. Render to Box2D (noSilhouette omits dark outlines for a pure glossy look)
   renderScene viewSpec vp (meshNode coloredMesh mat noSilhouette)
 ```
 
@@ -521,9 +526,9 @@ main = renderPreview
 
 ## 5. 下一步探索
 
-- 想用内置参数曲面（`meshParamSurface`）、旋转体（`meshRevolve`）、扫掠（`meshSweep`）或布尔运算（`meshBool`）直接构造几何体？翻阅 [`docs/PLAIN.md`](PLAIN.md)。
-- 想在三维曲面表面贴 LaTeX 公式（`wrapOnto`）、画虚实消隐空间曲线（`silBoth`）或绘制带正交投影的教材插图？翻阅 [`docs/COOKBOOK.md`](COOKBOOK.md)。
-- 想查阅任意记录字段与构造子的完整定义？直接搜索 [`docs/PRIMITIVES.md`](PRIMITIVES.md)。
+- 构造参数曲面（`meshParamSurface`）、旋转体（`meshRevolve`）、扫掠体（`meshSweep`），做布尔运算（`meshBool`）或贴图（`wrapOnto`），参见[原语手册](PRIMITIVES.md)。
+- 采样辅助函数、网格轮廓的 `silBoth` 与空间曲线的隐藏笔配置，参见 [Plain 手册](PLAIN.md)。
+- 正交投影示意图、尺寸线和标注，参见[实战指南](COOKBOOK.md)。
 
 ### 文字和出版
 

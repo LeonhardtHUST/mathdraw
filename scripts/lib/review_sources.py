@@ -143,8 +143,6 @@ def run_generators(args, groups: set) -> None:
 
     if "animation" in groups:
         flags = ["--profile", args.animations]
-        if built_rust:
-            flags.append("--skip-rust-build")
         run("scripts/render_animations.py", *flags)
 
     if "stress" in groups:

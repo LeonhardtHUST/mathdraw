@@ -6,7 +6,7 @@ Practical patterns for drawing mathematical schematics, textbook figures, and an
 
 ## 1. Schematic & Textbook Diagrams (Orthographic Layout Camera)
 
-For publication schematics where parallel lines and proportions must stay distortion-free, switch `defaultCamera` to orthographic projection with `withOrtho`:
+Orthographic projection preserves parallel lines and removes scaling with depth. Tilted lengths can still appear shorter. Here `withOrtho 4.2` sets the viewport half-height to 4.2 world units.
 
 ```haskell
 let cam = defaultCamera
@@ -18,17 +18,17 @@ let cam = defaultCamera
 
 - `CameraSpec` is right-handed (`+Z` up by default, falling back to `+Y` if the view direction is nearly collinear with `Z`).
 - To draw a 3D scene illustrating *another* camera (such as a perspective projection diagram), keep the **layout camera** orthographic while computing ray-plane intersections analytically in Haskell using `vAdd`, `vSub`, `vDot`, and `vScale`.
-- When you need exact screen coordinates of a 3D anchor (for 2D callouts or `Overlay2DLayer` badges), call `projectPoint cam viewport pt3`.
+- `projectPoint cam viewport pt3` returns `Draw (Maybe Pt2)`. Handle `Nothing` for a point outside the depth range. A successful projection can lie beyond the sides of the viewport and says nothing about occlusion.
 
 ## 2. Labels & Alignment (`Label3D` + LaTeX `graphicx`)
 
-`Label3D` places the **bottom-left corner `(0, 0)`** of an `Asset2D` at `project(labelAnchor) + labelOffsetPt` (PostScript `pt`, `+X` right, `+Y` up). To center a label on its 3D anchor:
+`Label3D` places the bottom-left of the asset at `project(labelAnchor) + labelOffsetPt`, in PostScript points (bp), with +X right and +Y up. For an asset with positive width and height, the helper below centers it at the projected anchor plus `(dx, dy)`.
 
 ```haskell
 labelCentered :: Pt3 -> Pt2 -> Double -> Color -> Asset2D -> Scene3D
 labelCentered anchor (dx, dy) heightPt col asset =
   let (aw, ah) = assetSizePt asset
-      w = heightPt * aw / max 1.0e-6 ah
+      w = heightPt * aw / ah
   in labelNode (Label3D anchor (dx - 0.5 * w, dy - 0.5 * heightPt) asset w heightPt (Just col))
 ```
 
@@ -41,11 +41,14 @@ labelCentered anchor (dx, dy) heightPt col asset =
 
 - `CurveMarker.markerPos` is a **normalized arc-length fraction** clamped to `[0.0, 1.0]`.
 - `ArrowMarker` expects its 2D `Asset2D` to point along **`+X`** in math Y-up coordinates (e.g., `assetPath` with tip at `(1, 0)` and tail at `(0, ±0.4)`).
-- `ConeMarker3D` places a true 3D cone whose base center sits on the curve, pointing along the 3D tangent (and automatically reversing & trimming the shaft at `markerPos = 0.0`).
+- `ConeMarker3D radius len color align` uses world units. The base lies one requested length back along the polyline, bounded by its start. At `markerPos = 0` the direction reverses. Endpoint cones trim the shaft. `ConeAlignChord` pins the tip to the sampled point, so the cone can be shorter on bends. `ConeAlignBaseTangent` follows the tangent at the base and keeps the requested length, so the tip can leave the curve.
 - For bidirectional dimension arrows, use `doubleArrowCurve`:
 
 ```haskell
-let dimLine = doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
+dimensionLine :: Pt3 -> Pt3 -> Scene3D
+dimensionLine pA pB =
+  let arrowMk = ConeMarker3D 0.04 0.14 ink ConeAlignChord
+  in doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
 ```
 
 ### Acute triangles and dimension lines
@@ -63,7 +66,7 @@ geometryPen = (strokeSolid black 1.35)
 
 ## 4. Oblique Planes & Polyhedron Winding
 
-- **Arbitrary tilted planes**: pass any point on the plane and its normal vector to `planeFromPointNormal p n` (no manual 4-tuple needed). To build a visible planar rectangle in 3D, use `meshPolyhedron` or `sampleSurfaceNum` spanning two orthonormal basis vectors `u, v` orthogonal to `n`.
+- For an oblique plane use `planeFromPointNormal p n` with `vNorm n > 1e-12`. To draw a finite patch, span a rectangle with two orthonormal vectors perpendicular to `n` and pass its corners to `meshPolyhedron` or sample it with `sampleSurfaceNum`.
 - **CCW outward winding**: `meshPolyhedron vertices faces` uses 0-based indices and expects counter-clockwise (CCW) outward winding. If a face looks missing or wrongly shaded, temporarily set `withBackColor (Just (rgb 0.90 0.25 0.25))` on `MaterialSpec` to spot inverted faces immediately.
 
 ## 5. Auto-Framing Scenes & Animations (`fitView` / `fitViewFrames`)
@@ -84,18 +87,32 @@ The dodecahedron stress example bundles 70 vector frames into one SVG, plays the
 
 When assembling a single SMIL file, preserve each frame’s `viewBox` and path coordinates. Prefix IDs and references with the same frame identifier. See the [assembler](../../../scripts/lib/showcase_svg.py) and [page and animation results](../../dev/SVG.md#frames-and-animations).
 
-## 6. 2D Scalar Field Region, Glyph Punch-Out, Masked Heatmap & 3D Extrusion
+## 6. Scalar Field, Centered Glyph Cutout and Extrusion
+
+The field selects an annulus and a central disk. `regionFromAsset` scales the glyph to a height in world units with its lower-left corner at the origin. Translate every ring, including holes, before subtraction. The extrusion uses a separate height along Z.
 
 ```haskell
-let spec = Field2Spec 160 160 (-2.2, -2.2) (2.2, 2.2)
-regField <- regionFromScalarFn spec 0.0 (\x y -> min (abs (sqrt (x*x + y*y) - 1.35) - 0.42) (sqrt (x*x + y*y) - 0.45))
-glyph    <- assetText (defaultTextSpec { textSizePt = 32.0 }) black "M"
-regGlyph <- regionFromAsset 0.55 glyph
-regFinal <- regionBool RegionDifference regField regGlyph
-comps    <- regionComponents regFinal
--- 2D masked heatmap via clipByRegion + outline via paintRegion, and 3D solid via meshExtrude:
-solid    <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) regFinal
+fieldStencil :: Draw ([ProfileRegion], Mesh3D)
+fieldStencil = do
+  let spec = Field2Spec 160 160 (-2.2, -2.2) (2.2, 2.2)
+      field x y =
+        let r = sqrt (x*x + y*y)
+        in min (abs (r - 1.35) - 0.42) (r - 0.52)
+  regField <- regionFromScalarFn spec 0 field
+  glyph <- assetText (defaultTextSpec { textSizePt = 32 }) black "M"
+  let h = 0.48
+      (aw, ah) = assetSizePt glyph
+      center (x, y) = (x - h * aw / (2 * ah), y - h / 2)
+      rings c = profileOuter c : profileHoles c
+  parts <- regionFromAsset h glyph >>= regionComponents
+  cutout <- regionFromRings FillNonZero (map (map center) (concatMap rings parts))
+  result <- regionBool RegionDifference regField cutout
+  comps <- regionComponents result
+  solid <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) result
+  pure (comps, solid)
 ```
+
+For a masked heatmap, map the returned rings to the same page coordinates as the heatmap before using `clipByRegion` and `paintRegion`. See [Region2Demo.hs](../../../examples/plain/stress/Region2Demo.hs).
 
 ### Text and publication
 
@@ -107,6 +124,6 @@ In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"
 
 When plotting analytical 3D surfaces (`meshParamSurface` + `meshSplit` along horizontal contour planes), three small tuning details prevent common visual artifacts (see [SurfacePlot3DDemo.hs](../../../examples/plain/haskell/SurfacePlot3DDemo.hs)):
 
-- **Disable hard creases on smooth surfaces**: `defaultMaterial` sets `matCreaseAngleDeg = 42.0`, which is meant for polyhedra. On steep peaks or saddles of a smooth parametric surface, adjacent UV faces can exceed 42° and render as thick crease lines. Set `matCreaseAngleDeg = 180.0` (and `withBackColor (Just col)` so undersides match the band color instead of mixing into dark shading).
-- **Prevent silhouette breaks on small sliced caps**: Slicing a surface into thin contour bands shrinks each sub-mesh's bounding box, which can cause convex silhouette self-occlusion on peaks or troughs. Pass `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))` to `ViewSpec`.
-- **Perspective-aware clipping for 3D spheres on box edges**: When placing glossy 3D legend spheres centered on a vertical box edge `(x, y, z)`, a camera looking downward at elevation $\theta > 0$ sees the vertical edge emerge from behind each sphere's lower silhouette at $z_c - R\sec\theta$ rather than $z_c - R$. Truncating the edge segment at `zc - sphereR * secTheta - 0.008` (and omitting any overlapping back-wall grid line at that boundary) avoids HLR `W*` occlusion clip notches below each sphere.
+- `defaultMaterial` uses `matCreaseAngleDeg = 32`. To suppress crease lines between samples of a smooth surface, the example sets both `splitCreaseAngleDeg` and `matCreaseAngleDeg` to 180°. `withBackColor (Just col)` sets the base color of the reverse side. Lighting still affects the result.
+- Check small bands near extrema for self-occlusion. The example uses `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))`. Adjust these biases to the scene scale and check nearby surfaces for unintended visibility.
+- For a sphere of radius $R$ centered on a vertical edge at height $z_c$, orthographic projection at elevation $0 \leq \theta < \pi/2$ gives a lower silhouette crossing at $z_c - R\sec\theta$. The perspective example uses this as an estimate, with the angle to each sphere center and an extra 0.008 world units of clearance.

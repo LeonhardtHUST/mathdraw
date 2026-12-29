@@ -72,6 +72,11 @@ Independent of `MathDraw.Plain` (analogous to `LaTeX2e` vs. `plain.tex`), built 
 
 Explore screen-error-budget adaptive subdivision along 3D shared intersection seams (with paired remeshing) and read-only rendering proxies derived prior to clipping/BVH/HLR while keeping GLB and geometric query semantics pure.
 
+- **Dense Extruded-Mesh & High-Overlap Visibility Optimization**: Profiled scenes such as `BidiTextExtrudeDemo` (19 extruded CJK/Latin/Arabic tokens, ~133.9k projected triangles stacked over large background plaques) currently generate ~28.9M 2D AABB overlap candidates (10.6M exact pair tests, 3.2M true overlaps), making face-order graph construction (`order_us`), dense crease-edge HLR (`outlines_us`), and per-region PDF Type 4 shading partitioning (`visit_coverage` / `shading_regions` / `shading_domain`) take ~2 minutes even in release builds. Planned follow-ups:
+  - **Closed-solid back-face culling before face-pool insertion**: Cull guaranteed back-facing triangles of closed opaque solids (e.g., extruded bottom caps and rear sidewalls) prior to `face_pool` / `visit_coverage` construction when consistent outward winding is verified, cutting candidate overlap pairs and shading regions by >50%.
+  - **Adaptive glyph-outline flattening & crease deduplication**: Allow screen-scale-aware or chord-bounded flattening before `meshExtrude` and prune coplanar/sub-pixel crease segments prior to HLR raycasting.
+
+
 ## 6. Symbolic Math & CAS
 
 Core keeps expression evaluation and first-order AD independent of any CAS backend, while Protocol v2 supplies SSI singularities and symbolic differentiation. Future additions (typed Core symbolic primitives, exact normalized `Rational`, second-order AD / Hessian, and additional SymPy/SageMath/Wolfram adapters) will be added only as concrete publication-drawing use cases require them.

@@ -6,7 +6,7 @@
 
 ## 1. 示意图与教材插图（正交布局相机）
 
-绘制需要保持平行线与比例不畸变的出版示意图时，用 `withOrtho` 将相机切换为正交投影：
+正交投影保持平行关系，物体不会随距离变远而缩小。倾斜的线段仍可能缩短。下例用 `withOrtho 4.2` 将视口半高设为 4.2 个世界单位。
 
 ```haskell
 let cam = defaultCamera
@@ -18,17 +18,17 @@ let cam = defaultCamera
 
 - `CameraSpec` 为右手坐标系（默认 `+Z` 朝上；视线与 Z 轴近似共线时自动回退至 `+Y`）。
 - 绘制“透视投影原理图”这类画中画场景时，让**外层布局相机**保持正交，而用 Haskell 向量代数（`vAdd`、`vSub`、`vDot`、`vScale`）解析计算射线与投影平面的交点。
-- 若需把三维锚点精确换算到二维画布坐标（配合 `Overlay2DLayer` 绘制二维图例或辅助框），直接调用 `projectPoint cam viewport pt3`。
+- `projectPoint cam viewport pt3` 返回 `Draw (Maybe Pt2)`。锚点超出远近裁剪范围时会得到 `Nothing`。投影成功的点仍可能超出画布边界或被其他物体遮挡。
 
 ## 2. 标注对齐（`Label3D` 左下角锚点与 LaTeX `graphicx`）
 
-`Label3D` 将二维资源的**左下角 `(0, 0)`** 对齐至 `project(labelAnchor) + labelOffsetPt`（PostScript `pt` 坐标，`+X` 向右、`+Y` 向上）。若希望以资源中心对齐锚点，可写一个 4 行辅助函数：
+`Label3D` 将资源左下角对齐到 `project(labelAnchor) + labelOffsetPt`。单位为 PostScript 点（bp），+X 向右、+Y 向上。对宽高均为正的资源，下面的辅助函数把资源中心放在投影锚点加 `(dx, dy)` 处。
 
 ```haskell
 labelCentered :: Pt3 -> Pt2 -> Double -> Color -> Asset2D -> Scene3D
 labelCentered anchor (dx, dy) heightPt col asset =
   let (aw, ah) = assetSizePt asset
-      w = heightPt * aw / max 1.0e-6 ah
+      w = heightPt * aw / ah
   in labelNode (Label3D anchor (dx - 0.5 * w, dy - 0.5 * heightPt) asset w heightPt (Just col))
 ```
 
@@ -41,11 +41,14 @@ labelCentered anchor (dx, dy) heightPt col asset =
 
 - `CurveMarker.markerPos` 为沿折线的**归一化弧长比例**，范围 `[0.0, 1.0]`。
 - `ArrowMarker` 默认二维 `Asset2D` 在数学 Y-up 坐标系下朝向 **`+X`**（例如 `assetPath` 尖端在 `(1, 0)`、尾翼在 `(0, ±0.4)`）。
-- `ConeMarker3D` 在曲线上放置真实三维圆锥，底面中心落于曲线上并沿三维切向指向（在起点 `markerPos = 0.0` 处会自动反向并裁剪箭杆）。
+- `ConeMarker3D radius len color align` 的半径和长度用世界单位表示。底心沿折线从标记点回退指定弧长，最远退到起点。在 `markerPos = 0` 处方向反转。端点圆锥会裁短箭杆。`ConeAlignChord` 让尖端落在采样点上，转弯时圆锥可能变短。`ConeAlignBaseTangent` 沿底心处切线保持指定长度，尖端可能偏离曲线。
 - 绘制双向尺寸箭头时，直接使用 `doubleArrowCurve`：
 
 ```haskell
-let dimLine = doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
+dimensionLine :: Pt3 -> Pt3 -> Scene3D
+dimensionLine pA pB =
+  let arrowMk = ConeMarker3D 0.04 0.14 ink ConeAlignChord
+  in doubleArrowCurve (strokeSolid ink 0.7) Nothing arrowMk [pA, pB]
 ```
 
 ### 锐角三角形与尺寸线
@@ -63,7 +66,7 @@ geometryPen = (strokeSolid black 1.35)
 
 ## 4. 任意斜平面与多面体绕序排查
 
-- **任意斜平面**：给定平面上一点 `p` 与法向量 `n`，直接调用 `planeFromPointNormal p n` 即可得到 `Plane3D`（无需手动拼四元组）。若要在场景中画出该平面的有限矩形区域，取与 `n` 正交的两个单位基向量 `u, v`，用 `meshPolyhedron` 或 `sampleSurfaceNum` 构造即可。
+- 用 `planeFromPointNormal p n` 表示斜平面，要求 `vNorm n > 1e-12`。选择平面内两个正交单位向量张成矩形，向 `meshPolyhedron` 传入顶点与面索引，或用 `sampleSurfaceNum` 采样。
 - **CCW 朝外绕序**：`meshPolyhedron vertices faces` 使用 0 起始索引并要求右手定则下逆时针（CCW）朝外。调试时若怀疑某个面法向反了，可临时给材质加上 `withBackColor (Just (rgb 0.90 0.25 0.25))`——背面会立刻高亮成红色，一眼即可定位。
 
 ## 5. 自动取景与多帧统一相机（`fitView` / `fitViewFrames`）
@@ -84,18 +87,32 @@ panel <- renderScene view vp scene
 
 将独立帧组装成一个 SMIL 文件时，保留各帧的 `viewBox` 与路径坐标，为 `id` 和相应引用加上相同的帧前缀。可参考[组装脚本](../../../scripts/lib/showcase_svg.py)和[单页与动画实测](../../dev/SVG.md#frames-and-animations)。
 
-## 6. 标量场等值区、字形布尔镂空、热图遮罩与三维拉伸
+## 6. 标量场、居中字形镂空与拉伸
+
+标量场选出一个圆环和一个中心圆盘。`regionFromAsset` 按世界单位指定字形高度，资源左下角位于原点。做差集前要平移所有轮廓，包括孔环。沿 Z 轴的拉伸高度另设。
 
 ```haskell
-let spec = Field2Spec 160 160 (-2.2, -2.2) (2.2, 2.2)
-regField <- regionFromScalarFn spec 0.0 (\x y -> min (abs (sqrt (x*x + y*y) - 1.35) - 0.42) (sqrt (x*x + y*y) - 0.45))
-glyph    <- assetText (defaultTextSpec { textSizePt = 32.0 }) black "M"
-regGlyph <- regionFromAsset 0.55 glyph
-regFinal <- regionBool RegionDifference regField regGlyph
-comps    <- regionComponents regFinal
--- 二维用 clipByRegion 裁剪 assetPixels 热图并用 paintRegion 描边，三维直接 meshExtrude 拉伸：
-solid    <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) regFinal
+fieldStencil :: Draw ([ProfileRegion], Mesh3D)
+fieldStencil = do
+  let spec = Field2Spec 160 160 (-2.2, -2.2) (2.2, 2.2)
+      field x y =
+        let r = sqrt (x*x + y*y)
+        in min (abs (r - 1.35) - 0.42) (r - 0.52)
+  regField <- regionFromScalarFn spec 0 field
+  glyph <- assetText (defaultTextSpec { textSizePt = 32 }) black "M"
+  let h = 0.48
+      (aw, ah) = assetSizePt glyph
+      center (x, y) = (x - h * aw / (2 * ah), y - h / 2)
+      rings c = profileOuter c : profileHoles c
+  parts <- regionFromAsset h glyph >>= regionComponents
+  cutout <- regionFromRings FillNonZero (map (map center) (concatMap rings parts))
+  result <- regionBool RegionDifference regField cutout
+  comps <- regionComponents result
+  solid <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) result
+  pure (comps, solid)
 ```
+
+绘制带遮罩的热图时，先把返回的轮廓映射到热图所用的页面坐标，再用 `clipByRegion` 裁剪、`paintRegion` 描边。参见 [Region2Demo.hs](../../../examples/plain/stress/Region2Demo.hs)。
 
 ### 文字和出版
 
@@ -107,6 +124,6 @@ solid    <- meshExtrude (defaultExtrude { extrudeHeight = 0.65 }) regFinal
 
 使用 `meshParamSurface` 配合水平面 `meshSplit` 绘制分带三维函数曲面时，有三个细节能直接避开常见视觉瑕疵（参见 [SurfacePlot3DDemo.hs](../../../examples/plain/haskell/SurfacePlot3DDemo.hs)）：
 
-- **光滑曲面关闭硬折痕**：`defaultMaterial` 默认 `matCreaseAngleDeg = 42.0`（面向多面体）。对于光滑解析曲面的陡峰或鞍点，相邻 UV 面片夹角可能超过 42° 而被误判为粗黑折痕；应显式设置 `matCreaseAngleDeg = 180.0`，并配合 `withBackColor (Just col)` 使背面与正面色带一致。
-- **分带切片后的轮廓线偏置**：`meshSplit` 将曲面切分为多个等高线子网格后，峰顶/谷底小块子网格的包围盒变小，容易引发光滑轮廓线自遮挡断裂；在 `ViewSpec` 中设置 `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))` 即可消除。
-- **边框线上 3D 图例球的透视截断**：在竖直边框 `(x, y, z)` 上居中放置高光 3D 球体时，若相机俯角 $\theta > 0$，竖直边框从球体下轮廓后方穿出的实际高度是 $z_c - R\sec\theta$ 而非 $z_c - R$。将每段边框上端点按 `zc - sphereR * secTheta - 0.008` 截断（并让背景板网格线避开该重合边框），可彻底消除球体下方因 HLR `W*` 遮挡裁剪产生的细台阶。
+- `defaultMaterial` 的 `matCreaseAngleDeg` 为 32°。为避免把光滑曲面的采样边画成折痕，样例将 `splitCreaseAngleDeg` 和 `matCreaseAngleDeg` 都设为 180°。`withBackColor (Just col)` 设置背面基色，光照仍会影响最终颜色。
+- 检查峰谷附近的小色带是否遮住自身轮廓。样例使用 `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))`。应按场景尺度调节偏置，并检查相邻曲面有无意外露出的线段。
+- 半径为 $R$ 的球体位于竖直棱上，球心高度为 $z_c$。正交投影下，视线俯角为 $0 \leq \theta < \pi/2$ 时，棱与球体下轮廓的投影交点对应高度为 $z_c - R\sec\theta$。样例使用透视投影，按每个球心的俯角代入此式估算，再多留 0.008 个世界单位的间距。

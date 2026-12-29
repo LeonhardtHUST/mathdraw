@@ -30,7 +30,7 @@ By default the daemon listens on `/tmp/mathdraw-daemon.sock` (to use a custom so
 
 ### Step 3: Create and run a drawing project in Terminal 2
 
-Copy the bundled starter template from your installation directory (e.g., `0.2.0`):
+Use a fresh `my-drawing` directory. The example assumes the default user prefix and v0.2.0. If you installed elsewhere, adjust `share`. Offline builds require GHC, Cabal and the Haskell dependencies, including `network`, to be available locally.
 
 ```bash
 share="$HOME/.local/share/mathdraw/0.2.0"
@@ -66,7 +66,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 Look for `sphere.pdf`, `sphere.svg`, and `sphere.glb` in the project directory. `meshSphere` creates the mesh in the drawing session. `meshNode` places it in a `Scene3D`. `renderScene` returns the `Box2D` used by the 2D exports, while `shipoutGlb` takes the 3D scene directly.
 
-Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each triangle with its mean vertex colour. PDF interpolates the colours across each triangle. See [SVG size and rendering measurements](../../dev/SVG.md).
+Open the SVG in a browser. In Gouraud mode, SVG uses the mean color of each source triangle. PDF interpolates vertex colors within triangles. See [file size and visual checks](../../dev/SVG.md).
 
 `runMathDrawDefault` comes from `MathDraw.Plain`. It reads `MATHDRAW_SOCKET` and defaults to `/tmp/mathdraw-daemon.sock`. The Core entry point `runMathDraw` takes the socket path explicitly. `main` runs the `Draw` action in that session and reports a `Left` result with a nonzero exit status.
 
@@ -74,11 +74,11 @@ Open the SVG directly in a browser. For vertex-shaded surfaces, SVG fills each t
 
 ## 2. How to Choose and Read the Documentation
 
-MathDraw offers four Haskell frontends ordered by **decreasing authoring difficulty** (not a mandatory dependency chain — you can start at any level):
+Choose a Haskell interface by task. The starter project depends on `mathdraw`, which provides Core and Plain. The [Lab modules](../../../lab/API_REFERENCE.md) live in the separate `mathdraw-lab` package.
 
 | Level | Frontend | Role |
 | --- | --- | --- |
-| 1 | `MathDraw.Core` (Core Primitive) | Irreducible primitives, zero defaults, maximum control |
+| 1 | `MathDraw.Core` | Primitive operations, records and explicit export policies, including `defaultSvgSpec` |
 | 2 | `MathDraw.Plain` | Functional composition (`\|>`, `default*`, `with*`) and general 2D/3D drawing |
 | 3 | `MathDraw.Lab` (`Figure` + Libraries) | Multi-panel layouts, publication themes, Euclidean/hyperbolic geometry, constraint solver & Wu prover, sketching |
 | 4 | `MathDraw.Lab.Picture` (`Picture` + Libraries) | TikZ-inspired, type-safe declarative EDSL (`picture3d`, `picture2d`, `canvas2d`); user scripts need zero `LANGUAGE` pragmas (extensions stay inside the library) |
@@ -87,12 +87,12 @@ Pick the manual that matches what you need:
 
 | Your Goal | Which Document to Open |
 | --- | --- |
-| First-time setup and end-to-end 2D / 3D walkthroughs | This guide (`docs/QUICKSTART.md`) |
-| Everyday drawing helpers, canonical defaults (`default*`), pipe modifiers (`with*`), and 3D vector/matrix math | [`docs/PLAIN.md`](PLAIN.md) |
-| Textbook/paper diagram idioms and gotchas (orthographic cameras, centered labels, oblique planes, winding) | [`docs/COOKBOOK.md`](COOKBOOK.md) |
-| Low-level irreducible primitives, **complete record field lists**, and **enum constructors used in drawing** | [`docs/PRIMITIVES.md`](PRIMITIVES.md) |
-| Symbolic computation via Giac CAS or protocol details | [`docs/CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
-| Rust kernel, hidden-line removal (HLR), and exporter internals | [`docs/ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
+| First-time setup and end-to-end 2D / 3D walkthroughs | This guide (`QUICKSTART.md`) |
+| Everyday drawing helpers, canonical defaults (`default*`), pipe modifiers (`with*`), and 3D vector/matrix math | [`PLAIN.md`](PLAIN.md) |
+| Textbook/paper diagram idioms and gotchas (orthographic cameras, centered labels, oblique planes, winding) | [`COOKBOOK.md`](COOKBOOK.md) |
+| Low-level irreducible primitives, **complete record field lists**, and **enum constructors used in drawing** | [`PRIMITIVES.md`](PRIMITIVES.md) |
+| Symbolic computation via Giac CAS or protocol details | [`CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
+| Rust kernel, hidden-line removal (HLR), and exporter internals | [`ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
 [Plain/Core symbol index](../../dev/SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
 
@@ -125,7 +125,7 @@ let mat = defaultMaterial
       |> withShading Gouraud
 ```
 
-Whenever a parameter has type `Maybe a`, there are only two choices: `Nothing` (disabled / omitted) or `Just value` (enabled with `value`).
+`Maybe a` accepts `Just value` or `Nothing`. Check the field’s contract. For example, `viewTuning = Nothing` selects daemon defaults, while `matMeshEdge = Nothing` omits mesh edge strokes.
 
 ### 2.2 How to Discover All Available Options (Constructors & Record Fields)
 
@@ -177,11 +177,11 @@ drawPlot = do
       axisGray = rgb 0.82 0.82 0.82
       axis = Path2DItem [MoveTo (16, 24), LineTo (160, 24)]
                Nothing FillNonZero (Just (strokeSolid axisGray 1.0))
-      line = Path2DItem [MoveTo (16, 24), LineTo (145, 76)]
+      line = Path2DItem [MoveTo (16, 24), LineTo (146, 76)]
                Nothing FillNonZero (Just (strokeSolid (withAlpha 0.50 blue) 2.0))
       baseLayer = overlayFromPaths [axis]
 
-  label <- assetText (defaultTextSpec { textSizePt = 10 }) black "y = x"
+  label <- assetText (defaultTextSpec { textSizePt = 10 }) black "y = 0.4x"
   let (wPt, hPt) = assetSizePt label
       stamp = StampedAsset2D 115 82 wPt hPt label Nothing
       topLayer = overlayFromNodes [OverlayPath line, OverlayStamp stamp]
@@ -205,7 +205,7 @@ Keep the daemon running, run `cabal run --offline exe:first-plot`, and open `rev
 - `StampedAsset2D x y width height asset color` takes the lower-left position, displayed size, asset, and optional color override, in that order. Positions and sizes use PostScript points (bp). `Nothing` keeps the asset color. Use `Just col` to override it. Here `assetSizePt` gives the label its natural size.
 - `Overlay2DLayer clip clipRule opacity nodes` paints paths, stamps and groups in order. Plain’s `overlayFromNodes` uses no clip, nonzero winding and opacity 1. Use `overlayFromPaths` for path items only. In `Path2DItem cmds fill fillRule stroke`, the fill rule is independent of the layer clip rule.
 - `Overlay2DLayer` has no `Monoid` instance. Use `overlayNode` on each layer and `mconcat` on the resulting `Scene3D` values. That preserves the layer order and separate clip paths. This example draws the vector base layer before the blue line and label in the top layer.
-- `defaultView` supplies the starting view. The nested record updates set `viewTuning` and make `tunPanelBorderWidthPt` zero to hide the border. `renderScene` returns a layout box that both export calls use.
+- `defaultView` supplies the view. Setting `tunPanelBorderWidthPt = 0` in `viewTuning` removes the panel border. The line starts at `(16, 24)`, the plot origin, and rises 52 bp over 130 bp. With the 14 bp page margin on each side, the 180 × 108 bp viewport yields a 208 × 136 bp page.
 - `main` creates `review/` relative to the current directory before calling `runMathDrawDefault`. The `True` argument permits an existing directory and creates parents as needed.
 
 #### Add a sharp triangle to the first plot
@@ -257,7 +257,7 @@ toPt :: Pt2 -> Pt2
 toPt (x, y) = ((x + 8.0) * scalePt, (y + 8.0) * scalePt)
 ```
 
-The viewport is 360 PostScript points (360 bp), or 5 in on each side. TeX uses 72.27 pt per inch. For 1:1 alignment in LaTeX use `360bp` or `5in` for a 360-unit viewport. The exported page can be larger because it includes layout margins.
+The 360 bp viewport spans 5 in. In TeX, 1 in equals 72.27 pt. Use `360bp` or `5in` for the viewport at natural size. The exported page including margins is 388 × 388 bp.
 
 With `toPt`, every curve and marker can be computed in mathematical coordinates and converted to `PathCmd` at the very end:
 
@@ -301,7 +301,7 @@ squareMarker col halfPt (mx, my) =
 
 Text annotations use the bundled-font helper `assetText` and are placed via `StampedAsset2D`:
 
-In `buildDemo`, use `let` for color values and `<-` to bind the text assets returned by the drawing session.
+In `buildDemo`, bind colors with `let` and text assets with `<-`. The `cm` and `em` in the strings are literal label text. Their actual anchors are `pA1 = (-4, 1.65)` and `pA2 = (-4, 4)` in plot coordinates.
 
 ```haskell
   let redCol  = rgb 0.92 0.10 0.10
@@ -319,10 +319,10 @@ In `buildDemo`, use `let` for color values and `<-` to bind the text assets retu
 
 1. **Straight lines**: pass two endpoints for the orange line $y = 2x + 1$ ($x \in [-3, 3]$) and the cyan line $y = -0.9x + 7$ ($x \in [-1, 7.6]$).
 2. **Explicit functions & singularities**:
-   - The green curve $y = x e^{-x}$ is sampled uniformly on $[-1.5, 7.5]$ with 320 points.
-   - The black curve $y = 3\sin(1/x)$ oscillates infinitely near $x = 0$, so we split it into two branches $[-7, -0.018]$ and $[0.018, 7.8]$ with 750 samples each (1500 total) to avoid bridging across the singularity.
-3. **Parametric curve**: the red ellipse $(7\sin t, 4\cos t)$ is sampled over $t \in [0, 2\pi]$ with 240 segments.
-4. **Numerical intersections**: a 6-line bisection solver `bisectRoot` locates $p_1 \dots p_4$ and both line-ellipse intersections automatically in pure Haskell:
+   - The green curve $y = x e^{-x}$ uses 320 uniform intervals on $[-1.5, 7.5]$, giving 321 points including the endpoints.
+   - For $y = 3\sin(1/x)$, sample $[-7, -0.018]$ and $[0.018, 7.8]$ separately. Each branch uses 750 intervals (751 points). The gap avoids a spurious segment through zero. Uniform sampling can still miss oscillations near the gap.
+3. The red ellipse $(7\sin t, 4\cos t)$ uses 240 segments on $[0, 2\pi]$ with coincident endpoints.
+4. For each intersection choose an interval where the residual is continuous and its endpoint values have opposite signs. `bisectRoot` performs 50 bisections. The cyan line meets the orange line at $p_1$, the ellipse at $p_2,p_3$ and the oscillating curve at $p_4$. Two more intervals locate the orange line’s intersections with the ellipse.
 
 ```haskell
 bisectRoot :: (Double -> Double) -> Double -> Double -> Double
@@ -344,7 +344,7 @@ The first field of `Overlay2DLayer` (`overlayClip :: Maybe [PathCmd]`) provides 
 
 `buildDemo :: Draw ()` starts with pure Haskell geometry and calls `assetText` to create labels. `stampLeftOf` places a label to the left of its anchor, `stampAbove` centers it above, and `stampBelowRight` places it below and to the right. Each helper maps the anchor with `toPt` and computes the displayed width from the requested height and the `assetSizePt` aspect ratio.
 
-These are the final lines of `buildDemo`. `baseLayer` draws the grid and axes. The two clipped hatch layers follow. `topLayer` draws curves, markers, and labels last.
+The end of `buildDemo` below uses Plain’s constructors for the same layers as the template. `baseLayer` draws the grid and axes, then the two clipped hatch layers follow. `topLayer` adds curves, markers and text.
 
 ```haskell
   let labelStamps =
@@ -377,7 +377,7 @@ These are the final lines of `buildDemo`. `baseLayer` draws the grid and axes. T
   shipoutSvg "review/quickstart_2d_demo.svg" defaultSvgSpec panel
 ```
 
-Here are the module header and entry points from the same file. The geometry helpers and `buildDemo` go between them. Cabal calls `main`. The exported `renderPreview` also gives `ghcid --test=renderPreview` an entry point for live reloading.
+These are the module header and entry points. Insert the geometry helpers and `buildDemo` between them as in the template. Cabal calls `main`. For interactive use, run `cabal repl exe:quickstart-2d-demo` and call `renderPreview`.
 
 ```haskell
 module Main (main, renderPreview) where
@@ -408,7 +408,7 @@ The `quickstart-2d-demo` target already depends on `directory`. The same target 
 
 ## 4. Part 2: 3D Graphics (Surfaces → Solids: Chmutov Algebraic Surfaces)
 
-In Part 2 we replicate the classic **three-panel Chmutov algebraic surfaces ($d = 4, 6, 8$)**, moving from an implicit mathematical surface with analytical normals to glossy Gouraud-shaded 3D solids arranged side by side.
+The three panels in `ChmutovSurfaceDemo.hs` show degrees $d = 4, 6, 8$. We sample an implicit surface, compute analytical normals and use Gouraud shading with a height-based palette.
 
 Run `ChmutovSurfaceDemo.hs` from the installed template. It writes `review/chmutov_surface_demo.pdf` and `review/chmutov_surface_demo.svg`. The target declares `directory` and `filepath`. `Control.Exception` and `System.Exit` come from `base`.
 
@@ -418,11 +418,11 @@ cabal run --offline exe:chmutov-surface-demo
 
 ![Chmutov Surfaces Preview](../../assets/quickstart_3d.png)
 
-### 4.1 Mathematical Background: What Is a Chmutov Surface?
+### 4.1 The equation used in the example
 
-As described on [Wolfram MathWorld: Chmutov Surface](https://mathworld.wolfram.com/ChmutovSurface.html), a **Chmutov surface of degree $d$** is defined in terms of the Chebyshev polynomial of the first kind $T_d$ by the implicit equation:
+The demo uses Banchoff’s smooth even-degree family inspired by Chmutov, shown in [MathWorld, equation (8)](https://mathworld.wolfram.com/ChmutovSurface.html). Equation (1) on that page gives Chmutov’s original construction with singularities. With $T_d$ the Chebyshev polynomial of the first kind, the demo draws the zero set
 
-$$T_d(x) + T_d(y) + T_d(z) = 0$$
+$$f_d(x,y,z) = T_d(x) + T_d(y) + T_d(z) = 0$$
 
 Both $T_d(t)$ and its exact derivative $T_d'(t)$ follow simple three-term recurrences:
 
@@ -430,23 +430,29 @@ $$T_0(t) = 1,\quad T_1(t) = t,\quad T_{n+1}(t) = 2t\,T_n(t) - T_{n-1}(t)$$
 
 $$T_0'(t) = 0,\quad T_1'(t) = 1,\quad T_{n+1}'(t) = 2T_n(t) + 2t\,T_n'(t) - T_{n-1}'(t)$$
 
-Introduced by S. V. Chmutov in 1992 to construct algebraic surfaces of degree $d$ with a large number of real ordinary double points (nodes), even-degree Chmutov surfaces ($d = 4, 6, 8$) share clean geometric properties:
-- **Compact cube-like bounds**: because $T_d(t) \in [-1, 1]$ on $[-1, 1]$ and $T_d(t) \to +\infty$ for $|t| > 1$, the solid region $T_d(x) + T_d(y) + T_d(z) \le 0$ is strictly bounded inside $[-x_{\max}, x_{\max}]^3$ with $x_{\max} = \cosh(\operatorname{arccosh}(2)/d)$:
-  - **$d = 4$**: $T_4(x) = 8x^4 - 8x^2 + 1$, $x_{\max} \approx 1.055$, $1$ central hole per face, $2$ lobes per edge;
-  - **$d = 6$**: $T_6(x) = 32x^6 - 48x^4 + 18x^2 - 1$, $x_{\max} \approx 1.024$, $2 \times 2 = 4$ holes per face (solid central pillow on top), $3$ lobes per edge;
-  - **$d = 8$**: $T_8(x) = 128x^8 - 256x^6 + 160x^4 - 32x^2 + 1$, $x_{\max} \approx 1.014$, $3 \times 3 = 9$ holes per face (central hole on top), $4$ lobes per edge.
-- **Exact outward normal**: since $f_d > 0$ outside and $f_d < 0$ inside, the outward unit normal at any point on the surface is the normalized analytical gradient:
-  $$\mathbf{n}(x,y,z) = \frac{\nabla f_d}{\|\nabla f_d\|} = \frac{(T_d'(x),\, T_d'(y),\, T_d'(z))}{\sqrt{T_d'(x)^2 + T_d'(y)^2 + T_d'(z)^2}}$$
+For even $d$, $T_d(t)\geq -1$ everywhere. Therefore $f_d\leq0$ forces each summand to be at most 2. Outside $[-1,1]$ we have $T_d(t)=\cosh(d\,\operatorname{arcosh}|t|)$, so each coordinate satisfies
+
+$$|t| \leq x_{\max} = \cosh(\operatorname{arcosh}(2)/d).$$
+
+| $d$ | $T_d(t)$ | $x_{\max}$ (approx.) | Sampling half-width $b$ |
+| --- | --- | --- | --- |
+| 4 | $8t^4-8t^2+1$ | 1.055 | 1.16 |
+| 6 | $32t^6-48t^4+18t^2-1$ | 1.024 | 1.10 |
+| 8 | $128t^8-256t^6+160t^4-32t^2+1$ | 1.014 | 1.07 |
+
+At each stationary point of $T_d$, the value is $+1$ or $-1$. Three such values cannot sum to zero, so $\nabla f_d$ never vanishes on the surface. For the solid $f_d\leq0$, the outward unit normal is
+
+$$\mathbf{n}(x,y,z) = \frac{\nabla f_d}{\|\nabla f_d\|} = \frac{(T_d'(x),\,T_d'(y),\,T_d'(z))}{\sqrt{T_d'(x)^2 + T_d'(y)^2 + T_d'(z)^2}}.$$
 
 ### 4.2 Surfaces: Isosurface Extraction, Smooth Normals & Rainbow Coloring
 
 `ChmutovSurfaceDemo.hs` turns the implicit equation into a triangle mesh with smooth normals in three steps:
 
-1. **Surface Nets + Newton Projection**: locate every sign-changing voxel cell on $[-b, b]^3$, average its edge zero-crossings, and apply 5 clamped Newton steps:
+1. Surface Nets averages edge crossings in each sign-changing cell on $[-b,b]^3$. The demo takes up to five Newton steps, clamping each update to a slightly expanded cell. The step before clamping is
    $$\mathbf{p} \leftarrow \mathbf{p} - \frac{f_d(\mathbf{p})}{\|\nabla f_d(\mathbf{p})\|^2}\nabla f_d(\mathbf{p})$$
-   moving each vertex closer to the level set $f_d(\mathbf{p}) = 0$ and attaching its normalized analytical gradient $\mathbf{n}(\mathbf{p})$.
+   Small residuals or a small squared gradient stop the iteration early. The demo evaluates the unit normal at the resulting vertex.
 2. **Consistent Outward Winding**: split each active-edge quad along its shorter diagonal and orient each triangle so $(p_b - p_a) \times (p_c - p_a)$ agrees with the outward vertex normals.
-3. **Continuous Z-Height Rainbow Palette**: normalize each vertex's $z$-coordinate to $[0, 1]$ and interpolate across 7 color stops (violet → royal blue → cyan → mint green → warm amber → coral orange → bright red).
+3. Normalize vertex height $z$ to $[0,1]$. Interpolate linearly between seven color stops (six intervals), from violet through blue, cyan, mint, amber and orange to red.
 
 ### 4.3 Solids: Mesh Import, Shading, Camera, and Multi-Panel Layout
 
@@ -457,11 +463,11 @@ After writing the smooth-normal `.obj` (`v` and `vn`) to a temporary file, a few
 ```haskell
 renderChmutovPanel :: Pt3 -> FilePath -> [(Double, Double, Double)] -> Draw Box2D
 renderChmutovPanel camPos objPath faceColors = do
-  -- 1. Import mesh (preserves analytical smooth normals vn and normalizes to unit bounds)
+  -- 1. Preserve OBJ normals and scale the longest bounding-box edge to 2
   rawMesh     <- meshImport defaultMeshImport objPath
   -- 2. Attach per-vertex rainbow RGB colors
   coloredMesh <- meshSetVertexColors faceColors rawMesh
-  -- 3. Configure material: white base + 0.26 specular + 32 shininess + Gouraud shading
+  -- 3. Set the base color, specular strength, shininess and shading
   let mat = defaultMaterial
         |> withBaseColor white
         |> withSpecular 0.26
@@ -520,9 +526,9 @@ See the full [ChmutovSurfaceDemo.hs](../../../examples/plain/haskell/ChmutovSurf
 
 ## 5. Where to Go Next
 
-- Build solids directly with built-in parametric surfaces (`meshParamSurface`), revolutions (`meshRevolve`), sweeps (`meshSweep`), and CSG booleans (`meshBool`): see [`docs/PLAIN.md`](PLAIN.md).
-- Wrap formula assets onto 3D surfaces (`wrapOnto`), configure visible and hidden outlines (`silBoth`), and lay out orthographic textbook figures: see [`docs/COOKBOOK.md`](COOKBOOK.md).
-- Look up every record field and sum-type constructor: see [`docs/PRIMITIVES.md`](PRIMITIVES.md).
+- For `meshParamSurface`, `meshRevolve`, `meshSweep`, `meshBool` and `wrapOnto`, see [Core primitives](PRIMITIVES.md).
+- For sampling helpers, `silBoth` for mesh outlines and hidden pens on curves, see [Plain](PLAIN.md).
+- For orthographic diagrams, dimensions and labels, see the [cookbook](COOKBOOK.md).
 
 ### Text and publication
 

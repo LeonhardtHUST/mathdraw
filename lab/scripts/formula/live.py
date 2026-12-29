@@ -124,7 +124,7 @@ class Session:
         self.child.stdin.write((json.dumps(dict(cmd=cmd, **fields))+"\n").encode())
         self.child.stdin.flush()
 
-    def wait(self, predicate, seconds=30):
+    def wait(self, predicate, seconds=120):
         end = time.monotonic()+seconds
         while True:
             try:

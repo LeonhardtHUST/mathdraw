@@ -99,15 +99,17 @@ Standard pipeline: `plot f (a, b) |> addCurveAuto ... |> withPlotTheme themeText
 chord = interLC (-2,0) (2,0) (0,0) 1 >>= chordEnds
 drawing = do
   (a,b) <- labResult chord
-  let scene = euclidScene (ptFigure themeTextbook) (-2,2,-2,2)
-                (C.Viewport 160 160) [euSegment inkBlack 1 a b]
+  let items :: [EuclidItem]
+      items = [euCircle slateGray 0.5 (0,0) 1, euSegment inkBlack 1 a b]
+      scene = euclidScene (ptFigure themeTextbook) (-2,2,-2,2)
+                (C.Viewport 160 160) items
   renderEuclid scene
 ```
 
 - **Triangle centers & derived triangles**: `centroid`, `circumcenter`, `orthocenter`, `eulerCenter`, `incenter`, `lemoinePoint`, `excenters`, `spiekerCenter`, `medialTriangle`, `incentralTriangle`, `symmedianTriangle`, `ninePointCircle`, `excircle`.
 
 ### Themed Primitives & Automatic Label Placement
-- **Scene & rendering**: `euclidScene th bounds viewport items` builds an `EuclidScene` rendered via `renderEuclid`.
+- Each `EuclidItem` represents a shape, mark, label, clipped group or compound fill. Pass a list of items to `euclidScene th bounds viewport items` to build a scene of type `EuclidScene`. Within each group, `renderEuclid` draws ordinary items in list order and places automatic labels last.
 - **Solid marks**: `EuPolygonMark [Pt2] Color` represents a solid-filled polygon mark in world coordinates that stays solid under sketch hatching (use `euFillPolygon` for ordinary filled regions).
 - **Primitives**: `euSegment`, `euDashed`, `euPolygon`, `euFillPolygon`, `euFillEvenOdd`, `euCircle`, `euFillCircle`, `euSemicircle`, `euLineInCircle`, `euPoincarePoly`.
 - **Circle clipping**: `euClipCircleIn`, `euClipCircleOut` (exact `OverlayGroup` clipping).
@@ -125,7 +127,8 @@ Pure Haskell hybrid symbolic-numerical engine inspired by Wolfram `GeometricScen
 | :--- | :--- | :--- |
 | Scenes & variables | `emptyScene`, `GeometricScene` (`SceneSpec`), `PtVar`, `CircVar`, `ScalarVar` | Declare point, circle, and scalar free variables. |
 | Entities | `addFreePoint` / `addFreePointNamed`, `addFixedPoint` / `addFixedPointNamed`, `addFreeCircle` / `addFreeCircleNamed`, `addFixedCircle`, `addFreeScalar` | Register free/fixed geometric entities; named entities participate in conjecture discovery and proofs. |
-| Unconstrained & steps | `addUnconstrainedPoint`, `addUnconstrainedScalar`, `addStep`, `sceneSteps`, `scenePointNames`, `sceneCircleNames` | Unconstrained sampling parameters and construction steps. |
+| Sampling & names | `addUnconstrainedPoint`, `addUnconstrainedScalar`, `scenePointNames`, `sceneCircleNames` | Declare sampling parameters and look up named points and circles. |
+| Construction steps | `GeometricStep`, `addStep`, `sceneSteps` | `addStep name cs` adds the constraints to the scene and records a step with fields `gsName` and `gsConstraints`. `sceneSteps` returns the steps in declaration order. |
 | Declarative constraints (`Constraint`) | `CFixPoint`, `CFixCircle`, `CFixCircleCenter`, `CFixScalar`, `CDistEq`, `CEqualDist`, `CRatioEq`, `CMidpoint`, `CCollinear`, `CParallel`, `CPerpendicular`, `CConcyclic`, `CAngleEq`, `CAngleVal`, `CConvex`, `CCongruentTri`, `CSimilarTri`, `COnCircle`, `CTangentLineSigned`, `CTangentExt`, `CTangentInt`, `CInDisk`, `CInTriangle`, `COnSegment`, `CEqualExpr`, `CPositiveRadius`, `CPositiveArea`, `CDistMin` | Tangency, collinearity, concyclicity, angles, congruence, similarity, convexity, containment, and symbolic expression equality. |
 | Solving & sampling | `defaultSolveConfig`, `solveScene`, `randomInstance`, `randomInstances`, `solvedPoint`, `solvedCircle`, `solvedScalar` | Multi-start damped LM solver and random instance generation. |
 | Symbolic eval & testing | `GeoExpr` (`ExprDist`, `ExprAngle`, `ExprArea`, `ExprRadius`, arithmetic), `geometricSolveValue`, `geometricSolveValues`, `geometricTest`, `TestOutcome` | Evaluate geometric expressions and test assertions across solved instances. |
@@ -156,6 +159,9 @@ Pure Haskell hybrid symbolic-numerical engine inspired by Wolfram `GeometricScen
 `prAssumptions` echoes `assuming` inputs; `prNonDegeneracy` lists unresolved elimination conditions; `prCaseSplits` counts checked zero-branches; `prTriangularSize` gives the main triangular-set size. Non-proved `prSummary` values begin with `MathDraw Lab Prover can not prove it now.`. Symbolic deduction supports polynomials, rationals, and direct distance/area comparisons (angles, general nested radicals, and some negative-margin regions are outside scope), bounded by a 2,500-step work budget.
 
 ```haskell
+stepSummary :: GeometricStep -> (String, Int)
+stepSummary step = (gsName step, length (gsConstraints step))
+
 demoProof :: IO ()
 demoProof = do
   let (x, s1) = addFreeScalar 0 emptyScene
@@ -163,10 +169,11 @@ demoProof = do
       u = ExprScalar x
       v = ExprScalar y
       zero = ExprConst 0
-      scene = addConstraint (CEqualExpr (ExprMul u v) zero) s2
+      scene = addStep "Zero product" [CEqualExpr (ExprMul u v) zero] s2
       goal = CEqualExpr v zero
       conditional = provePredicate scene goal
       proved = provePredicate (assuming [NonZero u] scene) goal
+  print (map stepSummary (sceneSteps scene))
   mapM_ (putStrLn . prSummary) [conditional, proved]
 ```
 

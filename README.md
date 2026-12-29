@@ -100,9 +100,9 @@ All 20 items below are generated directly by MathDraw: 15 static vector renders 
       <sub>Malfatti, Steiner 6-circle chain, Varignon &amp; Simson proofs · <a href="lab/demos/GeometricSceneShowcase.hs">source</a></sub>
     </td>
     <td align="center" width="25%">
-      <a href="assets/gallery/advanced-euclid.png"><img src="assets/gallery/advanced-euclid.png" width="210" alt="Apollonian gasket, Poincare disk tiling and Poncelet envelope"/></a><br/>
-      <strong>Inversion &amp; Hyperbolic</strong><br/>
-      <sub>Apollonian gasket · Poincaré <code>{5,4}</code> tiling · Poncelet envelope · <a href="lab/demos/AdvancedEuclid.hs">source</a></sub>
+      <a href="assets/gallery/cylinder-geodesics.webp"><img src="assets/gallery/cylinder-geodesics.webp" width="210" alt="Geodesics on a translucent cylinder connecting two points via a straight ruling and helical curves"/></a><br/>
+      <strong>Cylinder Geodesics</strong><br/>
+      <sub>Ruling &amp; helical geodesic family · translucent glass cylinder(PBR) · layered depth sorting · <a href="examples/plain/haskell/CylinderGeodesicsDemo.hs">source</a></sub>
     </td>
     <td align="center" width="25%">
       <a href="assets/animations/sphere-eversion.svg"><img src="assets/animations/sphere-eversion.svg" width="210" alt="Pure-vector SMIL SVG animation of sphere eversion"/></a><br/>
@@ -135,6 +135,8 @@ All 20 items below are generated directly by MathDraw: 15 static vector renders 
 </table>
 
 Rebuild the three SMIL SVG animations directly with `python3 -B scripts/render_showcase.py`.
+
+**Beyond the gallery:** Explore the full [MathDraw Demos](https://github.com/zongpingding/mathdraw/releases) compendium (`mathdraw_demos.pdf`), distributed with each release.
 
 ## One Kernel, Many Ways to Create
 

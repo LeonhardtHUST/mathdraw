@@ -2,17 +2,17 @@
 
 > 中文版：[`PLAIN.md`](../zh-CN/PLAIN.md)
 
-`MathDraw.Plain` is a single-file Haskell2010 format layer (zero `LANGUAGE` pragmas) built directly on `MathDraw.Core`, providing canonical defaults aligned with `mathdraw-core`, a pure record pipeline operator, 3D vector/plane/matrix algebra, analytic sampling helpers, and 2D box layout combinators.
+`MathDraw.Plain` is a Haskell2010 module built on `MathDraw.Core`. It provides presets, a pure pipeline operator, vector and matrix operations, analytic sampling and 2D layout.
 
 ## 1. Architecture & Module Surface
 
-`MathDraw.Plain` follows the `plain.tex` model: it is an ergonomic everyday format built directly over the `MathDraw.Core` microkernel, independent of any future `MathDraw.Std` format (neither depends on the other).
+The module follows the `plain.tex` model. Use a preset as a starting point, then change the record fields that control your figure.
 
 > **Which manual should I read?** Use `MathDraw.Plain` (`PLAIN.md`) for everyday figures. Consult [`PRIMITIVES.md`](PRIMITIVES.md) only when you need raw microkernel primitives or full record field tables, and see [`COOKBOOK.md`](COOKBOOK.md) for schematic/textbook diagramming recipes (orthographic layout cameras, centered labels, oblique planes, and winding checks).
 
 - **Single-import entry**: `import MathDraw.Plain` re-exports `MathDraw.Core`, `MathDraw.Core.Tuning`, and `MathDraw.Core.Dual` together with the helpers listed in this guide.
 - **Native Core carriers**: Every `Plain` helper constructs or transforms standard `MathDraw.Core` values (`Mesh3D`, `Curve3D`, `Scene3D`, `ViewSpec`, `Box2D`, `Draw a`). Core primitives and record constructors can be mixed freely without conversion.
-- **Zero naming collisions**: Core retains uppercase data constructors and primitive names; `Plain` uses lowercase prefixes (`default*`, `v*`, `plane*`, `mat*`, `stroke*`, `sil*`, `with*`, `*Node`, `sample*`).
+- Look for `default*` for presets, `with*` for record updates, `*Node` for scene builders and `sample*` for sampling.
 
 ### Design Conventions
 
@@ -23,7 +23,7 @@
 
 ### Quickstart: From Zero to Your First Figure
 
-A complete scene drawing a line segment, a tilted polygon, and a sphere centered at the origin takes just a few lines:
+This example draws a segment, a tilted triangle and a sphere centered at the origin, then writes `first.pdf`.
 
 ```haskell
 module Main (main) where
@@ -82,10 +82,6 @@ main = do
 ### 2.1 Re-exports & Pipeline Operator
 
 ```haskell
-module MathDraw.Core
-module MathDraw.Core.Tuning
-module MathDraw.Core.Dual
-
 infixl 8 |>
 (|>) :: a -> (a -> b) -> b
 ```
@@ -112,7 +108,7 @@ ink       :: Color
 
 - Unit helpers convert physical measurements to PostScript points (`1 inch = 72 pt`, `1 mm = 72 / 25.4 pt`, `1 cm = 72 / 2.54 pt`).
 - `rgb` and `gray` produce opaque sRGB colors (`alpha = 1.0`); `rgba` is a synonym for `Color`.
-- `mixColor t c1 c2` linearly interpolates all four RGBA channels (`(1 - t) * c1 + t * c2`).
+- `withAlpha a c` replaces the alpha channel. `mixColor t c1 c2` computes `(1 - t) * c1 + t * c2` per RGBA channel. Use `t` in `[0,1]` for interpolation. Neither helper clamps its arguments.
 - `ink` is a dark publication ink tone (`Color 0.11 0.14 0.19 1.0`).
 
 MathDraw dimensions called `pt` use the PostScript point (bp). Use `bp` in TeX for physical 1:1 alignment. One inch is 72 bp or 72.27 TeX pt.
@@ -131,7 +127,7 @@ vNorm   :: Vec3 -> Double
 vUnit   :: Vec3 -> Vec3
 vLerp   :: Double -> Vec3 -> Vec3 -> Vec3
 
--- Planes ax + by + cz + d = 0 (4; use planeFromPointNormal for arbitrary oblique planes)
+-- Planes ax + by + cz + d = 0
 planeXY              :: Double -> Plane3D
 planeXZ              :: Double -> Plane3D
 planeYZ              :: Double -> Plane3D
@@ -152,40 +148,41 @@ matApplyVec   :: Mat4 -> Vec3 -> Vec3
 ```
 
 - `vUnit` returns `(0.0, 0.0, 0.0)` when the input norm is `<= 1.0e-12` to avoid `NaN`.
-- `planeXY z0`, `planeXZ y0`, and `planeYZ x0` represent `z = z0`, `y = y0`, and `x = x0` with positive axis unit normals; `planeFromPointNormal p n` normalizes `n` via `vUnit`.
+- `planeXY z0`, `planeXZ y0`, and `planeYZ x0` represent `z = z0`, `y = y0`, and `x = x0` with positive axis unit normals; `planeFromPointNormal p n` normalizes `n` via `vUnit`. Supply a normal with length greater than `1.0e-12` to obtain a valid plane.
 - Matrix constructors return 16-element column-major matrices. Rotation angles are in radians. `matRotateAxis` uses Rodrigues’ formula; an axis longer than `1.0e-12` is a precondition (a zero/near-zero axis degenerates rather than returning identity—pass `matIdentity` yourself when the axis may vanish). To place a mesh in a scene, use `meshNodeAt` or set `nodeTransform`.
 - `matMul a b` computes standard matrix composition `a * b` (applying `b` first, then `a`). `matApplyPt` applies the full affine transform (including translation), while `matApplyVec` applies only the upper-left 3x3 linear part.
 
 ### 2.4 Canonical Defaults
 
 ```haskell
-defaultCamera     :: CameraSpec
-defaultLighting   :: LightingSpec
-defaultRender     :: RenderSpec
-defaultTuning     :: TuningSpec
-defaultView       :: ViewSpec
-defaultMaterial   :: MaterialSpec
-defaultSilhouette :: SilhouetteSpec
-defaultCylinder   :: CylinderSpec
-defaultSphere     :: SphereSpec
-defaultCone       :: ConeSpec
-defaultLoft       :: LoftSpec
-defaultExtrude    :: ExtrudeSpec
-defaultSweep      :: SweepSpec
-defaultRevolve    :: RevolveSpec
-defaultSplit      :: SplitSpec
-defaultPlaneCut   :: PlaneCutSpec
+defaultCamera      :: CameraSpec
+defaultLighting    :: LightingSpec
+defaultRender      :: RenderSpec
+defaultTuning      :: TuningSpec
+defaultView        :: ViewSpec
+defaultMaterial    :: MaterialSpec
+defaultSilhouette  :: SilhouetteSpec
+defaultCylinder    :: CylinderSpec
+defaultSphere      :: SphereSpec
+defaultCone        :: ConeSpec
+defaultLoft        :: LoftSpec
+defaultExtrude     :: ExtrudeSpec
+defaultSweep       :: SweepSpec
+defaultRevolve     :: RevolveSpec
+defaultSplit       :: SplitSpec
+defaultPlaneCut    :: PlaneCutSpec
 defaultImplicitCut :: ImplicitCutSpec
-defaultBool       :: BoolSpec
-defaultMeshImport :: MeshImportSpec
-defaultFlatten    :: AssetFlattenSpec
-defaultTextSpec   :: TextSpec
-assetText         :: TextSpec -> Color -> String -> Draw Asset2D
-defaultPdfSpec    :: PdfSpec
-pdf               :: FilePath -> Box2D -> Draw ()
-defaultWrap       :: WrapSpec
-defaultWrapStyle  :: WrapStyle
-defaultSsi        :: SsiSpec
+defaultBool        :: BoolSpec
+defaultMeshImport  :: MeshImportSpec
+defaultFlatten     :: AssetFlattenSpec
+defaultTextSpec    :: TextSpec
+assetText          :: TextSpec -> Color -> String -> Draw Asset2D
+defaultPdfSpec     :: PdfSpec
+defaultSvgSpec     :: SvgSpec
+pdf                :: FilePath -> Box2D -> Draw ()
+defaultWrap        :: WrapSpec
+defaultWrapStyle   :: WrapStyle
+defaultSsi         :: SsiSpec
 ```
 
 | Symbol | Type | Default Field Values |
@@ -212,6 +209,7 @@ defaultSsi        :: SsiSpec
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
+| `defaultSvgSpec` | `SvgSpec` | `SvgSpec 0 0` (re-exported from `MathDraw.Core`) |
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`, `wrapSubdivMax = 0.04` |
 | `defaultWrapStyle` | `WrapStyle` | `wrapOpacity = 1.0`, `wrapTint = Nothing`, `wrapBack = HideBack` |
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`, `ssiGridRes = 24`, `ssiTimeoutMs = Nothing`, `ssiMaxNewtonIters = 12`, `ssiTol = 1.0e-10`, `ssiMaxTraceSteps = 4000`, `ssiRequireSymbolic = False` |
@@ -234,40 +232,41 @@ geometryPen = (strokeSolid black 1.35)
   }
 ```
 
-
 ```haskell
-strokeSolid      :: Color -> Double -> StrokeStyle
-strokeDashed     :: Color -> Double -> Double -> Double -> StrokeStyle
-strokeDotted     :: Color -> Double -> Double -> StrokeStyle
+strokeSolid  :: Color -> Double -> StrokeStyle
+strokeDashed :: Color -> Double -> Double -> Double -> StrokeStyle
+strokeDotted :: Color -> Double -> Double -> StrokeStyle
 
-silSolid         :: StrokeStyle -> SilhouetteSpec
-silBoth          :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
-noSilhouette     :: SilhouetteSpec
+silSolid     :: StrokeStyle -> SilhouetteSpec
+silBoth      :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
+noSilhouette :: SilhouetteSpec
 
-meshNode         :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-meshNodeAt       :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-curveNode        :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
-poly3d           :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
-seg3d            :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
-doubleArrowCurve :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
-wrappedNode      :: Wrapped3D -> Scene3D
-labelNode        :: Label3D -> Scene3D
-marker3dNode     :: Marker3D -> Scene3D
+meshNode            :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
+meshNodeAt          :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
+curveNode           :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
+poly3d              :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
+seg3d               :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
+doubleArrowCurve    :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
+wrappedNode         :: Wrapped3D -> Scene3D
+labelNode           :: Label3D -> Scene3D
+marker3dNode        :: Marker3D -> Scene3D
 defaultOverlayLayer :: Overlay2DLayer
-overlayFromNodes :: [OverlayNode] -> Overlay2DLayer
-overlayFromPaths :: [Path2DItem] -> Overlay2DLayer
-pathItem         :: [PathCmd] -> Maybe Color -> Maybe StrokeStyle -> Path2DItem
-overlayFromStamps :: [StampedAsset2D] -> Overlay2DLayer
-overlayNode      :: Overlay2DLayer -> Scene3D
+overlayFromNodes    :: [OverlayNode] -> Overlay2DLayer
+overlayFromPaths    :: [Path2DItem] -> Overlay2DLayer
+pathItem            :: [PathCmd] -> Maybe Color -> Maybe StrokeStyle -> Path2DItem
+overlayFromStamps   :: [StampedAsset2D] -> Overlay2DLayer
+overlayNode         :: Overlay2DLayer -> Scene3D
 ```
 
 - `strokeDotted c w gap` sets the dash pattern to `[w, gap]` (dot length equal to stroke width).
 - `meshNode` places a mesh with `matIdentity`; `meshNodeAt xf` sets `nodeTransform = xf` without baking vertices.
 - `silBoth vis (AboveFills hid)` draws hidden outlines above the 3D fills. `seg3d vis (Just (InScene hid)) p q` lets the scene attenuate hidden segments. Choose independently for each pen. `curveNode`, `poly3d`, `seg3d` and `doubleArrowCurve` accept `Nothing` to omit hidden segments.
-- `HiddenLine` and `OpaqueOnly` determine which segments use the hidden pen. Set `outlineVisibility = HiddenLine` to count other translucent surfaces as outline blockers. `StrokeStyle` specifies the pen's alpha, width and dash lengths in pt.
+- `HiddenLine` and `OpaqueOnly` decide when to use the hidden pen. Set `outlineVisibility = HiddenLine` to count other translucent surfaces as outline blockers. Width and dash lengths are in bp. Stroke opacity is the alpha of `strokeColor` in `[0,1]`.
 - `doubleArrowCurve vis hid mk pts` places outward-pointing markers at both endpoints of `pts`: it uses native dual-end shaft trimming for `ConeMarker3D` and a zero-alpha reversed companion curve for 2D `ArrowMarker` so the stroke is painted once.
 
 **Note. `meshNode` and `meshNodeAt` return `Scene3D`. Use the `MeshNode` constructor for a node record.**
+
+`defaultOverlayLayer` has no clip, `FillNonZero`, opacity 1 and no nodes. `overlayFromNodes`, `overlayFromPaths` and `overlayFromStamps` use the same settings. `pathItem` uses `FillNonZero` for its fill.
 
 `Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](../../dev/SYMBOLS.md).
 
@@ -285,18 +284,18 @@ withMeshEdge     :: Maybe MeshEdge -> MaterialSpec -> MaterialSpec
 withSpecular     :: Double -> MaterialSpec -> MaterialSpec
 
 -- ViewSpec modifiers
-withCamera       :: CameraSpec -> ViewSpec -> ViewSpec
-withLighting     :: LightingSpec -> ViewSpec -> ViewSpec
-withRender       :: RenderSpec -> ViewSpec -> ViewSpec
-withTuning       :: Maybe TuningSpec -> ViewSpec -> ViewSpec
+withCamera   :: CameraSpec -> ViewSpec -> ViewSpec
+withLighting :: LightingSpec -> ViewSpec -> ViewSpec
+withRender   :: RenderSpec -> ViewSpec -> ViewSpec
+withTuning   :: Maybe TuningSpec -> ViewSpec -> ViewSpec
 
 -- RenderSpec modifiers
-withBgColor      :: Maybe Color -> RenderSpec -> RenderSpec
-withFog          :: Maybe FogSpec -> RenderSpec -> RenderSpec
+withBgColor :: Maybe Color -> RenderSpec -> RenderSpec
+withFog     :: Maybe FogSpec -> RenderSpec -> RenderSpec
 
 -- CameraSpec modifiers
-withOrtho        :: Double -> CameraSpec -> CameraSpec
-withClip         :: Double -> Double -> CameraSpec -> CameraSpec
+withOrtho :: Double -> CameraSpec -> CameraSpec
+withClip  :: Double -> Double -> CameraSpec -> CameraSpec
 ```
 
 - Each modifier updates one or two fields of its target record and is intended for `(|>)` chaining (e.g., `defaultMaterial |> withBaseColor c |> withShading Gouraud`).
@@ -311,15 +310,15 @@ sampleCurve      :: (Dual -> (Dual, Dual, Dual)) -> (Double, Double) -> Int -> C
 sampleCurveNum   :: (Double -> Pt3) -> (Double, Double) -> Int -> Curve3D
 ```
 
-- `sampleSurface` evaluates `f` with `evalSurfaceWithNormal` over a uniform `(uSegs + 1) x (vSegs + 1)` grid (clamped to `max 1`) and registers the resulting `ParamGridSpec` via `meshParamSurface` with analytical normals computed as the cross product of the two partial derivatives.
+- All four helpers use `max 1 segs` intervals per axis and include both endpoints. `sampleSurface` evaluates `f` on this grid with U varying fastest. It passes positions and the cross products of the U and V derivatives to `meshParamSurface`. For a periodic axis, make the two boundary samples coincide.
 - `sampleSurfaceNum` omits `paramNormals` (`[]`), letting `mathdraw-daemon` estimate smooth vertex normals from the mesh geometry; use it for piecewise or non-differentiable surfaces.
 - `sampleCurve` evaluates `f` with `evalWithDeriv` to populate both `curvePoints` and analytical `curveTangents`; `sampleCurveNum` leaves `curveTangents = []`.
 
 ### 2.8 Camera Auto-Framing
 
 ```haskell
-fitView       :: Double -> Viewport -> ViewSpec -> Scene3D -> Draw ViewSpec
-fitViewFrames :: Double -> Viewport -> ViewSpec -> [Scene3D] -> Draw ViewSpec
+fitView               :: Double -> Viewport -> ViewSpec -> Scene3D -> Draw ViewSpec
+fitViewFrames         :: Double -> Viewport -> ViewSpec -> [Scene3D] -> Draw ViewSpec
 fitViewPreparedFrames :: Double -> Viewport -> ViewSpec -> PreparedScene -> [[NodeUpdate]] -> Draw ViewSpec
 ```
 
@@ -340,8 +339,8 @@ padBox  :: Double -> Double -> Box2D -> Box2D
 runMathDrawDefault :: Draw a -> IO (Either DrawError a)
 ```
 
-- `hcatSep gap xs` and `vcatSep gap xs` intersperse `strutX gap` / `strutY gap` between elements before calling `hcat` / `vcat`.
-- `grid2D gapX gapY rows` arranges a 2D list of panels with horizontal spacing `gapX` and vertical spacing `gapY`.
+- `hcatSep` places boxes left to right, vertically centered. `vcatSep` stacks them top to bottom, horizontally centered. The gaps are in bp.
+- `grid2D gapX gapY rows` lays out each row independently with `hcatSep gapX` and centers the rows with `vcatSep gapY`. For aligned columns, give corresponding cells equal widths.
 - `padBox px py b` surrounds `b` with `strutX px` on left/right and `strutY py` on top/bottom.
 - `runMathDrawDefault` connects to the socket path in `MATHDRAW_SOCKET`, falling back to `/tmp/mathdraw-daemon.sock` when unset.
 
@@ -359,10 +358,11 @@ clipByRegion       :: [ProfileRegion] -> Overlay2DLayer -> Overlay2DLayer
 extrudeAsset       :: ExtrudeSpec -> Double -> Asset2D -> Draw Mesh3D
 ```
 
-- `regionFromRings` wraps `Core.regionFromPath` for polygon ring lists; `regionRect`, `regionDisk`, and `regionHalfPlane` construct common 2D building blocks.
-- `regionFromScalarFn` streams IEEE-754 little-endian `f64` samples via `Data.ByteString.Builder.doubleLE` into `Core.regionFromField`.
-- `paintRegion` and `clipByRegion` turn `regionComponents` into styled 2D overlay layers or raster/vector clipping masks (including holed and multi-island masks for `assetPixels` heatmaps).
-- `extrudeAsset spec h asset` composes `regionFromAsset h asset >>= meshExtrude spec`.
+- `regionFromRings` closes polygon rings and calls `regionFromPath` with `defaultFlatten` in `Draw`. `regionRect` takes opposite corners. `regionDisk center radius n` uses `max 3 n` sides.
+- `regionHalfPlane p n bounds` keeps the part of the rectangle where `(q - p) · n >= 0`. A normal shorter than `1e-12` or a rectangle of zero area gives an empty region.
+- `regionFromScalarFn spec level f` samples the rectangle including its boundaries, with X varying fastest. It packs one little-endian `Double` per sample into a single `ByteString` for `regionFromField`.
+- `paintRegion` fills or strokes the rings with `FillNonZero`. `clipByRegion comps layer` **replaces** that layer’s clip with an even-odd path. Nest the layer in an `OverlayGroup` to intersect two clips.
+- `extrudeAsset spec h asset` uses `h` for the height of the 2D profile in world units and `extrudeHeight spec` for its depth along Z. See the [centered glyph cutout](COOKBOOK.md).
 
 ### 2.11 Display-List Transform & Animation Presets
 
@@ -379,16 +379,17 @@ animSpecCompact   :: Int -> MdvaSpec
 ```
 
 - [MathDraw.Plain](../../../haskell/src/MathDraw/Plain.hs) defines `rdoWash`, `rdoGrid` and `rdoRim` as `RdoProfile 0.65 0.5 0.035`, `RdoProfile 0.45 0.5 0.025` and `RdoProfile 0.25 0.25 0.01`. These give maximum error and quantum in pt, then rate weight.
-- `transformLines grid rim` simplifies curves and mesh edges with `grid` and outlines with `rim`. `transformCompact` and `transformBalanced` apply 16 and 24 bands before simplifying lines. Both require a principal variance ratio of 0.96. Gamma is 0.86 or 0.90 and minimum area is 2 or 1 pt² respectively. `transformContours levels st` draws luminance contours. Use `transformBox program panel` to execute steps composed left to right with `<>`.
+- `transformLines grid rim` simplifies curve and edge strokes with `grid`, and outlines with `rim`. `transformContours levels st` draws luminance contours and simplifies lines. Compose steps left to right with `<>` and execute them with `transformBox program panel`.
+- `transformCompact` and `transformBalanced` convert surface meshes to 16 or 24 bands before simplifying strokes. Gamma is 0.86 or 0.90. Minimum component area is 2 or 1 bp² respectively, except on the base band. Nearly constant colors use luminance. Otherwise, if the leading RGB axis explains less than 96% of the variance, both presets report `SCALAR_VARIANCE_TOO_LOW`.
 - `shipoutSvg "page.svg" defaultSvgSpec panel` preserves normal precision. `animationSvgSpec = SvgSpec 0.075 2` allows up to 0.075 pt extra mesh displacement and 2 RGB8 levels of change per channel. Pass the export preset explicitly.
-- `animSpecCompact fps` builds a looping vector-only `MdvaSpec` at `fps` frames per second using `CoordI32PlanarDelta` with `mdvaCoordScale = 16.0` (1/16 pt quantization step, matching the daemon default) and `mdvaGopSize = 60`.
+- `animSpecCompact fps` takes a positive integer frame rate. It sets `CoordI32PlanarDelta`, `mdvaCoordScale = 16` (a 1/16 bp step), `mdvaGopSize = 60`, predictive paths, looping playback, vector-only export and a white background. The daemon uses 128 ticks per bp only if the RPC omits the scale. The Haskell preset sends 16 explicitly.
 
 ## 3. Example Suites
 
-The repository maintains parallel implementations of the complete demo and stress-test suites:
+The two directories overlap, and each also contains examples specific to its API.
 
 - `examples/core/{haskell,stress}`: Pure `MathDraw.Core` implementations with zero `MathDraw.Plain` dependency.
-- `examples/plain/{haskell,stress}`: Equivalent implementations built on `MathDraw.Plain`.
+- [Plain examples](../../../examples/plain/) use presets and helpers from `MathDraw.Plain` in both `haskell/` and `stress/`.
 
 ### Text and publication
 

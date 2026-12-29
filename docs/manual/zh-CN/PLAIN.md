@@ -2,17 +2,17 @@
 
 > English version: [`PLAIN.md`](../en/PLAIN.md)
 
-`MathDraw.Plain` 是直接构建在 `MathDraw.Core` 之上的单文件 Haskell2010 格式层（零 `LANGUAGE` 扩展），提供与 `mathdraw-core` 对齐的规范默认参数、纯记录管道运算符、三维向量/平面/矩阵代数、解析采样辅助函数与二维盒排版组合子。
+`MathDraw.Plain` 是建立在 `MathDraw.Core` 上的 Haskell2010 模块，提供预设、纯函数管道、向量与矩阵运算、解析采样和二维排版。
 
 ## 1. 架构与模块接口
 
-`MathDraw.Plain` 遵循 `plain.tex` 的定位：面向日常数学与工程绘图的轻量格式层，直接构建在 `MathDraw.Core` 微核之上，独立于未来的 `MathDraw.Std` 格式（两者互不依赖）。
+该模块借鉴 `plain.tex` 的方式。可以先选用预设，再按图形需要修改对应的记录字段。
 
 > **两份手册怎么配合使用？** 日常绘图优先直接使用 `MathDraw.Plain`（本手册）；仅在需要底层不可约原语或查阅完整记录字段列表时再查 [`PRIMITIVES.md`](PRIMITIVES.md)。绘制教科书/论文示意图的常见范式与避坑技巧（正交布局相机、居中标注、任意斜平面与绕序排查）见 [`COOKBOOK.md`](COOKBOOK.md)。
 
 - **单行导入入口**：`import MathDraw.Plain` 完整重导出 `MathDraw.Core`、`MathDraw.Core.Tuning` 与 `MathDraw.Core.Dual`，并提供本手册列出的辅助符号。
 - **原生 Core 载体**：所有 `Plain` 辅助函数构造或变换的都是标准 `MathDraw.Core` 值（`Mesh3D`、`Curve3D`、`Scene3D`、`ViewSpec`、`Box2D`、`Draw a`）。可随时与底层 `Core` 原语及记录构造子自由混用，无需任何转换。
-- **零命名冲突**：`Core` 保留大写数据构造子与底层原语名；`Plain` 统一采用小写前缀（`default*`、`v*`、`plane*`、`mat*`、`stroke*`、`sil*`、`with*`、`*Node`、`sample*`）。
+- 按名称可找到常用操作。`default*` 提供预设，`with*` 更新记录，`*Node` 构造场景，`sample*` 执行采样。
 
 ### 设计约定
 
@@ -23,7 +23,7 @@
 
 ### 快速上手：从零到第一张图
 
-仅用几行代码即可画出一条线段与一个空间三角形并导出 PDF：
+下例绘制一条线段、一个倾斜三角形和一个以原点为球心的球体，输出 `first.pdf`。
 
 ```haskell
 module Main (main) where
@@ -82,10 +82,6 @@ main = do
 ### 2.1 重导出模块与管道运算符
 
 ```haskell
-module MathDraw.Core
-module MathDraw.Core.Tuning
-module MathDraw.Core.Dual
-
 infixl 8 |>
 (|>) :: a -> (a -> b) -> b
 ```
@@ -112,7 +108,7 @@ ink       :: Color
 
 - 单位换算函数将物理长度转换为 PostScript 点（`1 inch = 72 pt`，`1 mm = 72 / 25.4 pt`，`1 cm = 72 / 2.54 pt`）。
 - `rgb` 与 `gray` 生成不透明 sRGB 颜色（`alpha = 1.0`）；`rgba` 是 `Color` 的同义词。
-- `mixColor t c1 c2` 对全部四个 RGBA 分量做线性插值（`(1 - t) * c1 + t * c2`）。
+- `withAlpha a c` 替换透明度通道。`mixColor t c1 c2` 对 RGBA 四个通道分别计算 `(1 - t) * c1 + t * c2`。插值时取 `t` 在 `[0,1]` 内，两个函数都不截断输入。
 - `ink` 为出版级深墨色（`Color 0.11 0.14 0.19 1.0`）。
 
 MathDraw 接口的 `pt` 为 PostScript 点（bp）。在 TeX 中同尺寸对应 `bp`。1 in = 72 bp = 72.27 TeX pt。
@@ -131,7 +127,7 @@ vNorm   :: Vec3 -> Double
 vUnit   :: Vec3 -> Vec3
 vLerp   :: Double -> Vec3 -> Vec3 -> Vec3
 
--- Planes ax + by + cz + d = 0 (4; 任意斜平面请直接用 planeFromPointNormal)
+-- Planes ax + by + cz + d = 0
 planeXY              :: Double -> Plane3D
 planeXZ              :: Double -> Plane3D
 planeYZ              :: Double -> Plane3D
@@ -152,40 +148,41 @@ matApplyVec   :: Mat4 -> Vec3 -> Vec3
 ```
 
 - 当输入向量模长 `<= 1.0e-12` 时，`vUnit` 返回 `(0.0, 0.0, 0.0)` 以避免产生 `NaN`。
-- `planeXY z0`、`planeXZ y0` 与 `planeYZ x0` 分别表示法向沿正坐标轴的平面 `z = z0`、`y = y0`、`x = x0`；`planeFromPointNormal p n` 会通过 `vUnit` 归一化 `n`。
+- `planeXY z0`、`planeXZ y0` 与 `planeYZ x0` 分别表示法向沿正坐标轴的平面 `z = z0`、`y = y0`、`x = x0`；`planeFromPointNormal p n` 会通过 `vUnit` 归一化 `n`。要得到有效平面，法向量长度须大于 `1.0e-12`。
 - 矩阵构造器返回 16 元列主序矩阵。旋转角以弧度计。`matRotateAxis` 采用罗德里格斯公式，轴向量长度大于 `1.0e-12` 为调用前置条件（零向量或近似零向量不会报错也不会返回单位阵，而会退化为对角 `cos a`；轴可能退化时请自行改用 `matIdentity`）。变换用于场景时，通过 `meshNodeAt` 或 `nodeTransform` 设置。
 - `matMul a b` 计算标准矩阵乘积 `a * b`（先施加 `b`，再施加 `a`）。`matApplyPt` 施加完整仿射变换（含平移），`matApplyVec` 仅施加左上角 3×3 线性部分。
 
 ### 2.4 规范默认记录
 
 ```haskell
-defaultCamera     :: CameraSpec
-defaultLighting   :: LightingSpec
-defaultRender     :: RenderSpec
-defaultTuning     :: TuningSpec
-defaultView       :: ViewSpec
-defaultMaterial   :: MaterialSpec
-defaultSilhouette :: SilhouetteSpec
-defaultCylinder   :: CylinderSpec
-defaultSphere     :: SphereSpec
-defaultCone       :: ConeSpec
-defaultLoft       :: LoftSpec
-defaultExtrude    :: ExtrudeSpec
-defaultSweep      :: SweepSpec
-defaultRevolve    :: RevolveSpec
-defaultSplit      :: SplitSpec
-defaultPlaneCut   :: PlaneCutSpec
+defaultCamera      :: CameraSpec
+defaultLighting    :: LightingSpec
+defaultRender      :: RenderSpec
+defaultTuning      :: TuningSpec
+defaultView        :: ViewSpec
+defaultMaterial    :: MaterialSpec
+defaultSilhouette  :: SilhouetteSpec
+defaultCylinder    :: CylinderSpec
+defaultSphere      :: SphereSpec
+defaultCone        :: ConeSpec
+defaultLoft        :: LoftSpec
+defaultExtrude     :: ExtrudeSpec
+defaultSweep       :: SweepSpec
+defaultRevolve     :: RevolveSpec
+defaultSplit       :: SplitSpec
+defaultPlaneCut    :: PlaneCutSpec
 defaultImplicitCut :: ImplicitCutSpec
-defaultBool       :: BoolSpec
-defaultMeshImport :: MeshImportSpec
-defaultFlatten    :: AssetFlattenSpec
-defaultTextSpec   :: TextSpec
-assetText         :: TextSpec -> Color -> String -> Draw Asset2D
-defaultPdfSpec    :: PdfSpec
-pdf               :: FilePath -> Box2D -> Draw ()
-defaultWrap       :: WrapSpec
-defaultWrapStyle  :: WrapStyle
-defaultSsi        :: SsiSpec
+defaultBool        :: BoolSpec
+defaultMeshImport  :: MeshImportSpec
+defaultFlatten     :: AssetFlattenSpec
+defaultTextSpec    :: TextSpec
+assetText          :: TextSpec -> Color -> String -> Draw Asset2D
+defaultPdfSpec     :: PdfSpec
+defaultSvgSpec     :: SvgSpec
+pdf                :: FilePath -> Box2D -> Draw ()
+defaultWrap        :: WrapSpec
+defaultWrapStyle   :: WrapStyle
+defaultSsi         :: SsiSpec
 ```
 
 | 符号 | 类型 | 默认字段值 |
@@ -212,6 +209,7 @@ defaultSsi        :: SsiSpec
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
+| `defaultSvgSpec` | `SvgSpec` | `SvgSpec 0 0`（从 `MathDraw.Core` 重新导出） |
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`、`wrapSubdivMax = 0.04` |
 | `defaultWrapStyle` | `WrapStyle` | `wrapOpacity = 1.0`、`wrapTint = Nothing`、`wrapBack = HideBack` |
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`、`ssiGridRes = 24`、`ssiTimeoutMs = Nothing`、`ssiMaxNewtonIters = 12`、`ssiTol = 1.0e-10`、`ssiMaxTraceSteps = 4000`、`ssiRequireSymbolic = False` |
@@ -234,40 +232,41 @@ geometryPen = (strokeSolid black 1.35)
   }
 ```
 
-
 ```haskell
-strokeSolid      :: Color -> Double -> StrokeStyle
-strokeDashed     :: Color -> Double -> Double -> Double -> StrokeStyle
-strokeDotted     :: Color -> Double -> Double -> StrokeStyle
+strokeSolid  :: Color -> Double -> StrokeStyle
+strokeDashed :: Color -> Double -> Double -> Double -> StrokeStyle
+strokeDotted :: Color -> Double -> Double -> StrokeStyle
 
-silSolid         :: StrokeStyle -> SilhouetteSpec
-silBoth          :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
-noSilhouette     :: SilhouetteSpec
+silSolid     :: StrokeStyle -> SilhouetteSpec
+silBoth      :: StrokeStyle -> HiddenStroke -> SilhouetteSpec
+noSilhouette :: SilhouetteSpec
 
-meshNode         :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-meshNodeAt       :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
-curveNode        :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
-poly3d           :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
-seg3d            :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
-doubleArrowCurve :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
-wrappedNode      :: Wrapped3D -> Scene3D
-labelNode        :: Label3D -> Scene3D
-marker3dNode     :: Marker3D -> Scene3D
+meshNode            :: Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
+meshNodeAt          :: Mat4 -> Mesh3D -> MaterialSpec -> SilhouetteSpec -> Scene3D
+curveNode           :: Curve3D -> StrokeStyle -> Maybe HiddenStroke -> Scene3D
+poly3d              :: StrokeStyle -> Maybe HiddenStroke -> [Pt3] -> Scene3D
+seg3d               :: StrokeStyle -> Maybe HiddenStroke -> Pt3 -> Pt3 -> Scene3D
+doubleArrowCurve    :: StrokeStyle -> Maybe HiddenStroke -> MarkerKind -> [Pt3] -> Scene3D
+wrappedNode         :: Wrapped3D -> Scene3D
+labelNode           :: Label3D -> Scene3D
+marker3dNode        :: Marker3D -> Scene3D
 defaultOverlayLayer :: Overlay2DLayer
-overlayFromNodes :: [OverlayNode] -> Overlay2DLayer
-overlayFromPaths :: [Path2DItem] -> Overlay2DLayer
-pathItem         :: [PathCmd] -> Maybe Color -> Maybe StrokeStyle -> Path2DItem
-overlayFromStamps :: [StampedAsset2D] -> Overlay2DLayer
-overlayNode      :: Overlay2DLayer -> Scene3D
+overlayFromNodes    :: [OverlayNode] -> Overlay2DLayer
+overlayFromPaths    :: [Path2DItem] -> Overlay2DLayer
+pathItem            :: [PathCmd] -> Maybe Color -> Maybe StrokeStyle -> Path2DItem
+overlayFromStamps   :: [StampedAsset2D] -> Overlay2DLayer
+overlayNode         :: Overlay2DLayer -> Scene3D
 ```
 
 - `strokeDotted c w gap` 将虚线模式设为 `[w, gap]`（点长等于线宽）。
 - `meshNode` 以 `matIdentity` 放置网格；`meshNodeAt xf` 设置 `nodeTransform = xf` 而不烘焙顶点。
 - `silBoth vis (AboveFills hid)` 让被遮挡的网格轮廓在三维填充之后绘制。`seg3d vis (Just (InScene hid)) p q` 让线段的隐藏笔随场景合成。同一场景可以逐笔选择。`curveNode`、`poly3d`、`seg3d` 和 `doubleArrowCurve` 的隐藏笔均可填 `Nothing` 以省略隐藏段。
-- `HiddenLine` 和 `OpaqueOnly` 决定哪些区段使用隐藏笔。要让外部半透明面也触发隐藏轮廓，设置 `outlineVisibility = HiddenLine`。笔的透明度、线宽和虚线长度（pt）均由 `StrokeStyle` 指定。
+- `HiddenLine` 和 `OpaqueOnly` 决定何时使用隐藏笔。要让外部半透明面也触发隐藏轮廓，设置 `outlineVisibility = HiddenLine`。线宽与虚线长度用 bp，笔的不透明度取 `strokeColor` 的 alpha 分量，范围 `[0,1]`。
 - `doubleArrowCurve vis hid mk pts` 在 `pts` 两端放置朝外箭头：`ConeMarker3D` 直接复用引擎原生双端箭杆裁剪，二维 `ArrowMarker` 则附加一条零透明度反向伴随曲线以保证主线只绘制一次。
 
 **注意：`meshNode` 与 `meshNodeAt` 返回 `Scene3D`，不是 `MeshNode` 记录。需要记录时使用 `MeshNode` 构造器。**
+
+`defaultOverlayLayer` 不设裁剪，采用 `FillNonZero`，不透明度为 1，节点列表为空。`overlayFromNodes`、`overlayFromPaths` 和 `overlayFromStamps` 使用相同设置。`pathItem` 的填充规则为 `FillNonZero`。
 
 `Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](../../dev/SYMBOLS.md)
 
@@ -285,18 +284,18 @@ withMeshEdge     :: Maybe MeshEdge -> MaterialSpec -> MaterialSpec
 withSpecular     :: Double -> MaterialSpec -> MaterialSpec
 
 -- ViewSpec modifiers
-withCamera       :: CameraSpec -> ViewSpec -> ViewSpec
-withLighting     :: LightingSpec -> ViewSpec -> ViewSpec
-withRender       :: RenderSpec -> ViewSpec -> ViewSpec
-withTuning       :: Maybe TuningSpec -> ViewSpec -> ViewSpec
+withCamera   :: CameraSpec -> ViewSpec -> ViewSpec
+withLighting :: LightingSpec -> ViewSpec -> ViewSpec
+withRender   :: RenderSpec -> ViewSpec -> ViewSpec
+withTuning   :: Maybe TuningSpec -> ViewSpec -> ViewSpec
 
 -- RenderSpec modifiers
-withBgColor      :: Maybe Color -> RenderSpec -> RenderSpec
-withFog          :: Maybe FogSpec -> RenderSpec -> RenderSpec
+withBgColor :: Maybe Color -> RenderSpec -> RenderSpec
+withFog     :: Maybe FogSpec -> RenderSpec -> RenderSpec
 
 -- CameraSpec modifiers
-withOrtho        :: Double -> CameraSpec -> CameraSpec
-withClip         :: Double -> Double -> CameraSpec -> CameraSpec
+withOrtho :: Double -> CameraSpec -> CameraSpec
+withClip  :: Double -> Double -> CameraSpec -> CameraSpec
 ```
 
 - 每个修改器更新目标记录的一到两个字段，专为 `(|>)` 管道链式调用设计（例如 `defaultMaterial |> withBaseColor c |> withShading Gouraud`）。
@@ -311,15 +310,15 @@ sampleCurve      :: (Dual -> (Dual, Dual, Dual)) -> (Double, Double) -> Int -> C
 sampleCurveNum   :: (Double -> Pt3) -> (Double, Double) -> Int -> Curve3D
 ```
 
-- `sampleSurface` 在均匀 `(uSegs + 1) × (vSegs + 1)` 网格（分段数下限为 1）上通过 `evalSurfaceWithNormal` 计算两个偏导向量的叉积作为解析法向，并调用 `meshParamSurface` 注册生成的 `ParamGridSpec`。
+- 四个采样函数都将每个方向的分段数取为 `max 1 segs`，并包含两个端点。`sampleSurface` 按 U 变化最快的顺序求值，将位置和 U、V 偏导向量的叉积传给 `meshParamSurface`。周期方向的两个边界样本应重合。
 - `sampleSurfaceNum` 将 `paramNormals` 留空（`[]`），交由 `mathdraw-daemon` 根据几何自动估计平滑顶点法向；适用于分段或非可微曲面。
 - `sampleCurve` 通过 `evalWithDeriv` 同时填充 `curvePoints` 与解析 `curveTangents`；`sampleCurveNum` 保留 `curveTangents = []`。
 
 ### 2.8 相机自动取景
 
 ```haskell
-fitView       :: Double -> Viewport -> ViewSpec -> Scene3D -> Draw ViewSpec
-fitViewFrames :: Double -> Viewport -> ViewSpec -> [Scene3D] -> Draw ViewSpec
+fitView               :: Double -> Viewport -> ViewSpec -> Scene3D -> Draw ViewSpec
+fitViewFrames         :: Double -> Viewport -> ViewSpec -> [Scene3D] -> Draw ViewSpec
 fitViewPreparedFrames :: Double -> Viewport -> ViewSpec -> PreparedScene -> [[NodeUpdate]] -> Draw ViewSpec
 ```
 
@@ -340,8 +339,8 @@ padBox  :: Double -> Double -> Box2D -> Box2D
 runMathDrawDefault :: Draw a -> IO (Either DrawError a)
 ```
 
-- `hcatSep gap xs` 与 `vcatSep gap xs` 在元素间插入 `strutX gap` / `strutY gap` 后调用 `hcat` / `vcat`。
-- `grid2D gapX gapY rows` 按水平间距 `gapX`、垂直间距 `gapY` 排布二维面板列表。
+- `hcatSep` 从左到右排列，纵向居中。`vcatSep` 从上到下排列，横向居中。间距单位为 bp。
+- `grid2D gapX gapY rows` 先用 `hcatSep gapX` 独立排列每一行，再用 `vcatSep gapY` 居中叠放各行。需要列对齐时，让各行相应单元格等宽。
 - `padBox px py b` 在 `b` 的左右添加 `strutX px`、上下添加 `strutY py`。
 - `runMathDrawDefault` 读取环境变量 `MATHDRAW_SOCKET` 中的套接字路径，未设置时默认连接 `/tmp/mathdraw-daemon.sock`。
 
@@ -359,9 +358,11 @@ clipByRegion       :: [ProfileRegion] -> Overlay2DLayer -> Overlay2DLayer
 extrudeAsset       :: ExtrudeSpec -> Double -> Asset2D -> Draw Mesh3D
 ```
 
-- `regionFromRings` 以 3 行纯函数包装 `Core.regionFromPath`；`regionRect`、`regionDisk`、`regionHalfPlane` 构造常用二维基础区域。
-- `regionFromScalarFn` 通过 `Data.ByteString.Builder.doubleLE` 打包标量场并调用 `Core.regionFromField`。
-- `paintRegion` 与 `clipByRegion` 将 `regionComponents` 转为二维填色/描边层或带孔/多孤岛光栅热图裁剪遮罩；`extrudeAsset` 等价于 `regionFromAsset h asset >>= meshExtrude spec`。
+- `regionFromRings` 闭合多边形环，在 `Draw` 中以 `defaultFlatten` 调用 `regionFromPath`。`regionRect` 接受两个对角点。`regionDisk center radius n` 采用 `max 3 n` 条边。
+- `regionHalfPlane p n bounds` 保留矩形内满足 `(q - p) · n >= 0` 的部分。法向量长度小于 `1e-12` 或矩形面积为零时得到空区域。
+- `regionFromScalarFn spec level f` 在包含边界的矩形网格上采样，X 变化最快。每个样本按小端 `Double` 编码，全部装入一份 `ByteString` 后交给 `regionFromField`。
+- `paintRegion` 以 `FillNonZero` 填充或描边。`clipByRegion comps layer` 以奇偶路径**替换**该层原有的裁剪。需要两次裁剪取交集时，用 `OverlayGroup` 嵌套图层。
+- `extrudeAsset spec h asset` 的 `h` 是二维轮廓在世界坐标中的高度，`extrudeHeight spec` 是沿 Z 轴的拉伸深度。参见[居中字形镂空示例](COOKBOOK.md)。
 
 ### 2.11 显示列表变换与动画预设
 
@@ -378,16 +379,17 @@ animSpecCompact   :: Int -> MdvaSpec
 ```
 
 - [MathDraw.Plain](../../../haskell/src/MathDraw/Plain.hs) 的 `rdoWash`、`rdoGrid`、`rdoRim` 分别取 `RdoProfile 0.65 0.5 0.035`、`RdoProfile 0.45 0.5 0.025`、`RdoProfile 0.25 0.25 0.01`。前两项是几何误差上限和坐标量化步长，单位为 pt。第三项是编码代价权重。
-- `transformLines grid rim` 分别化简空间曲线与网格边、轮廓线。`transformCompact` 与 `transformBalanced` 对曲面做 16 级与 24 级色带，再化简线条。两者的主成分方差占比要求均为 0.96，指数分别为 0.86 和 0.90，最小区域为 2 和 1 pt²。`transformContours levels st` 生成指定笔样的亮度等值线。用 `transformBox program panel` 执行，`<>` 按从左到右的顺序组合。
+- `transformLines grid rim` 分别用 `grid` 化简曲线与网格边、用 `rim` 化简轮廓。`transformContours levels st` 生成亮度等值线并化简线条。用 `<>` 从左到右组合步骤，通过 `transformBox program panel` 执行。
+- `transformCompact` 和 `transformBalanced` 先将曲面网格转成 16 或 24 级色带，再化简线条。指数分别为 0.86 和 0.90，除底层色带外的最小连通区域面积分别为 2 和 1 bp²。颜色近似恒定时使用亮度。其余情况下，若 RGB 第一主成分解释的方差不足 96%，两种预设均报 `SCALAR_VARIANCE_TOO_LOW`。
 - `shipoutSvg "page.svg" defaultSvgSpec panel` 保持原精度。`animationSvgSpec = SvgSpec 0.075 2` 允许动画网格附加位移不超过 0.075 pt，每个 RGB8 分量最多变化 2 级。静态导出和动画参数均由调用者显式传入。
-- `animSpecCompact fps` 构造帧率为 `fps` 的纯矢量循环 `MdvaSpec`，采用 `CoordI32PlanarDelta`、`mdvaCoordScale = 16.0`（量化步长 `1 / 16 pt`，与 daemon 默认值一致）及 `mdvaGopSize = 60`。
+- `animSpecCompact fps` 接受正整数帧率，使用 `CoordI32PlanarDelta`、`mdvaCoordScale = 16`（量化步长 1/16 bp）、`mdvaGopSize = 60`，启用路径预测、循环播放、纯矢量导出和白色背景。守护进程在 RPC 省略比例时才采用每 bp 128 个刻度，Haskell 预设会显式传入 16。
 
 ## 3. 示例集对照
 
-仓库同时维护两套完整等价的演示与压测示例集：
+两个目录有部分同题样例，也各有独立的示例。
 
 - `examples/core/{haskell,stress}`：纯 `MathDraw.Core` 实现，不依赖 `MathDraw.Plain`。
-- `examples/plain/{haskell,stress}`：基于 `MathDraw.Plain` 的等价实现。
+- [Plain 示例](../../../examples/plain/)的 `haskell/` 和 `stress/` 使用 `MathDraw.Plain` 的预设和辅助函数。
 
 ### 文字和出版
 
