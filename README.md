@@ -304,7 +304,9 @@ lab/scripts/mathdraw-lab saddle_xy.hs --watch --preview -o saddle_xy.pdf
   - `--poll-ms <ms>` / `--debounce-ms <ms>` — polling and coalescing intervals (default: `80`)
   - `--on-render <cmd>` — invoke a command (without shell expansion) with the output path after each publish
 
-External watchers such as `ghcid` can also drive single-shot `mathdraw-lab`, and interactive `MathDraw.Plain` / `MathDraw.Core` sessions can re-render from `cabal repl` (see [Quickstart](docs/manual/en/QUICKSTART.md)). For details and save-to-PDF timings, see [Lab README](lab/README.md) and [watch benchmarks](lab/evidence/watch.md).
+Because `mathdraw-lab --watch` invokes `ghc -M` (~161–175 ms) and `ghc --make -O0` (~619–690 ms) on every save, warm edits typically take ~0.8–1.3 s end-to-end for 2D plots and ~1.5 s for dense 3D scenes—even though daemon rendering for 2D is only ~7 ms. For sub-20 ms 2D iteration (and ~154 ms for the 3D torus-knot benchmark), evaluate `runFigure` inside a persistent GHCi session (`:r` + `runFigure` in `cabal repl`, or via `ghcid --test=...` directly in GHCi rather than shelling out to single-shot `mathdraw-lab`).
+
+See [Lab README](lab/README.md), [Quickstart](docs/manual/en/QUICKSTART.md), and [watch benchmarks](lab/evidence/watch.md) for full measurements and phase breakdowns.
 
 ## CLI & Shipped Binaries
 
