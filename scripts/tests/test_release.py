@@ -276,7 +276,8 @@ def check_package(root, folder):
     cabal = (share / "haskell/mathdraw.cabal").read_text()
     cabal_version, = [line.split()[1] for line in cabal.splitlines() if line.startswith("version:")]
     assert parsed_manifest["haskell"] == cabal_version
-    assert (share / "docs/dev/CORE_AUDIT.md").is_file()
+    assert (share / "docs/manual/en/SYMBOLS.md").is_file()
+    assert (share / "docs/manual/zh-CN/SYMBOLS.md").is_file()
     try:
         for field in ("cas", "core_rpc"):
             tampered = dict(parsed_manifest)

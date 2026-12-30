@@ -94,7 +94,7 @@ main = runMathDrawDefault example >>= either (die . show) pure
 | 使用 Giac 符号计算（CAS）或排查协议问题 | [`CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
 | 了解 Rust 内核、消隐（HLR）与导出器架构 | [`ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
-[Plain/Core 符号速查](../../dev/SYMBOLS.md)列出本教程常用助手的签名与导入位置。
+[Plain/Core 符号速查](SYMBOLS.md)列出本教程常用助手的签名与导入位置。
 
 ### 2.1 怎么读函数的类型签名与参数说明
 
@@ -201,7 +201,7 @@ main = do
 
 保持守护进程运行，执行 `cabal run --offline exe:first-plot`，打开 `review/first_plot.pdf` 或 `review/first_plot.svg`。
 
-- `rgb` 构造 RGB 颜色，`withAlpha 0.50` 设为半透明，`black` 和 `white` 是 Plain 的颜色常量。`strokeSolid` 根据颜色和线宽生成描边。`defaultTextSpec` 让 `assetText` 使用默认文字排版。签名见[符号速查](../../dev/SYMBOLS.md)。
+- `rgb` 构造 RGB 颜色，`withAlpha 0.50` 设为半透明，`black` 和 `white` 是 Plain 的颜色常量。`strokeSolid` 根据颜色和线宽生成描边。`defaultTextSpec` 让 `assetText` 使用默认文字排版。签名见[符号速查](SYMBOLS.md)。
 - `StampedAsset2D x y width height asset color` 依次接收左下角坐标、显示宽高、资产和颜色覆盖。坐标与尺寸都用 PostScript 点（bp）。`Nothing` 保留原颜色，`Just col` 指定覆盖色。例子直接用 `assetSizePt` 保留文字的自然尺寸。
 - `Overlay2DLayer clip clipRule opacity nodes` 按节点顺序绘制路径、贴印和子组。Plain 的 `overlayFromNodes` 默认无裁剪、非零绕数、整层不透明度 1。`overlayFromPaths` 只接收路径项。`Path2DItem cmds fill fillRule stroke` 的填充规则与图层裁剪规则独立。
 - `Overlay2DLayer` 自身没有 `Monoid` 实例。`overlayNode` 把每层包装成 `Scene3D`，再用 `mconcat` 按给定顺序合成，保留各层裁剪。这里的矢量底层先画，文字和蓝线所在上层后画。

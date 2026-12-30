@@ -13,7 +13,7 @@ Four Haskell2010 modules (zero `LANGUAGE` pragmas) are exposed by the `mathdraw`
 - `MathDraw.Core.Dual`: Standalone pure first-order forward-mode dual numbers (`Dual`, `constD`, `evalWithDeriv`, `evalSurfaceWithNormal`) for analytic derivatives and surface normals. It is intentionally not re-exported by `MathDraw.Core`; users import `MathDraw.Core.Dual` directly or via `MathDraw.Plain`.
 - [`MathDraw.Plain`](PLAIN.md) re-exports all three modules and adds presets such as `defaultView` and `defaultTuning`, sampling and layout helpers.
 
-See the [Plain/Core symbol index](../../dev/SYMBOLS.md) for helpers such as `meshNode` and `rgb`. The Haskell list includes `drawError` and `withScope`, which produce `Draw` actions. It lists `runMathDraw` separately as the session runner, since it returns `IO`. Pure constructors, accessors, and box combinators are listed separately. The RPC list includes wire lifecycle requests and groups the three basic solids under `RegisterPrimitive`.
+See the [Plain/Core symbol index](SYMBOLS.md) for helpers such as `meshNode` and `rgb`. The Haskell list includes `drawError` and `withScope`, which produce `Draw` actions. It lists `runMathDraw` separately as the session runner, since it returns `IO`. Pure constructors, accessors, and box combinators are listed separately. The RPC list includes wire lifecycle requests and groups the three basic solids under `RegisterPrimitive`.
 
 ### Evaluation Model
 

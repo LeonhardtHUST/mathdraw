@@ -1,6 +1,6 @@
 # Plain / Core Symbol Index
 
-For everyday drawing, `import MathDraw.Plain`. It re-exports `MathDraw.Core`, `MathDraw.Core.Tuning`, and `MathDraw.Core.Dual`, and provides the helpers below. **All symbols in this table are defined by `MathDraw.Plain`, not `MathDraw.Core`.** For Core types and primitives, see [Core Primitives Reference](../manual/en/PRIMITIVES.md) ([中文](../manual/zh-CN/PRIMITIVES.md)).
+For everyday drawing, `import MathDraw.Plain`. It re-exports `MathDraw.Core`, `MathDraw.Core.Tuning`, and `MathDraw.Core.Dual`, and provides the helpers below. **All symbols in this table are defined by `MathDraw.Plain`, not `MathDraw.Core`.** For Core types and primitives, see [Core Primitives Reference](PRIMITIVES.md) ([中文](../zh-CN/PRIMITIVES.md)).
 
 | Symbol | Signature | Purpose |
 | --- | --- | --- |
@@ -27,8 +27,8 @@ For everyday drawing, `import MathDraw.Plain`. It re-exports `MathDraw.Core`, `M
 | `defaultRevolve` | `RevolveSpec` | Default revolve options (`revolveClampFull = True`, `revolveClosedV = False`, `revolveCapEnds = False`). |
 | `extrudeAsset` | `ExtrudeSpec -> Double -> Asset2D -> Draw Mesh3D` | Extrude a vector asset via `regionFromAsset` and `meshExtrude`. |
 
-- `StrokeStyle`, `LineJoin`, and `LineCap` are defined in `MathDraw.Core` and re-exported by `MathDraw.Plain`. `strokeSolid` defaults to `JoinRound`, `CapRound`, and miter limit `4`. See [Strokes, Silhouettes & Scene Node Builders](../manual/en/PLAIN.md#25-strokes-silhouettes--scene-node-builders).
+- `StrokeStyle`, `LineJoin`, and `LineCap` are defined in `MathDraw.Core` and re-exported by `MathDraw.Plain`. `strokeSolid` defaults to `JoinRound`, `CapRound`, and miter limit `4`. See [Strokes, Silhouettes & Scene Node Builders](PLAIN.md#25-strokes-silhouettes--scene-node-builders).
 - **`meshNode` returns `Scene3D`.** `MeshNode` is the Core record constructor (`MeshNode mesh transform material silhouette`), placed in `sceneMeshes` when building scenes manually.
 - **`Overlay2DLayer` has no `Monoid` instance.** Compose layers via `mconcat (map overlayNode layers)` (preserving list order and per-layer clips), or assign the ordered list directly to `sceneOverlays2d`.
 
-[Plain Reference](../manual/en/PLAIN.md) ([中文](../manual/zh-CN/PLAIN.md)) · [Quickstart](../manual/en/QUICKSTART.md) ([中文](../manual/zh-CN/QUICKSTART.md))
+[Plain Reference](PLAIN.md) ([中文](../zh-CN/PLAIN.md)) · [Quickstart](QUICKSTART.md) ([中文](../zh-CN/QUICKSTART.md)) · [中文版](../zh-CN/SYMBOLS.md)

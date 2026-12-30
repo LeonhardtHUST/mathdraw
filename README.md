@@ -6,7 +6,7 @@ From precise mathematical illustrations and scientific visualization to expressi
 
 Its native vector pipeline produces publication-quality PDF and SVG, alongside interactive GLB models, compact vector animations (MDVA and HTML), and offline video exports.
 
-[Quickstart](docs/manual/en/QUICKSTART.md) ([中文](docs/manual/zh-CN/QUICKSTART.md)) · [Cookbook](docs/manual/en/COOKBOOK.md) ([中文](docs/manual/zh-CN/COOKBOOK.md)) · [Primitives](docs/manual/en/PRIMITIVES.md) ([中文](docs/manual/zh-CN/PRIMITIVES.md)) · [Plain Format](docs/manual/en/PLAIN.md) ([中文](docs/manual/zh-CN/PLAIN.md)) · [Lab API](lab/API_REFERENCE.md) · [Architecture](docs/dev/ARCHITECTURE.md) · [Symbols](docs/dev/SYMBOLS.md) · [CAS Adapter](docs/dev/CAS_ADAPTER.md) · [Roadmap](docs/dev/ROADMAP.md) · [License](LICENSE)
+[Quickstart](docs/manual/en/QUICKSTART.md) ([中文](docs/manual/zh-CN/QUICKSTART.md)) · [Cookbook](docs/manual/en/COOKBOOK.md) ([中文](docs/manual/zh-CN/COOKBOOK.md)) · [Primitives](docs/manual/en/PRIMITIVES.md) ([中文](docs/manual/zh-CN/PRIMITIVES.md)) · [Plain Format](docs/manual/en/PLAIN.md) ([中文](docs/manual/zh-CN/PLAIN.md)) · [Symbols](docs/manual/en/SYMBOLS.md) ([中文](docs/manual/zh-CN/SYMBOLS.md)) · [Lab API](lab/API_REFERENCE.md) · [Architecture](docs/dev/ARCHITECTURE.md) · [CAS Adapter](docs/dev/CAS_ADAPTER.md) · [Roadmap](docs/dev/ROADMAP.md) · [License](LICENSE)
 
 
 ## The primitives are ours. The possibilities are yours.
@@ -102,7 +102,7 @@ All 20 items below are generated directly by MathDraw: 15 static vector renders 
     <td align="center" width="25%">
       <a href="assets/gallery/cylinder-geodesics.webp"><img src="assets/gallery/cylinder-geodesics.webp" width="210" alt="Geodesics on a translucent cylinder connecting two points via a straight ruling and helical curves"/></a><br/>
       <strong>Cylinder Geodesics</strong><br/>
-      <sub>Ruling &amp; helical geodesic family · translucent glass cylinder(PBR) · layered depth sorting · <a href="examples/plain/stress/CylinderGeodesicsDemo.hs">source</a></sub>
+      <sub>Ruling &amp; helical geodesic family · translucent glass cylinder (PBR) · layered depth sorting · <a href="examples/plain/stress/CylinderGeodesicsDemo.hs">source</a></sub>
     </td>
     <td align="center" width="25%">
       <a href="assets/animations/sphere-eversion.svg"><img src="assets/animations/sphere-eversion.svg" width="210" alt="Pure-vector SMIL SVG animation of sphere eversion"/></a><br/>
@@ -286,6 +286,25 @@ python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
 For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and verify your environment with `mathdraw --check` (add `--strict` to also check LaTeX/Typst).
+
+## Live Preview
+
+`mathdraw-lab` includes a built-in watch mode for live-reloading figures as you edit:
+
+```sh
+lab/scripts/mathdraw-lab saddle_xy.hs --watch --preview -o saddle_xy.pdf
+```
+
+- **Dependency-aware incremental rebuilds**: Tracks the source file and its local module imports via `ghc -M` (including nested helper modules) against a persistent daemon session.
+- **Atomic publishing & viewer friendly**: Stages and atomically replaces the output on each save—retaining the last valid file on compile errors—so auto-reloading PDF/SVG viewers (such as Zathura, Evince, or Okular) refresh cleanly. Pass `--preview` to open the output automatically after the first successful render.
+- **Common options**:
+  - `--both` — export `.pdf` and `.svg` together in one daemon session
+  - `--target <name>` — watch a specific top-level `Figure` binding (default: `figure`)
+  - `--opt-level 0|1` — GHC optimization level (`0` for fast 2D edit loops; `1` for dense 3D scenes)
+  - `--poll-ms <ms>` / `--debounce-ms <ms>` — polling and coalescing intervals (default: `80`)
+  - `--on-render <cmd>` — invoke a command (without shell expansion) with the output path after each publish
+
+External watchers such as `ghcid` can also drive single-shot `mathdraw-lab`, and interactive `MathDraw.Plain` / `MathDraw.Core` sessions can re-render from `cabal repl` (see [Quickstart](docs/manual/en/QUICKSTART.md)). For details and save-to-PDF timings, see [Lab README](lab/README.md) and [watch benchmarks](lab/evidence/watch.md).
 
 ## CLI & Shipped Binaries
 

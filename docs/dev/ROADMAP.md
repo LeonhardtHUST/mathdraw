@@ -68,7 +68,7 @@ Independent of `MathDraw.Plain` (analogous to `LaTeX2e` vs. `plain.tex`), built 
 
 ## 5. Geometry Kernel Performance
 
-- [ ] Decide whether raw resources pinned by live scopes should have a hard admission limit ([core audit, finding 8](CORE_AUDIT.md)). The current LRU target permits pinned meshes and assets to exceed it. Any policy change needs approval and tests for a mesh larger than the target, cache hits in a second scope, shared geometry counted once, and reclamation after the last lease ends.
+- [ ] Decide whether raw resources pinned by live scopes should have a hard admission limit. The current LRU target permits pinned meshes and assets to exceed it. Any policy change needs approval and tests for a mesh larger than the target, cache hits in a second scope, shared geometry counted once, and reclamation after the last lease ends.
 
 Explore screen-error-budget adaptive subdivision along 3D shared intersection seams (with paired remeshing) and read-only rendering proxies derived prior to clipping/BVH/HLR while keeping GLB and geometric query semantics pure.
 

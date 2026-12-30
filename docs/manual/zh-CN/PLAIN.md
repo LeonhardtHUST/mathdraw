@@ -268,7 +268,7 @@ overlayNode         :: Overlay2DLayer -> Scene3D
 
 `defaultOverlayLayer` 不设裁剪，采用 `FillNonZero`，不透明度为 1，节点列表为空。`overlayFromNodes`、`overlayFromPaths` 和 `overlayFromStamps` 使用相同设置。`pathItem` 的填充规则为 `FillNonZero`。
 
-`Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](../../dev/SYMBOLS.md)
+`Overlay2DLayer` 没有 `Monoid` 实例。用 `mconcat (map overlayNode layers)` 合成场景，场景保留列表顺序和每层独立的裁剪域。PDF 和 SVG 在层内按 `overlayNodes` 的顺序绘制路径、贴印和子组。[符号速查](SYMBOLS.md)
 
 SVG 将相邻且同色的不透明矩形合并为完整矩形时保留图层顺序。透明叠加、描边和裁剪均有独立边界。[SVG 输出与复验](../../dev/SVG.md)
 

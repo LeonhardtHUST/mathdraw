@@ -268,7 +268,7 @@ overlayNode         :: Overlay2DLayer -> Scene3D
 
 `defaultOverlayLayer` has no clip, `FillNonZero`, opacity 1 and no nodes. `overlayFromNodes`, `overlayFromPaths` and `overlayFromStamps` use the same settings. `pathItem` uses `FillNonZero` for its fill.
 
-`Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](../../dev/SYMBOLS.md).
+`Overlay2DLayer` has no `Monoid` instance. Combine layers as `mconcat (map overlayNode layers)`. The resulting scene preserves list order and each layer’s clip. PDF and SVG paint paths, stamps and nested groups in `overlayNodes` order. See the [symbol index](SYMBOLS.md).
 
 SVG preserves layer order when combining adjacent opaque rectangles of one colour into a single rectangle. Strokes, clips and translucent paints keep their own boundaries. See [SVG output and verification](../../dev/SVG.md).
 

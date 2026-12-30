@@ -94,7 +94,7 @@ Pick the manual that matches what you need:
 | Symbolic computation via Giac CAS or protocol details | [`CAS_ADAPTER.md`](../../dev/CAS_ADAPTER.md) |
 | Rust kernel, hidden-line removal (HLR), and exporter internals | [`ARCHITECTURE.md`](../../dev/ARCHITECTURE.md) |
 
-[Plain/Core symbol index](../../dev/SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
+[Plain/Core symbol index](SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
 
 ### 2.1 How to Read Function Signatures & Parameter Docs
 
@@ -201,7 +201,7 @@ main = do
 
 Keep the daemon running, run `cabal run --offline exe:first-plot`, and open `review/first_plot.pdf` or `review/first_plot.svg`.
 
-- `rgb` constructs a color and `withAlpha 0.50` makes it half transparent. `black` and `white` are Plain color constants. `strokeSolid` takes a color and line width. `defaultTextSpec` supplies text layout settings to `assetText`. See the [symbol index](../../dev/SYMBOLS.md) for signatures.
+- `rgb` constructs a color and `withAlpha 0.50` makes it half transparent. `black` and `white` are Plain color constants. `strokeSolid` takes a color and line width. `defaultTextSpec` supplies text layout settings to `assetText`. See the [symbol index](SYMBOLS.md) for signatures.
 - `StampedAsset2D x y width height asset color` takes the lower-left position, displayed size, asset, and optional color override, in that order. Positions and sizes use PostScript points (bp). `Nothing` keeps the asset color. Use `Just col` to override it. Here `assetSizePt` gives the label its natural size.
 - `Overlay2DLayer clip clipRule opacity nodes` paints paths, stamps and groups in order. Plain’s `overlayFromNodes` uses no clip, nonzero winding and opacity 1. Use `overlayFromPaths` for path items only. In `Path2DItem cmds fill fillRule stroke`, the fill rule is independent of the layer clip rule.
 - `Overlay2DLayer` has no `Monoid` instance. Use `overlayNode` on each layer and `mconcat` on the resulting `Scene3D` values. That preserves the layer order and separate clip paths. This example draws the vector base layer before the blue line and label in the top layer.

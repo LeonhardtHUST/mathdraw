@@ -72,7 +72,7 @@ def docs(share):
         up = "../" * len(rel.parts)
         text = source.read_text(encoding="utf-8")
         # Keep links between shipped docs and assets local. Checkout-only links point to the repository.
-        pattern = rf"\]\({re.escape(up)}((?!assets/(?:animations|gallery)/)[^\s)]+)\)"
+        pattern = rf"\]\({re.escape(up)}((?!assets/(?:animations|gallery|mwe)/)[^\s)]+)\)"
         text = re.sub(pattern, lambda m: f"]({source_url(m[1])})", text)
         dest = output / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +92,7 @@ def stage(folder, meta, version):
     readme = re.sub(r"\]\(((?:review|examples|lab)/[^\s)]+)\)", lambda m: f"]({source_url(m[1])})", readme)
     readme = re.sub(r'href="((?:review|examples|lab)/[^"]+)"', lambda m: f'href="{source_url(m[1])}"', readme)
     (share / "README.md").write_text(readme, encoding="utf-8")
-    for asset_dir in (Path("assets/animations"), Path("assets/gallery")):
+    for asset_dir in (Path("assets/animations"), Path("assets/gallery"), Path("assets/mwe")):
         if (ROOT / asset_dir).is_dir():
             shutil.copytree(ROOT / asset_dir, share / asset_dir)
     shutil.copy2(ROOT / "examples/cas/cas_adapter.py", share)
