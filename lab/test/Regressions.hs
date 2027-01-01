@@ -289,7 +289,14 @@ plotChecks =
       f x y = (2*x-1)*(2*y-1) - 0.6
       edges g = sort [sort [segStart e,segEnd e] | e <- marchingSquares ((0,1),(0,1)) (1,1) [0] g]
       ticks = P.niceTicks (0.02,0.021) 5
-  in [ check "auto-range preserves continuous steep data" (length (sample (*3000) (0,1)) == 1)
+      oscillations cfg =
+        let pts = concat (P.sampleFunctionSegments cfg (\x -> cos (480*pi*x)) (0,1) [] Nothing)
+            heights = map snd pts
+        in (length pts,minimum heights,maximum heights)
+  in [ check "explicit sampling density restores both extremes of the known carrier"
+         (oscillations P.defaultSampleConfig == (241,1,1)
+          && fmap oscillations (P.samplingConfig 1920) == Right (1921,-1,1))
+     , check "auto-range preserves continuous steep data" (length (sample (*3000) (0,1)) == 1)
      , check "short domains are not discontinuities" (length (sample id (0,1.0e-5)) == 1)
      , check "tick labels stay distinct" (length (nub (map P.formatTick ticks)) == length ticks)
      , check "short-domain data spans its whole viewport"

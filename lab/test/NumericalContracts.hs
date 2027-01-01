@@ -96,4 +96,5 @@ streamlineChecks = do
        Right ((x,0),d) -> abs (x-exp (-0.1)) < 1e-8 && d < 1e-7
        _ -> False)
   expect "nonfinite intermediate stage and vanishing step are not accepted"
-    (isLeft (L.probeRK4Step 0 stiff (1,0)) && isLeft (L.probeRK4Step 8 (\_ _ -> (1e308,0)) (1,0)))
+    (isLeft (L.probeRK4Step 0 stiff (1,0)) && isLeft (L.probeRK4Step (encodeFloat 3 (-1074)) stiff (1,0))
+      && isLeft (L.probeRK4Step 8 (\_ _ -> (1e308,0)) (1,0)))

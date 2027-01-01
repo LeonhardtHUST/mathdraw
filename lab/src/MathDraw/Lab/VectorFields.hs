@@ -85,7 +85,7 @@ rk4Step f h (x, y) =
 probeRK4Step :: Double -> (Double -> Double -> (Double,Double)) -> C.Pt2
              -> Either String (C.Pt2,Double)
 probeRK4Step h f seed
-  | not (finite h && finitePt seed) || h/2 == 0 = Left "Unusable RK4 seed or step"
+  | not (finite h && finitePt seed) || h == 0 || (h/2)*2 /= h = Left "Unusable RK4 seed or step"
   | otherwise = do
       coarse <- checked h seed
       fine <- checked (h/2) seed >>= checked (h/2)
