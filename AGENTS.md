@@ -9,7 +9,7 @@ Read the [Architecture & Development Guide](docs/dev/ARCHITECTURE.md) before mak
 | `assets/` | 2D assets, multi-page PDFs, font fixtures, gallery figures, and animations |
 | `crates/` | Four production Rust crates: geometry kernel (`mathdraw-core`), exporters (`mathdraw-export`), daemon (`mathdraw-daemon`), and standalone CAS worker (`mathdraw-cas-worker`) |
 | `docs/` | Bilingual user manuals (`manual/en/`, `manual/zh-CN/`), developer docs (`dev/`), and shared figures (`assets/`) |
-| `examples/` | Repository-level examples split by `plain/`, `core/`, `rust/`, and `cas/`; run from the repository root |
+| `examples/` | Repository-level examples split by `plain/`, `core/`, `rust/`, `cas/` and `figure-stream/`; run from the repository root |
 | `haskell/` | Pure Haskell2010 `MathDraw.Core*` / `MathDraw.Plain` library (`src/`) and test suite (`test/`) |
 | `lab/` | High-level domain libraries (`MathDraw.Lab.*`), demos, CLI runner, and evidence records |
 | `packaging/` | Installer, license texts, and Cabal templates |
