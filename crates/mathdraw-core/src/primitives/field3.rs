@@ -65,6 +65,10 @@ pub fn validate_field3_spec(spec: Field3Spec, level: f64) -> Result<usize, Field
     {
         return Err(Field3Error::new("INVALID_FIELD", "invalid field3 bounds or level"));
     }
+    let step = cell_step(spec);
+    if !step.is_finite() || step.min_element() <= 0.0 {
+        return Err(Field3Error::new("INVALID_FIELD", "field3 cell spacing is not representable"));
+    }
     let count = spec
         .nx
         .checked_mul(spec.ny)
@@ -77,6 +81,20 @@ pub fn validate_field3_spec(spec: Field3Spec, level: f64) -> Result<usize, Field
         ));
     }
     Ok(count)
+}
+
+fn cell_step(spec: Field3Spec) -> DVec3 {
+    let span = DVec3::from_array(spec.max) - DVec3::from_array(spec.min);
+    span / DVec3::new((spec.nx - 1) as f64, (spec.ny - 1) as f64, (spec.nz - 1) as f64)
+}
+
+fn unit_direction(v: DVec3) -> DVec3 {
+    let scale = v.abs().max_element();
+    if scale > 0.0 && scale.is_finite() {
+        (v / scale).normalize_or_zero()
+    } else {
+        DVec3::ZERO
+    }
 }
 
 #[inline]
@@ -133,12 +151,13 @@ struct Triangles<'a> {
     budget: Option<&'a AtomicUsize>,
     count: usize,
     pending: usize,
+    had_candidates: bool,
     data: Vec<Triangle>,
 }
 
 impl<'a> Triangles<'a> {
     fn new(budget: Option<&'a AtomicUsize>, capacity: usize) -> Self {
-        Self { budget, count: 0, pending: 0, data: Vec::with_capacity(capacity) }
+        Self { budget, count: 0, pending: 0, had_candidates: false, data: Vec::with_capacity(capacity) }
     }
 
     #[inline]
@@ -171,17 +190,25 @@ impl<'a> Triangles<'a> {
 }
 
 fn push_oriented_tri(spec: Field3Spec, vals: &[f64], a: VKey, b: VKey, c: VKey, outward: DVec3, out: &mut Triangles) {
+    out.had_candidates = true;
     if a == b || b == c || c == a {
         return;
     }
     let pa = key_position(spec, vals, a);
     let pb = key_position(spec, vals, b);
     let pc = key_position(spec, vals, c);
-    let n = (pb - pa).cross(pc - pa);
-    if n.length_squared() <= WorldTolerance::FIELD3_DEGEN_CROSS_SQ_MIN {
+    let (ab, ac) = (pb - pa, pc - pa);
+    let scale = ab.abs().max(ac.abs()).max((pc - pb).abs()).max_element();
+    if scale == 0.0 {
         return;
     }
-    out.push(if n.dot(outward) >= 0.0 { [a, b, c] } else { [a, c, b] });
+    // Use the longest local edge component as a common length unit. The
+    // squared norm is now dimensionless rather than proportional to length^4.
+    let n = (ab / scale).cross(ac / scale);
+    if n.length_squared() <= WorldTolerance::FIELD3_DEGEN_REL_CROSS_SQ_MIN {
+        return;
+    }
+    out.push(if n.dot(outward / outward.abs().max_element()) >= 0.0 { [a, b, c] } else { [a, c, b] });
 }
 
 fn emit_tetra(spec: Field3Spec, vals: &[f64], corners: [usize; 4], out: &mut Triangles) {
@@ -332,16 +359,10 @@ fn assemble_mesh_from_tris(
     implicit: Option<(&NumericFunction, f64, u8)>,
 ) -> Result<TriMesh3D, Field3Error> {
     let total = parts.iter().map(Vec::len).sum::<usize>();
-    if total == 0 {
-        return Err(Field3Error::new("EMPTY_ISOSURFACE", "scalar field does not cross the requested level"));
-    }
+    debug_assert!(total > 0);
     debug_assert!(total <= MAX_FIELD3_TRIS);
-    let step = DVec3::new(
-        (spec.max[0] - spec.min[0]) / (spec.nx - 1) as f64,
-        (spec.max[1] - spec.min[1]) / (spec.ny - 1) as f64,
-        (spec.max[2] - spec.min[2]) / (spec.nz - 1) as f64,
-    )
-    .length();
+    let cell = cell_step(spec);
+    let step = cell.x.hypot(cell.y).hypot(cell.z);
     let mut ws = implicit.map(|(f, _, _)| NumericWorkspace::for_function(f));
     let mut map: HashMap<VKey, usize> = HashMap::with_capacity(total);
     let mut vertices: Vec<MeshVertex> = Vec::with_capacity(total);
@@ -365,7 +386,7 @@ fn assemble_mesh_from_tris(
             revert_flipped_projections(&mut vertices, &linear_pos, &indices, func, ws);
         }
     }
-    patch_zero_normals(&mut vertices, &indices);
+    patch_zero_normals(&mut vertices, &indices, cell.max_element());
     Ok(TriMesh3D::from_parts(MeshGeometry { vertices, indices, ..Default::default() }, None))
 }
 
@@ -444,7 +465,7 @@ fn project_implicit_vertex(
     if func.eval_value_and_grad_with(&[pos.x, pos.y, pos.z], ws, &mut g).is_ok() {
         grad = DVec3::new(g[0], g[1], g[2]);
     }
-    (pos, grad.normalize_or_zero())
+    (pos, unit_direction(grad))
 }
 
 fn mark_flipped_vertices(
@@ -455,13 +476,19 @@ fn mark_flipped_vertices(
 ) -> Vec<usize> {
     let mut bad = vec![false; vertices.len()];
     for &[a, b, c] in indices {
-        let n_lin = (linear_pos[b] - linear_pos[a]).cross(linear_pos[c] - linear_pos[a]);
+        // Compare both projected and original areas in the same local units.
+        let ab = linear_pos[b] - linear_pos[a];
+        let ac = linear_pos[c] - linear_pos[a];
+        let scale = ab.abs().max(ac.abs()).max_element();
+        let n_lin = (ab / scale).cross(ac / scale);
         let lin2 = n_lin.length_squared();
-        if lin2 <= 0.0 {
-            continue;
-        }
-        let n_cur = (vertices[b].pos - vertices[a].pos).cross(vertices[c].pos - vertices[a].pos);
-        if n_cur.length_squared() <= WorldTolerance::FIELD3_PROJ_AREA_SQ_RATIO_MIN * lin2 || n_cur.dot(n_lin) <= 0.0 {
+        let ab_cur = (vertices[b].pos - vertices[a].pos) / scale;
+        let ac_cur = (vertices[c].pos - vertices[a].pos) / scale;
+        let n_cur = ab_cur.cross(ac_cur);
+        if !n_cur.is_finite()
+            || n_cur.length_squared() <= WorldTolerance::FIELD3_PROJ_AREA_SQ_RATIO_MIN * lin2
+            || n_cur.dot(n_lin) <= 0.0
+        {
             for id in [a, b, c] {
                 bad[id] |= !reverted[id] && vertices[id].pos != linear_pos[id];
             }
@@ -488,7 +515,7 @@ fn revert_flipped_projections(
             let p = linear_pos[id];
             vertices[id].pos = p;
             if func.eval_value_and_grad_with(&[p.x, p.y, p.z], ws, &mut g).is_ok() {
-                vertices[id].normal = DVec3::new(g[0], g[1], g[2]).normalize_or_zero();
+                vertices[id].normal = unit_direction(DVec3::new(g[0], g[1], g[2]));
             }
             reverted[id] = true;
         }
@@ -510,27 +537,32 @@ fn resolve_vertex(
     }
     let (a, b) = key;
     let normal = if a == b {
-        finite_diff_gradient(spec, vals, a).normalize_or_zero()
+        unit_direction(finite_diff_gradient(spec, vals, a))
     } else {
         let va = vals[a];
         let vb = vals[b];
         let t = if (va - vb).abs() > 0.0 { (va / (va - vb)).clamp(0.0, 1.0) } else { 0.5 };
-        finite_diff_gradient(spec, vals, a).lerp(finite_diff_gradient(spec, vals, b), t).normalize_or_zero()
+        unit_direction(finite_diff_gradient(spec, vals, a).lerp(finite_diff_gradient(spec, vals, b), t))
     };
     (pos, normal)
 }
 
-fn patch_zero_normals(vertices: &mut [MeshVertex], indices: &[[usize; 3]]) {
+fn patch_zero_normals(vertices: &mut [MeshVertex], indices: &[[usize; 3]], cell_scale: f64) {
+    if vertices.iter().all(|v| v.normal.length_squared() >= WorldTolerance::FIELD3_NORMAL_LEN_SQ_MIN) {
+        return;
+    }
     let mut accum = vec![DVec3::ZERO; vertices.len()];
     for &[a, b, c] in indices {
-        let n = (vertices[b].pos - vertices[a].pos).cross(vertices[c].pos - vertices[a].pos);
+        let ab = (vertices[b].pos - vertices[a].pos) / cell_scale;
+        let ac = (vertices[c].pos - vertices[a].pos) / cell_scale;
+        let n = ab.cross(ac);
         accum[a] += n;
         accum[b] += n;
         accum[c] += n;
     }
     for (v, n) in vertices.iter_mut().zip(accum) {
         if v.normal.length_squared() < WorldTolerance::FIELD3_NORMAL_LEN_SQ_MIN {
-            let fallback = n.normalize_or_zero();
+            let fallback = unit_direction(n);
             v.normal = if fallback.length_squared() > 0.0 { fallback } else { DVec3::Z };
         }
     }
@@ -589,7 +621,17 @@ impl Extraction<'_> {
                 *capacity = part.count;
             }
         }
-        Ok(self.run(None, &capacities)?.into_iter().map(|part| part.data).collect())
+        let parts = self.run(None, &capacities)?;
+        if parts.iter().all(|part| part.data.is_empty()) {
+            if parts.iter().any(|part| part.had_candidates) {
+                return Err(Field3Error::new(
+                    "DEGENERATE_ISOSURFACE",
+                    "all candidate facets collapsed or failed the relative area test",
+                ));
+            }
+            return Err(Field3Error::new("EMPTY_ISOSURFACE", "no facets were generated at the sampled level"));
+        }
+        Ok(parts.into_iter().map(|part| part.data).collect())
     }
 }
 
