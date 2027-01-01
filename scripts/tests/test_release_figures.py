@@ -24,7 +24,7 @@ from package_release import figure_tools, file_inventory
 ROOT = SCRIPTS.parent
 FILES = {
     "scripts/mathdraw_mcp": {"__main__.py", "contract.py", "store.py", "worker.py", "README.md"},
-    "examples/figure-stream": {"render.py", "decay.csv"},
+    "examples/figure-stream": {"render.py", "decay.csv", "window-field.csv"},
 }
 
 
@@ -60,12 +60,37 @@ def check_csv(cli, share, job, env):
             assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
 
 
+def check_nodal_csv(cli, share, job, env):
+    sample = share / "examples/figure-stream/window-field.csv"
+    recipe = sample.with_name("render.py")
+    with sample.open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    columns = [name + str(i) for i in range(3) for name in ("x", "y", "v")]
+    binary = b"".join(struct.pack("<9d", *(float(row[col]) for col in columns)) for row in rows)
+    for ext in ("svg", "pdf"):
+        artifact = job / ("window-field." + ext)
+        command = [sys.executable, "-I", "-B", recipe, sample, artifact, "--mathdraw", cli,
+                   "--kind", "triangles2d-vertex-scalar", "--x-range", "0", "6",
+                   "--y-range", "0", "4", "--x-unit", "mm", "--y-unit", "mm",
+                   "--value-range", "0", "8", "--value-unit", "V"]
+        result = subprocess.run(command, capture_output=True, text=True, check=True, cwd=job, env=env, timeout=75)
+        receipt = json.loads(result.stdout)
+        data = artifact.read_bytes()
+        assert receipt["inputSha256"] == sha(binary) and receipt["rows"] == len(rows) == 8
+        assert receipt["sha256"] == sha(data) and receipt["bytes"] == len(data)
+        if ext == "svg":
+            assert ElementTree.fromstring(data).tag == "{http://www.w3.org/2000/svg}svg"
+        else:
+            assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
+
+
 def check_figures(cli, share, root, env):
     cli, share = Path(cli).absolute(), Path(share).absolute()
     assert (share / "docs/dev/FIGURE_STREAM.md").is_file()
     with tempfile.TemporaryDirectory(prefix="figures-", dir=root) as tmp:
         job = Path(tmp)
         check_csv(cli, share, job, env)
+        check_nodal_csv(cli, share, job, env)
         (job / "inputs").mkdir()
         client = Client(job, cli, adapter=share / "scripts/mathdraw_mcp", env=env)
         try:
