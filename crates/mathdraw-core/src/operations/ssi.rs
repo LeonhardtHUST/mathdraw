@@ -432,7 +432,7 @@ pub fn validate_ssi_singularity_candidates(
     Ok(accepted)
 }
 
-/// Computes multi-branch algebraic surface-surface intersection curves from implicit equation strings.
+/// Samples intersection branches from implicit equations. An empty vector is not a disjointness proof.
 pub fn intersect_implicit_surfaces(
     eq1: &str,
     eq2: &str,
@@ -444,13 +444,62 @@ pub fn intersect_implicit_surfaces(
     intersect_implicit_exprs(&f1, &f2, singularities, cfg)
 }
 
-/// Computes multi-branch algebraic surface-surface intersection curves from parsed `Expr` ASTs.
+/// Numerical branch coverage only. Neither outcome certifies that all branches were found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SsiSamplingOutcome {
+    SampledNone,
+    BranchesDetected,
+}
+
+/// Evidence for one finite grid and tracing budget. No automatic grid refinement is performed.
+#[derive(Debug)]
+pub struct SsiSamplingReport {
+    pub spec: SsiSpec,
+    /// Number of distinct projected seeds retained before tracing.
+    pub seed_count: usize,
+    pub branches: Vec<Vec<DVec3>>,
+    /// Maximum |F|/|grad F| over both surfaces at all returned vertices (world units).
+    /// None for no vertices or any undefined normalized evaluation; not a global error bound.
+    pub max_vertex_residual: Option<f64>,
+}
+
+impl SsiSamplingReport {
+    pub fn outcome(&self) -> SsiSamplingOutcome {
+        if self.branches.is_empty() {
+            SsiSamplingOutcome::SampledNone
+        } else {
+            SsiSamplingOutcome::BranchesDetected
+        }
+    }
+}
+
+/// Samples branches with the historical list-only API. An empty vector means sampled-none.
 pub fn intersect_implicit_exprs(
     f1: &Expr,
     f2: &Expr,
     singularities: &[DVec3],
     cfg: SsiSpec,
 ) -> Result<Vec<Vec<DVec3>>, String> {
+    sample_ssi(f1, f2, singularities, cfg, false).map(|report| report.branches)
+}
+
+/// Samples the same branches and reports the observed coverage, budgets and vertex residual.
+pub fn sample_implicit_intersection(
+    f1: &Expr,
+    f2: &Expr,
+    singularities: &[DVec3],
+    cfg: SsiSpec,
+) -> Result<SsiSamplingReport, String> {
+    sample_ssi(f1, f2, singularities, cfg, true)
+}
+
+fn sample_ssi(
+    f1: &Expr,
+    f2: &Expr,
+    singularities: &[DVec3],
+    cfg: SsiSpec,
+    measure_residual: bool,
+) -> Result<SsiSamplingReport, String> {
     cfg.validate()?;
     let c1 = compile_xyz_expr(f1)?;
     let c2 = compile_xyz_expr(f2)?;
@@ -468,9 +517,6 @@ pub fn intersect_implicit_exprs(
         .collect();
     let singularities = &anchors[..];
     let seeds = collect_ssi_seeds(&c1, &c2, cfg, &mut ws1, &mut ws2);
-    if seeds.is_empty() {
-        return Ok(Vec::new());
-    }
 
     let step_len = (cfg.bbox_max - cfg.bbox_min).length() / (cfg.grid_res as f64 * 4.0);
     let mut visited = vec![false; seeds.len()];
@@ -500,7 +546,17 @@ pub fn intersect_implicit_exprs(
         }
     }
 
-    Ok(branches)
+    let max_vertex_residual = if measure_residual && !branches.is_empty() {
+        branches.iter().flatten().try_fold(0.0_f64, |max, &p| {
+            let a = eval_compiled_normalized(&c1, p, &mut ws1)?.f_world.abs();
+            let b = eval_compiled_normalized(&c2, p, &mut ws2)?.f_world.abs();
+            Some(max.max(a).max(b))
+        })
+    } else {
+        None
+    };
+
+    Ok(SsiSamplingReport { spec: cfg, seed_count: seeds.len(), branches, max_vertex_residual })
 }
 
 impl SsiSpec {

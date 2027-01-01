@@ -74,8 +74,8 @@ pub use solids::{
 };
 pub use split::{split_mesh, Cutter, ImplicitCutSpec, PlaneCutSpec, SplitError, SplitResult, SplitSpec};
 pub use ssi::{
-    gauss_newton_project, intersect_implicit_exprs, intersect_implicit_surfaces, validate_ssi_singularity_candidates,
-    SsiSpec,
+    gauss_newton_project, intersect_implicit_exprs, intersect_implicit_surfaces, sample_implicit_intersection,
+    validate_ssi_singularity_candidates, SsiSamplingOutcome, SsiSamplingReport, SsiSpec,
 };
 pub use surface::{
     normalize_implicit_eval, AffinePlacement, ChartDomain, ChartError, FaceSource, GridSurface, ImplicitEval,

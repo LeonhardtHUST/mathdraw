@@ -194,6 +194,7 @@ measureScene          :: CameraSpec -> Viewport -> Scene3D -> Draw (Maybe SceneM
 
 - `ssiGridRes` 取 `1..128`。`ssiTimeoutMs` 使用正整数毫秒，`Nothing` 采用守护进程的超时设置。符号结果的 `ssiCompleteness` 为 `Just SsiExact` 或 `Just SsiCandidatesOnly`，数值结果为 `Nothing`。完备性描述符号求解结果，不能据此推断追踪折线的精度。
 - `intersectSurfaces` 返回结构化 `SsiResult { ssiBranches, ssiSingularities, ssiBackend, ssiCompleteness }`，调用 CAS 后端锚定奇点。`ssiBackend` 明确报告 `SsiSymbolic <后端标识>` 或降级时的 `SsiNumericalFallback <原因>`；将 `SsiSpec.ssiRequireSymbolic` 设为 `True` 时，若符号求解不可用或超时会直接返回 `SSI_SYMBOLIC_UNAVAILABLE` 而非静默降级。
+- 数值分支覆盖与符号奇点完备性是两件事。`ssiBranches` 为空仅表示**本次采样未检出分支**，即便 `ssiCompleteness = Just SsiExact`，也不能据此判定两曲面不相交；已有分支时也可能漏掉其他分支。例如，单位立方体内以 (3/8,3/8,3/8) 为心、半径为 1/32 的球与平面 z=3/8 交于一个圆，分辨率 4 漏检，32 则能检出。加密网格能发现交线，不能证明没有交线。若需断言两面不相交，应给出独立证明，否则应记为未判定。原生 Rust 的 `sample_implicit_intersection` 可查询网格与追踪设置、保留的种子数及输出顶点的最大归一化残差；它不估计顶点之间的误差，Core RPC v14 也不传递这组诊断。
 - 数值后备追踪正则曲线，孤立相切时允许返回空结果。需要奇点时应要求符号支持，并核对返回的完备性。小于容差可分辨尺度的近切分支也可能遗漏。
 - `intersectCurveSurface` 求折线段与三角网格的交点，返回位置。`meshBounds` 给出网格坐标下包围盒的最小、最大角点。若要计入放置变换，先调用 `meshTransform`。
 - `projectPoint` 返回视口内坐标系的投影位置，单位 bp。点超出远近裁剪范围时返回 `Nothing`。投影成功的点仍可能超出视口侧边或被遮挡。
