@@ -1,4 +1,5 @@
 //! Map every supplied row into native page-space paths. This is not a solver.
+use super::axes::{top, Axes, BOTTOM, LEFT, RIGHT};
 use super::spec::{data_err, unit_position, Figure, Format, Kind, MAX_OUTPUT};
 use super::{err, Result};
 use mathdraw_core::text::{shape_text, TextSpec};
@@ -8,27 +9,26 @@ use mathdraw_core::{
 use mathdraw_export::{write_vector_pdf, write_vector_svg, PdfTextMode, ViewportPanel};
 use std::sync::Arc;
 
-const INK: ColorRgba = ColorRgba::rgb(0.10, 0.19, 0.29);
+pub(super) const INK: ColorRgba = ColorRgba::rgb(0.10, 0.19, 0.29);
 const LINE: ColorRgba = ColorRgba::rgb(0.04, 0.37, 0.59);
 const PAGE_PAD: f64 = 8.0;
-const PLOT_BOTTOM: f64 = 30.0;
 
-fn path(cmds: Vec<PathCmd>, fill: Option<ColorRgba>, pen: Option<StrokeStyle>) -> OverlayNode {
+pub(super) fn path(cmds: Vec<PathCmd>, fill: Option<ColorRgba>, pen: Option<StrokeStyle>) -> OverlayNode {
     OverlayNode::Path(Path2DItem { cmds, fill_rule: FillRule::NonZero, fill, stroke: pen, dash_offset_pt: 0.0 })
 }
-fn start([x, y]: [f64; 2]) -> PathCmd {
+pub(super) fn start([x, y]: [f64; 2]) -> PathCmd {
     PathCmd::MoveTo { x, y }
 }
-fn line([x, y]: [f64; 2]) -> PathCmd {
+pub(super) fn line([x, y]: [f64; 2]) -> PathCmd {
     PathCmd::LineTo { x, y }
 }
 
 fn cell_color(t: f64) -> ColorRgba {
     let t = t as f32;
-    ColorRgba::rgb(0.1 + 0.8 * t, 0.32 + 0.2 * t, 0.82 - 0.70 * t)
+    ColorRgba::rgb(0.10 + 0.75 * t, 0.20 + 0.72 * t, 0.40 + 0.28 * t)
 }
 
-fn number(x: f64) -> String {
+pub(super) fn number(x: f64) -> String {
     if x != 0.0 && !(0.0001..1000000.0).contains(&x.abs()) {
         format!("{x:e}")
     } else {
@@ -36,12 +36,13 @@ fn number(x: f64) -> String {
     }
 }
 
-fn label(text: &str, x: f64, y: f64, max_width: f64) -> Result<OverlayNode> {
+pub(super) fn label(text: &str, x: f64, y: f64, max_width: f64, align: [f64; 2]) -> Result<OverlayNode> {
     let spec = TextSpec { font: Default::default(), shaping: Default::default(), size_pt: 9.0 };
     let run = Arc::new(shape_text(&spec, text).map_err(|e| data_err("LABEL", e))?);
     let [l, b, r, t] = run.metrics.ink.ok_or_else(|| data_err("LABEL", "label has no ink"))?;
     let scale = (max_width / (r - l)).min(1.0);
-    let rect = [x, y, (r - l) * scale, (t - b) * scale];
+    let (width, height) = ((r - l) * scale, (t - b) * scale);
+    let rect = [x - align[0] * width, y - align[1] * height, width, height];
     Ok(OverlayNode::Stamp(StampedAsset2D::from_asset(&run.asset(INK), rect, None)))
 }
 
@@ -62,18 +63,14 @@ fn legend(nodes: &mut Vec<OverlayNode>, f: &Figure) -> Result<()> {
         nodes.push(path(cmds, Some(cell_color(f64::from(i) / 31.0)), None));
     }
     let x = PAGE_PAD + key_width + 5.;
-    nodes.push(label(&caption("cell", range, unit), x, y - 1.0, w - PAGE_PAD - x)?);
+    nodes.push(label(&caption("cell", range, unit), x, y - 1.0, w - PAGE_PAD - x, [0., 0.])?);
     Ok(())
-}
-
-fn top(f: &Figure) -> f64 {
-    f.size_pt[1] - if f.kind == Kind::Triangles2dScalar { 23. } else { PAGE_PAD }
 }
 
 fn point(x: f64, y: f64, f: &Figure) -> Result<[f64; 2]> {
     let u = unit_position(x, f.x_range)?;
     let v = unit_position(y, f.y_range)?;
-    Ok([PAGE_PAD + u * (f.size_pt[0] - 2.0 * PAGE_PAD), PLOT_BOTTOM + v * (top(f) - PLOT_BOTTOM)])
+    Ok([LEFT + u * (f.size_pt[0] - LEFT - RIGHT), BOTTOM + v * (top(f) - BOTTOM)])
 }
 
 #[derive(Default)]
@@ -111,14 +108,12 @@ impl Drawing {
 
     pub(super) fn export(self, f: &Figure) -> Result<Vec<u8>> {
         let [w, h] = f.size_pt;
-        let bounds = vec![start([PAGE_PAD, top(f)]), line([PAGE_PAD, PLOT_BOTTOM]), line([w - PAGE_PAD, PLOT_BOTTOM])];
-        let mut nodes = vec![path(bounds, None, Some(StrokeStyle::solid(INK, 0.55)))];
+        let (mut nodes, chrome) = Axes::new(f)?.take();
         if !self.lines.is_empty() {
             nodes.push(path(self.lines, None, Some(StrokeStyle::solid(LINE, 1.0))));
         }
         nodes.extend(self.cells);
-        nodes.push(label(&caption("x", f.x_range, &f.x_unit), PAGE_PAD, 5.0, w - 2.0 * PAGE_PAD)?);
-        nodes.push(label(&caption("y", f.y_range, &f.y_unit), PAGE_PAD, 16.0, w - 2.0 * PAGE_PAD)?);
+        nodes.extend(chrome);
         legend(&mut nodes, f)?;
         let mut scene = RenderedScene2D::empty((w, h));
         scene.push_overlay(Overlay2DLayer::from_nodes(nodes));
