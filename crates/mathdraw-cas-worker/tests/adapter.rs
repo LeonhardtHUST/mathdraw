@@ -59,7 +59,12 @@ fn custom_adapter_success_reports_adapter_identity_and_is_cacheable() {
     let expr = [expression("x*y").unwrap(), expression("z").unwrap()];
     let out = client.solve(&expr, None, 1e-9).unwrap();
     assert_eq!(out.points, vec![[0.; 3]]);
-    assert!(out.backend.starts_with("example-giac "));
+    assert!(
+        out.backend.starts_with("example-giac "),
+        "unexpected backend {:?}, fallback {:?}",
+        out.backend,
+        out.fallback_reason
+    );
     assert!(out.cacheable);
 }
 
@@ -206,7 +211,11 @@ fn malformed_derivative_restarts_before_next_request() {
         let hello = r#"{"v":2,"id":"1","ok":true,"result":{"backend":"mock","version":"1","ops":["expr.differentiate"],"expression_schema":1}}"#;
         let reply = format!(r#"{{"v":2,"id":"2","ok":true,"result":{{"expr":"{bad}","completeness":"exact"}}}}"#);
         let flag = dir.path().join("used");
-        let body=format!("#!/bin/sh\nif [ -f '{0}' ]; then exec '{1}'; fi\ntouch '{0}'\nread -r _\necho '{hello}'\nread -r _\necho '{reply}'\n",flag.display(),env!("CARGO_BIN_EXE_mathdraw-cas-worker"));
+        let body = format!(
+            "#!/bin/sh\nif [ -f '{0}' ]; then exec '{1}'; fi\ntouch '{0}'\nread -r _\necho '{hello}'\nread -r _\necho '{reply}'\n",
+            flag.display(),
+            env!("CARGO_BIN_EXE_mathdraw-cas-worker")
+        );
         std::fs::write(&script, body).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut client = CasWorkerClient::new(script);
@@ -216,4 +225,40 @@ fn malformed_derivative_restarts_before_next_request() {
         let good = client.differentiate(&expr, "x", None).unwrap();
         assert!(good.backend.starts_with("giac "));
     }
+}
+
+// These cases exercise the OS error directly rather than relying on a flaky
+// fork/exec race in the parallel integration tests.
+#[cfg(target_os = "linux")]
+#[test]
+fn transient_busy_executable_preserves_adapter_identity() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("worker");
+    std::fs::write(&file, format!("#!/bin/sh\nexec '{}'\n", env!("CARGO_BIN_EXE_mathdraw-cas-worker"))).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    let probe = std::process::Command::new(&file).spawn().unwrap_err();
+    assert_eq!(probe.kind(), std::io::ErrorKind::ExecutableFileBusy);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(10));
+        drop(writer);
+    });
+    let mut client = CasWorkerClient::new(file);
+    let checked = client.check(true);
+    release.join().unwrap();
+    assert!(checked.unwrap().starts_with("giac "));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn permanently_busy_executable_fails_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("worker");
+    std::fs::write(&file, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _writer = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    let error = CasWorkerClient::with_timeout(file, Duration::from_millis(200)).check(true).unwrap_err();
+    assert!(error.contains("START_FAILED"), "{error}");
 }
