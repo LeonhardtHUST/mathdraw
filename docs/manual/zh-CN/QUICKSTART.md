@@ -101,6 +101,26 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 [Plain/Core 符号速查](SYMBOLS.md)列出本教程常用助手的签名与导入位置。
 
+### 同一条曲线，换一个参数再画一次
+
+[RelaxationCurves.hs](../../../lab/demos/RelaxationCurves.hs) 比较两种时间常数下的衰减曲线，纵坐标是归一化振幅 $A/A_0 = \exp(-t/\tau)$。把公式和绘制区间写在函数里，调用时只需给出时间常数（秒）和图例文字：
+
+```haskell
+decay :: Double -> String -> Pic2D ()
+decay tau name =
+  plot [domain (0, 3), legendLabel name] (\t -> exp (-t / tau))
+```
+
+示例在同一个 `picture2d` 里依次调用 `decay 0.5 "0.5 s"` 和 `decay 1.0 "1.0 s"`，两条曲线共用坐标轴。不用新增底层原语，也不用改通信协议。[三维示例](../../../lab/demos/PictureShowcase.hs) 用的是相同思路：只定义一次场景，再分别用几种画法呈现。
+
+在仓库根目录运行：
+
+```sh
+lab/scripts/mathdraw-lab lab/demos/RelaxationCurves.hs -o decay.svg --receipt
+```
+
+打开 SVG 核对：两条曲线从 1 出发；在 1 秒处，时间常数短的那条应降至约 0.135，另一条约为 0.368。这些值由公式算出，不是渲染器给出的保证。要检查传给同事的文件，可用回执里的 SHA-256 运行[文件核验工具](../../dev/AGENT_ARTIFACTS.md)。它能检查文件是否相同、结构是否有效，但不会替你判断模型、采样和标注是否正确。
+
 ### 2.1 怎么读函数的类型签名与参数说明
 
 Haskell 函数签名用 `->` 分隔各个参数，**最后一个类型是返回值**。例如核心原语手册中的签名：
