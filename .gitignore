@@ -35,3 +35,6 @@ out/
 .cache/
 .ghcid
 .build_demos_cache/
+
+# Repository-only Node development tools
+node_modules/

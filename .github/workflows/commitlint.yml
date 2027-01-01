@@ -1,0 +1,35 @@
+name: Commit message convention
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  commitlint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked development tools
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+      - name: Exercise commitlint rules
+        run: sh scripts/tests/test_commitlint.sh
+      - name: Validate all incoming commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No verifiable base commit; refusing to lint an incomplete range" >&2
+            exit 1
+          fi
+          pnpm exec commitlint --from "$BASE" --to "$HEAD"

@@ -1,0 +1,15 @@
+{
+  "name": "mathdraw-dev-tools",
+  "private": true,
+  "description": "Repository-only commit message validation",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "commitlint": "commitlint",
+    "hooks:install": "git config --local core.hooksPath .githooks",
+    "hooks:uninstall": "git config --local --unset core.hooksPath"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "21.2.4",
+    "@commitlint/config-conventional": "21.2.4"
+  }
+}
