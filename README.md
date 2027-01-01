@@ -148,7 +148,7 @@ Use the primitives directly, compose them functionally, build your own domain-sp
 
 ## Four-Tier Frontend Architecture
 
-MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** (not a mandatory dependency chain — for example, `MathDraw.Lab` builds directly on `MathDraw.Core` and `MathDraw.Plain` where appropriate, and you can enter at any level):
+MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** (not a mandatory dependency chain — for example, `MathDraw.Lab` builds directly on `MathDraw.Core`, independently of `MathDraw.Plain`, and you can enter at any level):
 
 | Level | Frontend | Role |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** 
 
 ### The `z=xy` example
 
-These Lab/Picture examples run from a checkout **or the matching `mathdraw-lab-<runtime-version>-source.tar.gz`** listed in the release SHA256SUMS. The runtime tarball and standalone Core/Plain package alone do not include Lab. Extract the Lab kit into a writable directory, install GHC/Cabal and `network`, and put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to the daemon binary). PDF publication via the Lab runner needs qpdf; for SVG use `-o saddle_xy.svg`.
+These Lab/Picture examples run from a checkout. Newly qualified release candidates also provide the matching `mathdraw-lab-<runtime-version>-source.tar.gz` when listed in that candidate’s SHA256SUMS; older published archives (including the original v0.2.0) do not have this kit. The runtime tarball and standalone Core/Plain package alone do not include Lab. Extract the Lab kit into a writable directory, install GHC/Cabal and `network`, and put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to the daemon binary). PDF publication via the Lab runner needs qpdf; for SVG use `-o saddle_xy.svg`.
 
 The kit includes this `saddle_xy.hs`:
 
@@ -272,7 +272,7 @@ MathDraw supports multiple output formats for different publication, presentatio
 ## Installation & Quick Start
 
 **Requirements**: to build the locked Rust workspace on Linux x86-64, Rust/Cargo **1.92.0** or later (edition 2021; the locked `hayro-svg` dependency itself requires 1.92). The binary installer needs Python 3.10+, not Rust. To use the Haskell source frontend, also install GHC (9.0+), Cabal (3.6+) and the `network` package.
-**Optional** (gracefully degraded if absent): LaTeX (`dvisvgm`) or Typst for formulas, Giac (`giac`) for symbolic singularities, `qpdf` for bookmarked compendiums, and FFmpeg (`librsvg` + `libx264`) for MP4 export.
+**Optional for core rendering**: LaTeX (`dvisvgm`) or Typst for formulas, Giac (`giac`) for symbolic singularities, and FFmpeg (`librsvg` + `libx264`) for MP4 export. Lab PDF publication and bookmarked compendiums require qpdf; Lab SVG publication does not.
 
 ```sh
 # 1. Build the Rust engine, daemon, and CLI
@@ -293,7 +293,7 @@ python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 
 The Linux x86-64 candidate package targets Ubuntu 24.04 (glibc 2.39). The packager checks every executable's ELF architecture, dynamic loader and GLIBC requirements, then installs and runs the staged core profile before writing archives. This gate applies to **new candidates**, not older upstream downloads. On WSL2 check the Linux distribution's `getconf GNU_LIBC_VERSION`; native Windows, macOS, WSL2 and older Linux distributions are not release-tested targets. Do not replace system glibc to run an older artifact.
 
-For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and run `mathdraw --check`. The default install/activation profile is **core**: it opens two private daemon sessions and checks real geometry and PDF/SVG/GLB output without requiring Giac, GHC or typesetting tools. It makes no claim about unrequested capabilities. Select `--profile symbolic|typeset|haskell|animation` on the installer or self-check when that additional capability matters. `--strict` is an alias for `--profile full`: all capabilities must pass before activation.
+For newly qualified release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and run `mathdraw --check`. The default install/activation profile is **core**: it opens two private daemon sessions and checks real geometry and PDF/SVG/GLB output without requiring Giac, GHC or typesetting tools. It makes no claim about unrequested capabilities. Select `--profile symbolic|typeset|haskell|animation` on the installer or self-check when that additional capability matters. `--strict` is an alias for `--profile full`: all capabilities must pass before activation.
 
 ## Live Preview
 
