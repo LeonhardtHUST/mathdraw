@@ -60,17 +60,17 @@ impl CameraSpec {
     }
 
     pub fn view_matrix(&self) -> DMat4 {
-        DMat4::look_at_rh(self.eye, self.target, self.up)
+        glam::dcamera::rh::view::look_at_mat4(self.eye, self.target, self.up)
     }
 
     pub fn proj_matrix(&self, aspect: f64) -> DMat4 {
         match self.projection {
             Projection::Perspective { fov_y_deg, near, far } => {
-                DMat4::perspective_rh(fov_y_deg.to_radians(), aspect, near, far)
+                glam::dcamera::rh::proj::directx::perspective(fov_y_deg.to_radians(), aspect, near, far)
             }
             Projection::Orthographic { half_height, near, far } => {
                 let half_w = half_height * aspect;
-                DMat4::orthographic_rh(-half_w, half_w, -half_height, half_height, near, far)
+                glam::dcamera::rh::proj::directx::orthographic(-half_w, half_w, -half_height, half_height, near, far)
             }
         }
     }
