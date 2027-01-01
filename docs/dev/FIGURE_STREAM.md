@@ -1,0 +1,114 @@
+# Figure stream 1: local binary data plane
+
+`mathdraw figure-stream` is a foreground worker over its own stdin/stdout.
+It is deliberately **not** a new operation of the trusted, session-based Unix
+socket (Core RPC v14, four-byte frame length and serialized MessagePack).
+No daemon, live CAD connection, shell, user-supplied path, font, script, CAS,
+network listener, file write, Haskell compilation or credentials are needed.
+It calls the project's actual Rust path, text and PDF/SVG exporters in process.
+This operation is visualization, not mathematical proof or product approval.
+
+## Framing and control
+
+Start one process per authority/owner. Use pipes in binary mode, never a PTY.
+A control frame is a single UTF-8 JSON object terminated with LF, **including**
+LF in the 8,192-byte limit. Unknown operations/fields, duplicate fields,
+non-integer sizes and unsupported versions fail closed. No request ID is needed:
+wait for each reply before sending another command. Only a chunk has a raw
+request body, and only a successful finish has a raw response body. Body length
+is exact, and there is **no separator after its last byte**. Do not read binary
+data with a line reader; retain the same buffered reader throughout. The size
+cap, request/reply discipline and OS pipes provide transport backpressure;
+this is not a multiplexed asynchronous job queue. Clients should also bound
+worker lifetime, timeouts, outstanding output and number of concurrent workers.
+
+| Request | Response (in addition to `ok:true`) |
+| --- | --- |
+| `{"op":"capabilities"}` | `protocol:"mathdraw.figure-stream"`, `version:1`, arrays `kinds`, `formats`, `encoding:"f64le"`, `limits` |
+| `{"op":"begin","figure":{…}}` when idle | `rowBytes, expectedBytes, nextSeq:0` |
+| `{"op":"chunk","seq":0,"bytes":M}` + LF + M raw bytes | `nextSeq,receivedBytes` after consuming, hashing and validating all complete rows in this chunk |
+| `{"op":"finish"}` after all bytes | `mediaType,bytes,sha256,rows,inputSha256,figure` + LF + exactly `bytes` artifact bytes; worker is now idle |
+| `{"op":"cancel"}` between chunks while active | `cancelled:true`; drops all partial state and returns to idle |
+
+A malformed header, invalid chunk or failed render returns
+`{"ok":false,"error":{"code":"…","message":"…"}}` with no artifact, then
+terminates with status 2. Do **not** attempt stream resynchronization. EOF while
+idle exits 0; EOF with an unfinished task is an error. If the worker is blocked
+waiting for body bytes, writing an output, or inside the exporter, cancel by
+terminating that dedicated process. There is no asynchronous in-frame cancel.
+Discard partial responses, do not publish output until size and digest match;
+temporary-file + atomic rename is a consumer responsibility.
+
+## Figure descriptor and row layout
+
+Example below describes three 2D samples; replace the digest with the lowercase
+SHA-256 of their **concatenated binary rows** (not their JSON or CSV encoding).
+
+```json
+{"version":1,"kind":"polyline2d","format":"svg","sizePt":[432,240],
+ "xRange":[0,2],"yRange":[-1,1],"xUnit":"s","yUnit":"V","rows":3,
+ "sha256":"<64 lowercase hex digits>"}
+```
+
+All rows are packed IEEE-754 binary64 little-endian, without padding.
+`format` is `svg` or `pdf`; media types are `image/svg+xml` and
+`application/pdf`. All figure keys above are required (also for other kinds).
+Only triangle cells require and accept two additional keys: `valueRange`
+and `valueUnit`. Null is not a substitute for a missing key.
+
+| kind | one row | semantics |
+| --- | --- | --- |
+| `polyline2d` | x,y (16 bytes) | Join consecutive samples in submitted order, across chunk boundaries. Minimum two rows. No sort, resampling, frequency assumption, interpolation of missing data, or arbitrary input domain generation. |
+| `segments2d` | x0,y0,x1,y1 (32 bytes) | Each row is a separate segment. No join between adjacent rows. Use this for intentional gaps, never NaN delimiters. |
+| `triangles2d-scalar` | x0,y0,x1,y1,x2,y2,value (56 bytes) | Each nondegenerate projected triangle has a **cell-associated constant scalar**, not three nodal values. Rows paint in input order, later over earlier. No triangulation, smoothing or inferred physical values in holes. |
+
+Only one kind per figure, one curve per polyline, one scalar per face. Waves
+must carry real sampled x positions (time/frequency and unit); preserve each
+series and break explicitly or use separate figures. This surface cannot turn
+node values into face means, discard components, or replace a solver's
+3D/interactive time view. Use the interactive native surface or other genuinely
+supported path if an input does not fit. No flat-colored face reinterpretation.
+
+The intervals `xRange, yRange, valueRange` are closed two-number arrays with
+finite, strictly increasing endpoints and finite difference. Every value must
+be finite and inside its declared interval. Constant data still needs an explicit
+nonzero display span; no implicit padding/clamping/log scale. Units are literal
+labels: 1–24 UTF-8 bytes of ASCII alphanumerics or `/.*^()%_-µΩ°·²³−`; use
+`1` for dimensionless. There is no automatic unit conversion. Two ranges and
+their labels are printed on the page, with x increasing right and y increasing
+up. Page size is in PostScript points (72/in), width 144–4096, height 96–4096.
+The fixed plot uses 8 pt left/right and 30 pt bottom inset; top is 8 pt, or 23 pt
+for cells. Cell colors are linear sRGB triples interpolated from
+(0.10,0.32,0.82) to (0.90,0.52,0.12); the key runs low to high, left to right.
+This publication graphic is not a numeric interchange format: use original
+rows for quantitative work. Native presentation geometry, font outlines,
+output precision and color quantization apply even though samples are not
+decimated.
+
+## Bounds, provenance and failure handling
+
+The exact capability limits keys are `maxControlBytes:8192`, `maxChunkBytes:262144`,
+`maxInputBytes:4194304`, `maxRows:100000`, `maxOutputBytes:16777216`,
+`maxInFlight:1`. Segment/cell figures need at least one row. Chunks must be
+nonempty, a whole number of rows, contiguous (seq starts at 0, increment by 1),
+and cannot exceed the remaining declared bytes. Round chunk capacity down
+to a multiple of rowBytes. Multiple figures may reuse an idle worker; no cache
+or cross-owner data handles are exposed. Only one transport chunk is allocated
+at a time. **Renderer memory is not constant** in the dataset: native paths,
+scene and whole encoded output are materialized, and the output limit is
+checked after export. Limits are not an RSS or hard wall-clock guarantee.
+
+Compare `inputSha256` with the caller's pinned dataset and compare the
+returned `figure` with the submitted descriptor (JSON values, not lexical
+key order). Verify the output `bytes` and `sha256` independently. SHA-256 is
+an integrity check, not authorization, a solver result or a signed certificate.
+Pin independent solver/job/revision/projection hashes upstream and retain them
+alongside the receipt; the worker cannot attest to a file it never read.
+A CSV wrapper hashes the converted binary64 rows, not the original CSV bytes.
+
+Representative codes: `CONTROL_FRAME,CONTROL_SCHEMA,VERSION,SIZE,RANGE,UNIT,
+VALUE_SCALE,DIGEST,BUDGET,BUSY,NO_TASK,SEQUENCE,CHUNK_SIZE,TRUNCATED_CHUNK,
+NONFINITE,OUT_OF_RANGE,DEGENERATE,INCOMPLETE,HASH_MISMATCH,TRUNCATED_TASK,
+OUTPUT_BUDGET,LABEL,EXPORT,IO`. Use the code for decisions, not the English
+message. The protocol does not promise byte-identical output across renderer
+versions, platforms, or exporter changes.

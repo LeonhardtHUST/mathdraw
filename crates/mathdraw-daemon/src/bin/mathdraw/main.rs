@@ -1,4 +1,5 @@
 mod checks;
+mod figure_stream;
 mod runtime;
 
 use mathdraw_cas_worker::CasWorkerClient;
@@ -16,6 +17,7 @@ const CAS_PROTOCOL_VERSION: u8 = mathdraw_cas_worker::VERSION;
 fn help() -> String {
     format!(
         "Usage: mathdraw --help | --version
+       mathdraw figure-stream
        mathdraw daemon {}
        mathdraw --check [--profile core|symbolic|typeset|haskell|animation|full | --strict] [--color auto|always|never] [--cas-adapter /PATH]
        mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]",
@@ -227,6 +229,7 @@ fn main() -> ExitCode {
         Some("--version") if args.len() == 1 => {
             println!("MathDraw {VERSION} (Core RPC {CORE_RPC_VERSION}, CAS {CAS_PROTOCOL_VERSION})")
         }
+        Some("figure-stream") if args.len() == 1 => return figure_stream::entry(),
         Some("wrap-html") => match wrap_html(&args[1..]) {
             Ok(()) => {}
             Err(e) => {
