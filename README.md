@@ -206,7 +206,9 @@ main = runFigure "saddle.pdf" Nothing scene
 ```
 
 ```bash
-cabal --project-file=lab/cabal.project exec -- runghc -package mathdraw-lab saddle.hs
+# Start the matching mathdraw daemon in another terminal first.
+cabal --project-file=lab/cabal.project build --offline lib:mathdraw-lab
+cabal --project-file=lab/cabal.project exec -- runghc -package=mathdraw-lab saddle.hs
 ```
 
 ![](assets/mwe/saddle.webp)
@@ -236,7 +238,9 @@ main = runMathDrawDefault example >>= either (die . show) pure
 ```
 
 ```bash
-cabal exec -- runghc -package mathdraw sphere.hs
+# From a checkout or a Core/Plain starter project, with the matching daemon running:
+cabal build --offline lib:mathdraw
+cabal exec -- runghc -package=mathdraw sphere.hs
 ```
 
 ![](assets/mwe/sphere.webp)
