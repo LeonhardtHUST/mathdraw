@@ -267,7 +267,7 @@ MathDraw supports multiple output formats for different publication, presentatio
 
 ## Installation & Quick Start
 
-**Requirements**: Linux x86-64, Rust / Cargo (edition 2021, 1.80+), GHC (9.0+) & Cabal (3.6+), Python 3.10+.
+**Requirements**: to build the locked Rust workspace on Linux x86-64, Rust/Cargo **1.92.0** or later (edition 2021; the locked `hayro-svg` dependency itself requires 1.92). The binary installer needs Python 3.10+, not Rust. To use the Haskell source frontend, also install GHC (9.0+), Cabal (3.6+) and the `network` package.
 **Optional** (gracefully degraded if absent): LaTeX (`dvisvgm`) or Typst for formulas, Giac (`giac`) for symbolic singularities, `qpdf` for bookmarked compendiums, and FFmpeg (`librsvg` + `libx264`) for MP4 export.
 
 ```sh

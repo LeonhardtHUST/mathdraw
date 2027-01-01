@@ -180,8 +180,9 @@ impl<'a> Triangles<'a> {
     fn check_budget(&mut self) -> Result<(), Field3Error> {
         if let Some(remaining) = self.budget {
             let n = std::mem::take(&mut self.pending);
-            remaining
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(n))
+            #[allow(deprecated, reason = "try_update is not stable on the Rust 1.92 MSRV")]
+            let reserved = remaining.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_sub(n));
+            reserved
                 .map_err(|_| Field3Error::new("MESH_BUDGET_EXCEEDED", "isosurface triangle count exceeds limit"))?;
             self.count += n;
         }
