@@ -43,7 +43,7 @@ jobs:
           cargo check --workspace --all-targets --release --locked
           /usr/bin/python3 -B scripts/package_release.py
           /usr/bin/python3 -B scripts/tests/test_release.py --profile core
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64-candidate
           path: target/dist/
