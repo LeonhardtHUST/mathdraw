@@ -82,9 +82,9 @@ def fixture(root, rows=2, kind="polyline2d", fmt="svg"):
     return {"dataRef":"samples","figure":f}
 
 class Client:
-    def __init__(self, root, exe, timeout=5):
-        self.proc = subprocess.Popen([sys.executable, "-I", "-B", str(ADAPTER), "--root", str(root), "--mathdraw", str(exe),
-                                      "--timeout-seconds", str(timeout)], stdin=-1, stdout=-1, stderr=-1, bufsize=0)
+    def __init__(self, root, exe, timeout=5, adapter=ADAPTER, env=None):
+        self.proc = subprocess.Popen([sys.executable, "-I", "-B", str(adapter), "--root", str(root), "--mathdraw", str(exe),
+                                      "--timeout-seconds", str(timeout)], stdin=-1, stdout=-1, stderr=-1, bufsize=0, env=env)
         self.n = 0
 
     def send(self, method, params, ident=None):

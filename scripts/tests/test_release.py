@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from text_audit.session import CAS_PROTOCOL_VERSION, COLOR, CORE_RPC_VERSION, overlay_layer
+from test_release_figures import check_figures
 
 
 def run(*cmd, code=0, env=None, cwd=None):
@@ -300,6 +301,7 @@ def check_package(root, folder, profile, lab_archive):
     log = run(*cmd, env=without_tools)
     assert "[PASS] Rendering / HLR, PDF, SVG, GLB" in log and "[PASS] Runtime / socket and sessions" in log
     assert "[PASS] Symbolic" not in log and "Giac availability not tested" in log
+    check_figures(cli, share, root, without_tools)
     assert "[PASS] Animation" in run(cli, "--check", "--profile", "animation", env=without_tools)
     run(cli, "--check", "--profile", "invalid", code=2)
     run(cli, "--check", "--profile", "core", "--cas-adapter", "/bin/false", code=2)
