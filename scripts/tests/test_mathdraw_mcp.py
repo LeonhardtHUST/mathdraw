@@ -35,13 +35,27 @@ f, raw, media = None, bytearray(), {"svg":"image/svg+xml","pdf":"application/pdf
 for line in sys.stdin.buffer:
     h = json.loads(line)
     if h["op"] == "capabilities":
-        reply(protocol="mathdraw.figure-stream", version=0 if mode=="old" else 1,encoding="f64le",
-              kinds=["polyline2d","segments2d","triangles2d-scalar"],formats=["svg","pdf"],
-              limits={"maxControlBytes":8192,"maxChunkBytes":262144,"maxInputBytes":4194304,
-                      "maxRows":100000,"maxOutputBytes":16777216,"maxInFlight":1})
+        caps = dict(protocol="mathdraw.figure-stream", version=0 if mode=="old" else 1, encoding="f64le",
+                    kinds=["polyline2d","segments2d","triangles2d-scalar"], formats=["svg","pdf"],
+                    limits={"maxControlBytes":8192,"maxChunkBytes":262144,"maxInputBytes":4194304,
+                            "maxRows":100000,"maxOutputBytes":16777216,"maxInFlight":1})
+        if mode != "legacy":
+            caps["kinds"].append("triangles2d-vertex-scalar")
+            caps["densePolyline"] = {"profile":"dense-polyline-v1","maxRows":500000,"maxInputBytes":8388608}
+            caps["vertexScalar"] = {"bands":16,"maxRows":16384,"maxPolygons":131072,
+                                    "minSizePt":[240,144],"equalAspectForSameUnits":True}
+        if mode == "wrong_profile":
+            caps["densePolyline"]["profile"] = "other"
+        if mode == "wrong_bands":
+            caps["vertexScalar"]["bands"] = 8
+        if mode == "wrong_scope":
+            caps["limits"]["maxRows"] = 500000
+        if mode == "wrong_type":
+            caps["vertexScalar"]["equalAspectForSameUnits"] = 1
+        reply(**caps)
     if h["op"] == "begin":
         f = h["figure"]
-        width={"polyline2d":16,"segments2d":32,"triangles2d-scalar":56}[f["kind"]]
+        width={"polyline2d":16,"segments2d":32,"triangles2d-scalar":56,"triangles2d-vertex-scalar":72}[f["kind"]]
         reply(nextSeq=0,rowBytes=width,expectedBytes=f["rows"]*width)
     if h["op"] == "chunk":
         assert h["bytes"] % width == 0 and 0 < h["bytes"] <= 262144
@@ -58,6 +72,8 @@ for line in sys.stdin.buffer:
             sys.exit(2)
         if mode=="alter_descriptor":
             f=dict(f,xUnit="m")
+        if mode=="drop_profile":
+            f.pop("profile",None)
         reply(rows=f["rows"],inputSha256=sha(raw),figure=f,mediaType=media[f["format"]],
               bytes=2**32 if mode=="size" else len(artifact),sha256="0"*64 if mode=="digest" else sha(artifact))
         sys.stdout.buffer.write(artifact if mode!="short" else artifact[:10])
@@ -70,22 +86,33 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 def fixture(root, rows=2, kind="polyline2d", fmt="svg"):
-    row = {"polyline2d":(0.,0.), "segments2d":(0.,0.,1.,1.), "triangles2d-scalar":(0.,0.,0.,1.,1.,0.,2.)}[kind]
+    row = {"polyline2d":(0.,0.), "segments2d":(0.,0.,1.,1.), "triangles2d-scalar":(0.,0.,0.,1.,1.,0.,2.),
+           "triangles2d-vertex-scalar":(0.,0.,0.,1.,0.,3.,0.,1.,1.)}[kind]
     data = struct.pack("<" + "d"*len(row), *row) * rows
     if kind == "polyline2d":
         data = data[:-16] + struct.pack("<dd",1.,1.)
     (root/"inputs"/"samples.f64le").write_bytes(data)
     f = {"kind":kind,"rows":rows,"format":fmt,"sizePt":[216,144],"xRange":[0,1],"yRange":[0,1],
          "version":1,"xUnit":"s","yUnit":"V","sha256":sha(data)}
-    if kind == "triangles2d-scalar":
+    if kind.startswith("triangles2d-"):
         f.update(valueUnit="K",valueRange=[0,3])
+    if kind == "triangles2d-vertex-scalar":
+        f.update(sizePt=[360,240],xUnit="mm",yUnit="mm")
     return {"dataRef":"samples","figure":f}
+
+def dense_fixture(root, rows):
+    data = b"".join(struct.pack("<dd", i/(rows-1), (i%101)/100) for i in range(rows))
+    (root/"inputs"/"dense.f64le").write_bytes(data)
+    return {"dataRef":"dense", "figure":{"kind":"polyline2d","rows":rows,"format":"svg",
+            "sizePt":[360,240],"xRange":[0,1],"yRange":[0,1],"version":1,"xUnit":"s","yUnit":"V",
+            "sha256":sha(data),"profile":"dense-polyline-v1"}}
 
 class Client:
     def __init__(self, root, exe, timeout=5, adapter=ADAPTER, env=None):
         self.proc = subprocess.Popen([sys.executable, "-I", "-B", str(adapter), "--root", str(root), "--mathdraw", str(exe),
                                       "--timeout-seconds", str(timeout)], stdin=-1, stdout=-1, stderr=-1, bufsize=0, env=env)
         self.n = 0
+        self.timeout = timeout
 
     def send(self, method, params, ident=None):
         msg = {"jsonrpc":"2.0","method":method,"params":params}
@@ -93,8 +120,8 @@ class Client:
             msg["id"] = ident
         self.proc.stdin.write(json.dumps(msg).encode() + b"\n")
 
-    def read(self, timeout=8):
-        assert select.select([self.proc.stdout],[],[],timeout)[0], "Timed out waiting for MCP reply"
+    def read(self, timeout=None):
+        assert select.select([self.proc.stdout],[],[],timeout or self.timeout + 3)[0], "Timed out waiting for MCP reply"
         raw = self.proc.stdout.readline()
         assert raw, self.proc.stderr.read()
         return json.loads(raw)
@@ -161,6 +188,13 @@ class AdapterTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(caps["encoding"],"f64le")
         self.assertEqual(caps["rowColumns"]["triangles2d-scalar"][-1],"cellValue")
+        self.assertEqual(caps["rowColumns"]["triangles2d-vertex-scalar"],
+                         ["x0","y0","v0","x1","y1","v1","x2","y2","v2"])
+        self.assertEqual(caps["vertexScalar"],{"bands":16,"maxRows":16384,"maxPolygons":131072,
+                                              "minSizePt":[240,144],"equalAspectForSameUnits":True})
+        self.assertEqual(caps["densePolyline"],{"profile":"dense-polyline-v1","maxRows":500000,"maxInputBytes":8388608})
+        self.assertEqual(caps["limits"]["maxRows"],100000)
+        self.assertEqual(caps["limits"]["maxInputBytes"],4194304)
 
     def test_multichunk_refs_are_fresh_and_scoped(self):
         c = self.client()
@@ -216,11 +250,59 @@ class AdapterTest(unittest.TestCase):
     def test_bad_worker_responses_leave_no_publications(self):
         c = self.client()
         args = fixture(self.root)
-        for mode in ("old","alter_descriptor","size","digest","short","trailing","bad_exit","reject"):
+        for mode in ("old","legacy","wrong_profile","wrong_bands","wrong_scope","wrong_type",
+                     "alter_descriptor","size","digest","short","trailing","bad_exit","reject"):
             self.mode(mode)
             err,r = c.call(TOOL,args)
             self.assertTrue(err,(mode,r))
         self.assertEqual(list(self.root.glob("mcp-*/*")),[])
+
+    def expect_invalid(self, c, args, **updates):
+        failed = dict(args,figure=dict(args["figure"],**updates))
+        err, result = c.call(TOOL,failed)
+        self.assertTrue(err,result)
+        self.assertEqual(result["code"],"INVALID_ARGUMENTS")
+
+    def test_nodal_semantics_limits_and_chunk_alignment(self):
+        c = self.client()
+        args = fixture(self.root,4000,"triangles2d-vertex-scalar")
+        self.expect_invalid(c,args,rows=16385)
+        self.expect_invalid(c,args,profile="dense-polyline-v1")
+        self.expect_invalid(c,args,sizePt=[239,144])
+        self.expect_invalid(c,args,valueRange=[3,0])
+        missing = dict(args,figure={k:v for k,v in args["figure"].items() if k!="valueUnit"})
+        self.assertTrue(c.call(TOOL,missing)[0])
+        err,r = c.call(TOOL,args)
+        self.assertFalse(err,r)
+        self.assertEqual(r["figure"],args["figure"])
+        self.assertEqual(r["vertexScalarDisplay"]["association"],"vertex")
+        self.assertIn("16 explicit scalar bands",r["vertexScalarDisplay"]["display"])
+        self.assertFalse(r["mathCorrectnessVerified"])
+
+    def test_dense_explicit_opt_in_and_maximum_size(self):
+        c = self.client()
+        args = dense_fixture(self.root,500000)
+        self.expect_invalid(c,args,rows=500001)
+        self.expect_invalid(c,args,profile="implicit")
+        self.expect_invalid(c,args,profile=None)
+        without_profile = dict(args,figure={k:v for k,v in args["figure"].items() if k!="profile"})
+        self.assertEqual(c.call(TOOL,without_profile)[1]["code"],"INVALID_ARGUMENTS")
+        self.mode("drop_profile")
+        self.assertTrue(c.call(TOOL,args)[0])
+        self.assertEqual(list(self.root.glob("mcp-*/*")),[])
+        self.mode("good")
+        self.assertEqual((self.root/"inputs/dense.f64le").stat().st_size,8000000)
+        err,r = c.call(TOOL,args)
+        self.assertFalse(err,r)
+        self.assertEqual(r["figure"],args["figure"])
+
+    def test_reject_legacy_or_mismatched_caps_in_discovery(self):
+        c = self.client()
+        for kind in ("legacy","wrong_profile","wrong_bands","wrong_scope","wrong_type"):
+            self.mode(kind)
+            err,r = c.call(CAPS,{})
+            self.assertTrue(err,r)
+            self.assertEqual(r["code"],"WORKER_PROTOCOL")
 
     def wait_started(self):
         marker = self.exe.with_suffix(".started")
@@ -265,9 +347,9 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(c.proc.wait(timeout=4),0)
 
     @unittest.skipUnless(NATIVE, "set MATHDRAW_TEST_BIN to the new native mathdraw")
-    def test_real_renderer_six_paths(self):
+    def test_real_renderer_eight_paths(self):
         c = self.client(exe=os.path.abspath(NATIVE))
-        for kind in ("polyline2d","segments2d","triangles2d-scalar"):
+        for kind in ("polyline2d","segments2d","triangles2d-scalar","triangles2d-vertex-scalar"):
             for fmt in ("svg","pdf"):
                 args = fixture(self.root,2,kind,fmt)
                 err,r = c.call(TOOL,args)
@@ -282,6 +364,30 @@ class AdapterTest(unittest.TestCase):
                     if shutil.which("pdfinfo"):
                         subprocess.run(["pdfinfo",str(path)],stdout=-1,stderr=-1,check=True)
                 self.assertFalse(c.call(VERIFY,{"artifactRef":r["artifactRef"],"sha256":r["sha256"]})[0])
+
+    @unittest.skipUnless(NATIVE, "set MATHDRAW_TEST_BIN to the new native mathdraw")
+    def test_real_dense_polyline_explicit_and_bad_nodal_data(self):
+        c = self.client(exe=os.path.abspath(NATIVE),timeout=30)
+        args = dense_fixture(self.root,100001)
+        without_profile = dict(args,figure={k:v for k,v in args["figure"].items() if k!="profile"})
+        self.assertEqual(c.call(TOOL,without_profile)[1]["code"],"INVALID_ARGUMENTS")
+        err,r = c.call(TOOL,args)
+        self.assertFalse(err,r)
+        self.assertEqual(r["figure"],args["figure"])
+        self.assertEqual(r["inputSha256"],args["figure"]["sha256"])
+        data = (self.root/r["artifactPath"]).read_bytes()
+        self.assertEqual(sha(data),r["sha256"])
+        self.assertEqual(ET.fromstring(data).tag,"{http://www.w3.org/2000/svg}svg")
+        self.assertFalse(c.call(VERIFY,{"artifactRef":r["artifactRef"],"sha256":r["sha256"]})[0])
+        nodal = fixture(self.root,1,"triangles2d-vertex-scalar")
+        path = self.root/"inputs/samples.f64le"
+        payload = bytearray(path.read_bytes())
+        struct.pack_into("<d",payload,2*8,float("nan"))
+        path.write_bytes(payload)
+        nodal["figure"]["sha256"] = sha(payload)
+        err,r = c.call(TOOL,nodal)
+        self.assertTrue(err,r)
+        self.assertEqual(r["code"],"WORKER_NONFINITE")
 
 if __name__ == "__main__":
     unittest.main()
