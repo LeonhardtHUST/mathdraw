@@ -286,3 +286,15 @@ fn exact_ngspice_binary64_range_survives_json_control_roundtrip() {
     assert!(line.contains("\"yRange\":[0.0,3.9301016283718493]"), "{line}");
     assert!(line.contains("\"xRange\":[0.0,0.0006000000000000001]"), "{line}");
 }
+
+#[test]
+fn malformed_but_in_budget_control_cannot_expand_the_error_frame() {
+    let s = "x".repeat(8140);
+    let mut w = Worker::start();
+    w.send(json!({"op":s}), &[]);
+    let mut line = String::new();
+    w.output.read_line(&mut line).unwrap();
+    assert!(line.len() <= 8192 && !line.contains(&s));
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["error"]["code"], "CONTROL_SCHEMA");
+    assert!(!w.child.wait().unwrap().success());
+}
