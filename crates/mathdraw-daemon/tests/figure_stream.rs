@@ -261,3 +261,23 @@ fn degenerate_cells_and_nodal_reinterpretation_are_rejected() {
     w.send(json!({"op":"chunk","seq":0,"bytes":72}), &[]);
     w.code("CHUNK_SIZE");
 }
+
+#[test]
+fn exact_ngspice_binary64_range_survives_json_control_roundtrip() {
+    // This decimal is one ULP below what serde_json's default fast parser returns.
+    let y = 3.930_101_628_371_849_3_f64;
+    let x = 0.000_600_000_000_000_000_1_f64;
+    let b = bytes(&[0.0, 0.0, x, y]);
+    let mut fig = f("polyline2d", "svg", 2, &b);
+    fig["xRange"] = json!([0., x]);
+    fig["yRange"] = json!([0., y]);
+    // Independent literal output check: parsing both sides using the same fast parser would mask drift.
+    let mut w = Worker::start();
+    w.begin(&fig);
+    assert_eq!(w.call(json!({"op":"chunk","seq":0,"bytes":32}), &b)["ok"], true);
+    w.send(json!({"op":"finish"}), &[]);
+    let mut line = String::new();
+    w.output.read_line(&mut line).unwrap();
+    assert!(line.contains("\"yRange\":[0.0,3.9301016283718493]"), "{line}");
+    assert!(line.contains("\"xRange\":[0.0,0.0006000000000000001]"), "{line}");
+}
