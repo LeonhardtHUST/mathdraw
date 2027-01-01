@@ -71,8 +71,10 @@ def lab_kit(kit, share):
     shutil.copy2(ROOT / "lab/cabal.project", out)
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
     (out / "scripts").mkdir()
-    for name in ("mathdraw-lab", "mathdraw_lab.py", "publication_checks.py"):
+    for name in ("mathdraw-lab", "mathdraw_lab.py", "publication_checks.py", "inspect_artifact.py"):
         shutil.copy2(ROOT / "lab/scripts" / name, out / "scripts")
+    (kit / "docs/dev").mkdir(parents=True)
+    shutil.copy2(ROOT / "docs/dev/AGENT_ARTIFACTS.md", kit / "docs/dev")
     shutil.copy2(ROOT / "packaging/lab/saddle_xy.hs", kit)
     shutil.copy2(ROOT / "packaging/lab/README.md", kit)
     shutil.copy2(share / "manifest.json", kit / "manifest.json")

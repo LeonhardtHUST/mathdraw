@@ -12,3 +12,5 @@ lab/scripts/mathdraw-lab saddle_xy.hs --both -o saddle.pdf
 ```
 
 In a checkout the same runner prefers `MATHDRAW_DAEMON`, then the local release daemon, then the installed CLI on PATH when starting a private daemon.
+
+To inspect a finished output and record its digest without modifying it, see [artifact checks](docs/dev/AGENT_ARTIFACTS.md).
