@@ -120,3 +120,64 @@ NONFINITE,OUT_OF_RANGE,DEGENERATE,INCOMPLETE,HASH_MISMATCH,TRUNCATED_TASK,
 OUTPUT_BUDGET,LABEL,EXPORT,IO`. Use the code for decisions, not the English
 message. The protocol does not promise byte-identical output across renderer
 versions, platforms, or exporter changes.
+
+## Optional point-associated scalar triangles
+
+Discover `triangles2d-vertex-scalar` in `kinds` and the `vertexScalar`
+capability object before using this extension. Its `bands:16`, `maxRows:16384`,
+`maxPolygons:131072`, `minSizePt:[240,144]`, and
+`equalAspectForSameUnits:true` are independent of the original cell-constant
+primitive. The figure kind is `triangles2d-vertex-scalar`; all other descriptor
+keys match the constant-cell kind (including the mandatory, increasing,
+finite `valueRange` and explicit `valueUnit`). Each 72-byte f64-le row is
+
+```text
+x0,y0,value0, x1,y1,value1, x2,y2,value2
+```
+
+Each triangle represents a scalar field linear in its barycentric coordinates.
+For the declared bounds `a=valueRange[0], b=valueRange[1]`, normalize every
+vertex's original scalar to `t=(value-a)/(b-a)`. The displayed field is the
+**16-band quantized visualization** of that interpolant, not a cell mean, a
+smooth color interpolation, a recovered higher-order shape function or a
+recomputed physical field. Band i covers
+`a+(b-a)*i/16 <= value < a+(b-a)*(i+1)/16`; the final band also includes b.
+These are mathematical interval definitions, evaluated in binary64 normalized
+coordinates. Each band has the monotone palette color evaluated at its interval
+midpoint; the top legend shows 16 equal-width swatches, the range and its unit,
+and the boundary convention. A constant plateau exactly on a band boundary is
+assigned to the upper band (except b, which belongs to the last band).
+
+Compute each crossing directly on the original triangle edge in canonical
+scalar order. This gives bit-identical crossings for an exactly shared edge,
+regardless of face winding or chunk boundary. Adjacent positive-area bands
+share their closed geometric boundary; its measure is zero, and the upper
+band is painted later within a face. Standard PDF/SVG coordinate precision
+and viewer antialiasing apply at boundaries; the graphic is not an exact
+point-query interchange format. Tiny projected shapes below native display
+resolution may not be distinguishable. No triangles are generated outside
+the submitted domain. Repeated exact input x/y pairs must have the same
+original scalar (signed zero canonicalized), or the request fails with
+`NODE_CONFLICT`. Zero projected area fails with `DEGENERATE`. This is a
+planar publication renderer, not a geometric mesh validator: no verification
+of overlap, global orientation, conformity, disconnected region identities,
+or suitability of a 3D projection. Later supplied faces paint over earlier
+ones. Supply only the intended coplanar surface, never project multiple
+depths onto the same figure or use a rendered band as an engineering proof.
+
+For the same literal x and y unit, the plot is centered within its assigned
+margins and preserves equal physical scale. Incompatible unequal unit labels
+keep independent coordinate scales. This does not infer unit conversion.
+An excessively narrow equal-aspect rectangle (under 64 pt wide or 34 pt high)
+fails with `SIZE`; pad the declared view interval transparently or enlarge the
+page. The top margin is 60 pt for the swatches and captions. Constant data
+needs a nonzero display span supplied explicitly; retain actual observed
+bounds separately.
+
+The unchanged 256 KiB aligned chunk ceiling, 4 MiB input budget and 16 MiB
+artifact limit remain in force along with the narrower nodal row and generated
+polygon ceilings. A single input triangle may cross all 16 bands; if cumulative
+generated positive-area polygons exceed 131,072, reject midstream with
+`BUDGET`. Do not omit any triangles to fit. The extra geometry is materialized
+by the native render path; these are admission/output limits, not a fixed RSS
+or a guaranteed publication time.

@@ -2,7 +2,7 @@
 //! samples always go through their own original binary64 coordinate ranges.
 use super::drawing::{label, line, number, path, start, INK};
 use super::spec::{Figure, Kind};
-use super::Result;
+use super::{err, Result};
 use mathdraw_core::{ColorRgba, OverlayNode, StrokeStyle};
 
 pub(super) const LEFT: f64 = 48.;
@@ -12,7 +12,37 @@ const GRID: ColorRgba = ColorRgba::rgb(0.84, 0.87, 0.90);
 const MAX_TICKS: usize = 16;
 
 pub(super) fn top(f: &Figure) -> f64 {
-    f.size_pt[1] - if f.kind == Kind::Triangles2dScalar { 42. } else { 23. }
+    f.size_pt[1]
+        - match f.kind {
+            Kind::Triangles2dVertexScalar => 60.,
+            Kind::Triangles2dScalar => 42.,
+            _ => 23.,
+        }
+}
+
+pub(super) fn plot(f: &Figure) -> Result<[f64; 4]> {
+    let [mut l, mut r, mut b, mut t] = [LEFT, f.size_pt[0] - RIGHT, BOTTOM, top(f)];
+    if f.kind != Kind::Triangles2dVertexScalar || f.x_unit != f.y_unit {
+        return Ok([l, r, b, t]);
+    }
+    let (w, h) = (r - l, t - b);
+    let dx = f.x_range[1] - f.x_range[0];
+    let dy = f.y_range[1] - f.y_range[0];
+    // Choose the shorter fitted dimension before multiplying, avoiding overflow.
+    let ratio = dx / dy;
+    if ratio >= w / h {
+        let gap = (h - w / ratio) / 2.0;
+        b += gap;
+        t -= gap;
+    } else {
+        let gap = (w - h * ratio) / 2.0;
+        l += gap;
+        r -= gap;
+    }
+    if r - l < 64.0 || t - b < 34.0 {
+        return err("SIZE", "equal-aspect plot too narrow for labelled axes; pad display range or enlarge page");
+    }
+    Ok([l, r, b, t])
 }
 
 #[derive(Debug)]
@@ -88,8 +118,7 @@ impl Axes {
         (self.back, self.front)
     }
     pub(super) fn new(f: &Figure) -> Result<Self> {
-        let [w, _] = f.size_pt;
-        let (l, r, b, t) = (LEFT, w - RIGHT, BOTTOM, top(f));
+        let [l, r, b, t] = plot(f)?;
         let x = Axis::new("x", &f.x_unit, f.x_range, ((r - l) / 61.0) as usize);
         let y = Axis::new("y", &f.y_unit, f.y_range, ((t - b) / 28.0) as usize);
         let mut grid = vec![];

@@ -1,6 +1,7 @@
 //! A local, versioned figure subprocess. The Unix socket's frozen v14 ABI is unchanged.
 mod axes;
 mod drawing;
+mod nodal;
 mod spec;
 
 use drawing::Drawing;
