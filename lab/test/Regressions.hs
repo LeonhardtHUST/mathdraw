@@ -600,10 +600,15 @@ regionOutput socket = do
 -- Use the installed face index as well as the file for CJK collections.
 fixtureFont :: String -> IO C.FontSpec
 fixtureFont family = do
-  match <- readProcess "fc-match" ["-f","%{file}\n%{index}",family ++ ":style=Bold"] ""
+  match <- readProcess "fc-match" ["-f","%{file}\n%{index}\n%{family}",family ++ ":style=Bold"] ""
   case lines match of
-    [path,idx] -> pure (C.FontSpec (C.FontFile path) (read idx) [])
-    _ -> fail ("Missing font for " ++ family)
+    [path,idx,families] | family `elem` splitFamilies families ->
+      pure (C.FontSpec (C.FontFile path) (read idx) [])
+    _ -> fail ("Missing exact font family for " ++ family)
+  where
+    splitFamilies value = case break (== ',') value of
+      (name,[]) -> [name]
+      (name,_:rest) -> name : splitFamilies rest
 
 neutralPen :: SketchStyle
 neutralPen = (sketchGlyph 28) {skGlyphMode=GlyphOutlineOnly,skGlyphJitter=0,skRoughness=0}
