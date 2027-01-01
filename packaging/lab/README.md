@@ -2,7 +2,7 @@
 
 Extract this source kit into a writable directory. It includes matching Core, Plain and Lab sources, the runner, and the README saddle figure. Install the runtime archive from the **same SHA256SUMS** first. This is not a system-wide Cabal installation.
 
-Install GHC, Cabal and the Haskell `network` package locally. Put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to its sibling daemon binary). If you set `MATHDRAW_SOCKET`, it must point to a running matching daemon. Use qpdf for PDF validation.
+Install GHC, Cabal and the Haskell `network` package locally. Put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to its sibling daemon binary). If you set `MATHDRAW_SOCKET`, it must point to a running matching daemon. Use qpdf 11+ for PDF validation.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
