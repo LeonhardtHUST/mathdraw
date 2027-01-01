@@ -266,6 +266,8 @@ def check_lab_kit(archive, root, manifest, cli, render):
     assert (kit / "lab/src/MathDraw/Lab/Picture.hs").is_file()
     env = dict(os.environ, PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
     assert "--both" in run(kit / "lab/scripts/mathdraw-lab", "--help", cwd=root, env=env)
+    assert "--sha256" in run(sys.executable, kit / "lab/scripts/inspect_artifact.py", "--help", cwd=root, env=env)
+    assert (kit / "docs/dev/AGENT_ARTIFACTS.md").is_file()
     if render:
         # Never accidentally consume an unrelated daemon at the default Unix socket.
         sock = root / "kit.sock"
