@@ -92,6 +92,43 @@ pub struct ParamSurfaceGrid {
     pub v_periodic: bool,
 }
 
+/// Grid checked for sample counts, finite coordinates and representable nonzero parameter spans.
+pub struct ValidatedParamGrid(ParamSurfaceGrid);
+
+impl ParamSurfaceGrid {
+    pub fn validate(self) -> Result<ValidatedParamGrid, &'static str> {
+        if self.u_count < 2 || self.v_count < 2 {
+            return Err("expected at least two samples per parameter axis");
+        }
+        if self.u_count.checked_mul(self.v_count) != Some(self.points.len()) {
+            return Err("point count does not match parameter grid dimensions");
+        }
+        if !self.normals.is_empty() && self.normals.len() != self.points.len() {
+            return Err("expected one normal per sample or an empty normal array");
+        }
+        if !self.points.iter().chain(&self.normals).flatten().all(|x| x.is_finite()) {
+            return Err("grid positions and normals must be finite");
+        }
+        for (range, count) in [(self.u_range, self.u_count), (self.v_range, self.v_count)] {
+            let span = super::surface::parameter_span(range).ok_or("parameter span must be finite and nonzero")?;
+            if span / (count - 1) as f64 == 0.0 {
+                return Err("parameter step underflows at the requested sample count");
+            }
+        }
+        Ok(ValidatedParamGrid(self))
+    }
+}
+
+impl ValidatedParamGrid {
+    pub fn grid(&self) -> &ParamSurfaceGrid {
+        &self.0
+    }
+
+    pub fn into_mesh(self) -> TriMesh3D {
+        TriMesh3D::build_param_grid(self.0)
+    }
+}
+
 pub(crate) fn append_cap(
     vertices: &mut Vec<MeshVertex>,
     indices: &mut Vec<[usize; 3]>,
@@ -509,15 +546,18 @@ impl TriMesh3D {
         )
     }
 
-    /// Builds a parametric surface mesh from a (u_count x v_count) grid with shared GridSurface.
+    /// Legacy infallible constructor: invalid input produces an empty mesh, not evidence of empty geometry.
+    /// New code that accepts external grids should use [`Self::try_from_param_grid`].
     pub fn from_param_grid(grid: ParamSurfaceGrid) -> Self {
-        if grid.u_count < 2
-            || grid.v_count < 2
-            || grid.u_count.checked_mul(grid.v_count) != Some(grid.points.len())
-            || !grid.points.iter().flatten().all(|x| x.is_finite())
-        {
-            return Self::new();
-        }
+        Self::try_from_param_grid(grid).unwrap_or_default()
+    }
+
+    /// Builds a parameter grid or reports an input error; an empty normals array requests inferred normals.
+    pub fn try_from_param_grid(grid: ParamSurfaceGrid) -> Result<Self, &'static str> {
+        grid.validate().map(ValidatedParamGrid::into_mesh)
+    }
+
+    fn build_param_grid(grid: ParamSurfaceGrid) -> Self {
         let normals = if grid.normals.len() == grid.points.len() { grid.normals } else { compute_grid_normals(&grid) };
         let is_planar = detect_planar_grid(&grid.points, &normals);
 

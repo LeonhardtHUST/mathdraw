@@ -567,7 +567,7 @@ data SceneMeasure   = SceneMeasure
 
 - 使用有限世界坐标，圆柱与圆锥沿 +Z 轴。圆柱半径须为正且 `cylZMax > cylZMin`。球半径须为正。圆锥高度须为正，两端半径非负且至少一端为正。`coneApexEpsRatio` 取 `[0,0.1]`，只将恰为零的一端半径替换为较大半径与该比例的乘积。取零保留真实尖顶。
 - Haskell 接受的最小 U/V 分段数为圆柱和圆锥 3/1、球体 3/2。实际生成圆柱和圆锥时周向至少 8 段，球体经向参数 U 至少 12 段，纬向参数 V 至少 8 段。
-- `ParamGridSpec` 指定**采样点数**，每轴至少 2 点。按 U 变化最快的顺序提供 `paramUCount * paramVCount` 个有限位置。每个位置可给一个法向，也可用 `paramNormals = []` 让内核根据网格计算。周期轴的接缝采样点应重合。
+- `ParamGridSpec` 指定**采样点数**，每轴至少 2 点。按 U 变化最快的顺序提供 `paramUCount * paramVCount` 个有限位置。每个位置可给一个法向，也可用 `paramNormals = []` 让内核根据网格计算。周期轴的接缝采样点应重合。参数端点及其差值必须有限，跨度不能为零，采样步长也不能下溢为零；允许参数递减。网格输入无效时，守护进程返回 `INVALID_GRID`，不分配网格句柄。
 - `meshLoft` 至少接收两个非空截面。仅 U 闭合时的端部截面可缩为极点，且至少有一个截面未缩为极点。`loftUSegs` 在 U 闭合时至少为 3，开放时至少为 1。`loftVSubdivs >= 1`。至少三个截面时，平滑 V 采用 Catmull–Rom 插值。
 - `meshExtrude` 要求 `extrudeHeight` 有限且为正、`extrudeVSegs >= 1`。`meshRevolve` 要求至少两个有限的 `(r,z)` 点、`r >= 0`、`uSegs >= 3`，角度跨度的绝对值有限且至少为 `1e-12` 弧度。放样和旋转的实际 U 分段数均至少为 8。
 - **`Profile2D` / `SweepSpec`**：局部二维 Frenet/RMF 截面坐标系下的 `ClosedProfile`（`>= 3` 点）或 `OpenProfile`（`>= 2` 点）；`sweepClosed = Nothing` 时按世界坐标容差 `sweepClosureEps` 自动检测脊线是否闭合。

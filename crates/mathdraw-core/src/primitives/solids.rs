@@ -228,7 +228,7 @@ pub fn build_loft(
         }
     }
 
-    let mut mesh = TriMesh3D::from_param_grid(ParamSurfaceGrid {
+    let mut mesh = TriMesh3D::try_from_param_grid(ParamSurfaceGrid {
         u_count,
         v_count,
         u_range: (0.0, 1.0),
@@ -237,7 +237,7 @@ pub fn build_loft(
         normals,
         u_periodic: closed_u,
         v_periodic: false,
-    });
+    })?;
     if circular {
         if let Some(surf) = mesh.surfaces.first_mut() {
             if let Some(chart) = std::sync::Arc::make_mut(surf).chart.as_mut() {
@@ -585,7 +585,7 @@ pub fn build_revolve_with(
     let v_count = prof.len();
     let (points, normals) = sample_revolve_grid(&prof, eff_range, us, closed_v);
 
-    let mut mesh = TriMesh3D::from_param_grid(ParamSurfaceGrid {
+    let mut mesh = TriMesh3D::try_from_param_grid(ParamSurfaceGrid {
         u_count,
         v_count,
         u_range: eff_range,
@@ -594,7 +594,7 @@ pub fn build_revolve_with(
         normals,
         u_periodic: is_full,
         v_periodic: closed_v,
-    });
+    })?;
     if let Some(surf) = mesh.surfaces.first_mut() {
         if let Some(chart) = std::sync::Arc::make_mut(surf).chart.as_mut() {
             chart.ring_axis = Some(crate::types::RingAxis::U);

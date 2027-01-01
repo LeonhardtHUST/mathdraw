@@ -328,6 +328,36 @@ mod tests {
         buf.write_all(&payload).unwrap();
     }
 
+    #[test]
+    fn param_grid_wire_rejects_short_payload_and_registers_complete_square() {
+        let shared = test_shared(DaemonCacheConfig::default());
+        let mut points = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]];
+        for count in [4, 3] {
+            points.truncate(count);
+            let request = RpcRequest::RegisterParamSurface {
+                u_count: 2,
+                v_count: 2,
+                u_range: (0., 1.),
+                v_range: (0., 1.),
+                points: points.clone(),
+                normals: vec![],
+                u_periodic: false,
+                v_periodic: false,
+            };
+            let mut encoded = Vec::new();
+            write_rpc_frame(&mut encoded, &request);
+            let response_start = encoded.len() as u64;
+            let mut stream = io::Cursor::new(encoded);
+            handle_client(&mut stream, &shared);
+            stream.set_position(response_start);
+            let reply: RpcResponse = rmp_serde::from_slice(&read_frame(&mut stream).unwrap().unwrap()).unwrap();
+            match count {
+                4 => assert!(matches!(reply, RpcResponse::Handle { .. })),
+                _ => assert!(matches!(reply, RpcResponse::Err { error } if error.code == "INVALID_GRID")),
+            }
+        }
+    }
+
     fn overlay_req(dx: f64) -> RpcRequest {
         RpcRequest::Render2DOverlay {
             viewport_pt: [120.0, 80.0],

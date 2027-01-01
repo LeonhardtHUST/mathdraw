@@ -103,6 +103,11 @@ pub(super) fn register_param_surface(
     cache: &mut DaemonCache,
     pins: &mut HashSet<GeomHandle>,
 ) -> RpcResponse {
+    let checked = match grid.validate() {
+        Ok(value) => value,
+        Err(msg) => return RpcResponse::Err { error: EngineError::new("INVALID_GRID", msg) },
+    };
+    let grid = checked.grid();
     let params_hash = hash_serde(&(
         grid.u_count,
         grid.v_count,
@@ -117,7 +122,7 @@ pub(super) fn register_param_surface(
     if let Some(cached) = cache.lookup_op(&key, pins) {
         return RpcResponse::Handle { handle: cached[0] };
     }
-    let mesh = TriMesh3D::from_param_grid(grid);
+    let mesh = checked.into_mesh();
     let handle = cache.insert_mesh(mesh, params_hash, pins);
     cache.insert_op_result(key, vec![handle]);
     RpcResponse::Handle { handle }
@@ -400,5 +405,51 @@ mod tests {
         assert_eq!(build_primitive_mesh(&bad_sphere_zero).unwrap_err().code, "SOLIDS_ERROR");
         assert_eq!(build_primitive_mesh(&bad_sphere_nan).unwrap_err().code, "SOLIDS_ERROR");
         assert_eq!(build_primitive_mesh(&bad_cyl_z).unwrap_err().code, "SOLIDS_ERROR");
+    }
+}
+
+#[cfg(test)]
+mod grid_registration_tests {
+    use super::*;
+
+    fn square() -> ParamSurfaceGrid {
+        ParamSurfaceGrid {
+            u_count: 2,
+            v_count: 2,
+            u_range: (0.0, 1.0),
+            v_range: (1.0, 0.0),
+            points: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            normals: Vec::new(),
+            u_periodic: false,
+            v_periodic: false,
+        }
+    }
+
+    #[test]
+    fn invalid_parameter_grids_return_errors_without_cache_or_lease_changes() {
+        let mut bad = vec![square(); 9];
+        bad[0].points.pop();
+        bad[1].points.push([0.; 3]);
+        bad[2].normals = vec![[0.; 3]; 3];
+        bad[3].points[0][1] = f64::INFINITY;
+        bad[4].normals = vec![[0., f64::NAN, 0.]; 4];
+        bad[5].u_range = (0., 0.);
+        bad[6].v_range = (-f64::MAX, f64::MAX);
+        bad[7].u_count = usize::MAX;
+        bad[8].v_count = 1;
+
+        let mut cache = DaemonCache::new(Default::default());
+        let mut pins = HashSet::new();
+        for grid in bad {
+            let resp = register_param_surface(grid, &mut cache, &mut pins);
+            assert!(matches!(resp,RpcResponse::Err { error } if error.code == "INVALID_GRID"));
+            assert!(pins.is_empty());
+            assert_eq!(cache.total_bytes(), 0);
+        }
+        let RpcResponse::Handle { handle } = register_param_surface(square(), &mut cache, &mut pins) else {
+            panic!("a complete descending V range with derived normals must register");
+        };
+        let mesh = cache.get_mesh(handle).unwrap();
+        assert_eq!((mesh.vertices.len(), mesh.indices.len()), (4, 2));
     }
 }
