@@ -12,7 +12,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install sources' test tools
         run: |
           sudo apt-get update -qq
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build with the declared minimum Rust in the target Linux userspace
         run: |
           test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.39'
@@ -68,7 +68,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends git ca-certificates python3 python3-msgpack
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: linux-x86_64-candidate
@@ -78,13 +78,22 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          apt-get install -y --no-install-recommends curl xz-utils gcc libc6-dev ghc cabal-install libghc-network-dev xcas texlive-latex-base texlive-latex-recommended texlive-fonts-recommended dvisvgm qpdf nodejs python3-pil poppler-utils librsvg2-bin fonts-lmodern fontconfig fonts-noto-core fonts-noto-cjk
+          apt-get install -y --no-install-recommends curl xz-utils gcc libc6-dev ghc cabal-install libghc-network-dev xcas texlive-latex-base texlive-latex-recommended texlive-fonts-recommended dvisvgm qpdf python3-pil poppler-utils librsvg2-bin fonts-lmodern fontconfig fonts-noto-core fonts-noto-cjk
           curl --fail --location --retry 3 https://github.com/typst/typst/releases/download/v0.14.2/typst-x86_64-unknown-linux-musl.tar.xz -o /tmp/typst.tar.xz
           echo 'a6044cbad2a954deb921167e257e120ac0a16b20339ec01121194ff9d394996d  /tmp/typst.tar.xz' | sha256sum -c -
           tar xJf /tmp/typst.tar.xz -C /tmp
           install -m755 /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
           mkdir -p "$HOME/.cabal"
           echo 'active-repositories: :none' > "$HOME/.cabal/config"
+      - uses: actions/setup-node@v7
+        if: matrix.profile == 'full'
+        with:
+          node-version: '24'
+      - name: Verify raw DEFLATE support for the shipped animation player
+        if: matrix.profile == 'full'
+        run: |
+          node --version
+          node -e 'new DecompressionStream("deflate-raw")'
       - name: Install, exercise, switch, fail, roll back, uninstall
         run: python3 -B scripts/tests/test_release.py --profile ${{ matrix.profile }}
       - name: Run Haskell and Lab suites against the admitted candidate
