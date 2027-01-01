@@ -285,6 +285,8 @@ To assemble the full bookmarked review compendium (`review/mathdraw_demos.pdf`, 
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
+The Linux x86-64 candidate package targets Ubuntu 24.04 (glibc 2.39). The packager checks every executable's ELF architecture, dynamic loader and GLIBC requirements, then installs and runs the staged core profile before writing archives. This gate applies to **new candidates**, not older upstream downloads. On WSL2 check the Linux distribution's `getconf GNU_LIBC_VERSION`; native Windows, macOS, WSL2 and older Linux distributions are not release-tested targets. Do not replace system glibc to run an older artifact.
+
 For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and run `mathdraw --check`. The default install/activation profile is **core**: it opens two private daemon sessions and checks real geometry and PDF/SVG/GLB output without requiring Giac, GHC or typesetting tools. It makes no claim about unrequested capabilities. Select `--profile symbolic|typeset|haskell|animation` on the installer or self-check when that additional capability matters. `--strict` is an alias for `--profile full`: all capabilities must pass before activation.
 
 ## Live Preview

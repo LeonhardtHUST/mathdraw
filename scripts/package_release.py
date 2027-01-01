@@ -11,6 +11,9 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import sys
+
+from lib.release_abi import BINARIES, GLIBC_MAX, inspect
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,9 +100,11 @@ def stage(folder, meta, version):
             shutil.copytree(ROOT / asset_dir, share / asset_dir)
     shutil.copy2(ROOT / "examples/cas/cas_adapter.py", share)
     docs(share)
-    for filename in ("mathdraw", "mathdraw-daemon", "mathdraw-cas-worker"):
+    floors = {}
+    for filename in BINARIES:
         binary = Path(meta["target_directory"]) / "release" / filename
         shutil.copy2(binary, folder / "bin")
+        floors[filename] = inspect(folder / "bin" / filename)
     hs = library(share)
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", hs):
         raise ValueError(f"Invalid Cabal library version {hs!r}")
@@ -108,7 +113,8 @@ def stage(folder, meta, version):
     m = re.search(r"Core RPC (\d+), CAS (\d+)", ver_out)
     if not m:
         raise ValueError(f"Could not parse protocol versions from mathdraw --version: {ver_out!r}")
-    manifest = dict(version=version, haskell=hs, core_rpc=int(m.group(1)), cas=int(m.group(2)), platform="linux-x86_64")
+    manifest = dict(version=version, haskell=hs, core_rpc=int(m.group(1)), cas=int(m.group(2)), platform="linux-x86_64",
+                    glibc_baseline=".".join(map(str, GLIBC_MAX)), glibc_required=floors)
     (share / "manifest.json").write_text(json.dumps(manifest, indent=2))
     inventory = {str(p.relative_to(folder)): digest(p) for base in (share, folder / "bin")
                  for p in sorted(base.rglob("*")) if p.is_file()}
@@ -132,6 +138,9 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp) / "release"
         hs = stage(folder, meta, version)
+        # Exercise the exact staged bytes before producing any distribution archive.
+        subprocess.run([sys.executable, folder / "install.py", "--prefix", Path(temp) / "probe",
+                        "--profile", "core"], cwd=temp, check=True)
         sums = archive(folder, dest, f"mathdraw-{version}-linux-x86_64")
         sums += archive(folder / "share/haskell", dest, f"mathdraw-{hs}")
         (dest / "SHA256SUMS").write_text(sums)
