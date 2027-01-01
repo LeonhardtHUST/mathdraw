@@ -1,5 +1,6 @@
 //! Map every supplied row into native page-space paths. This is not a solver.
-use super::axes::{top, Axes, BOTTOM, LEFT, RIGHT};
+use super::axes::{plot, Axes};
+use super::nodal::NodalDrawing;
 use super::spec::{data_err, unit_position, Figure, Format, Kind, MAX_OUTPUT};
 use super::{err, Result};
 use mathdraw_core::text::{shape_text, TextSpec};
@@ -23,7 +24,7 @@ pub(super) fn line([x, y]: [f64; 2]) -> PathCmd {
     PathCmd::LineTo { x, y }
 }
 
-fn cell_color(t: f64) -> ColorRgba {
+pub(super) fn cell_color(t: f64) -> ColorRgba {
     let t = t as f32;
     ColorRgba::rgb(0.10 + 0.75 * t, 0.20 + 0.72 * t, 0.40 + 0.28 * t)
 }
@@ -46,7 +47,7 @@ pub(super) fn label(text: &str, x: f64, y: f64, max_width: f64, align: [f64; 2])
     Ok(OverlayNode::Stamp(StampedAsset2D::from_asset(&run.asset(INK), rect, None)))
 }
 
-fn caption(axis: &str, [lo, hi]: [f64; 2], unit: &str) -> String {
+pub(super) fn caption(axis: &str, [lo, hi]: [f64; 2], unit: &str) -> String {
     format!("{axis}: [{} .. {}] {unit}", number(lo), number(hi))
 }
 
@@ -67,20 +68,25 @@ fn legend(nodes: &mut Vec<OverlayNode>, f: &Figure) -> Result<()> {
     Ok(())
 }
 
-fn point(x: f64, y: f64, f: &Figure) -> Result<[f64; 2]> {
+pub(super) fn point(x: f64, y: f64, f: &Figure) -> Result<[f64; 2]> {
     let u = unit_position(x, f.x_range)?;
     let v = unit_position(y, f.y_range)?;
-    Ok([LEFT + u * (f.size_pt[0] - LEFT - RIGHT), BOTTOM + v * (top(f) - BOTTOM)])
+    let [l, r, b, t] = plot(f)?;
+    Ok([l + u * (r - l), b + v * (t - b)])
 }
 
 #[derive(Default)]
 pub(super) struct Drawing {
     lines: Vec<PathCmd>,
     cells: Vec<OverlayNode>,
+    nodal: NodalDrawing,
 }
 
 impl Drawing {
     pub(super) fn add(&mut self, row: &[u8], f: &Figure) -> Result<()> {
+        if f.kind == Kind::Triangles2dVertexScalar {
+            return self.nodal.add(row, f);
+        }
         let mut d = [0.0; 7];
         for (slot, eight) in d.iter_mut().zip(row.chunks_exact(8)) {
             *slot = f64::from_le_bytes(eight.try_into().expect("fixed-width scalar"));
@@ -113,8 +119,13 @@ impl Drawing {
             nodes.push(path(self.lines, None, Some(StrokeStyle::solid(LINE, 1.0))));
         }
         nodes.extend(self.cells);
+        nodes.extend(self.nodal.nodes());
         nodes.extend(chrome);
-        legend(&mut nodes, f)?;
+        if f.kind == Kind::Triangles2dVertexScalar {
+            super::nodal::legend(&mut nodes, f)?;
+        } else {
+            legend(&mut nodes, f)?;
+        }
         let mut scene = RenderedScene2D::empty((w, h));
         scene.push_overlay(Overlay2DLayer::from_nodes(nodes));
         let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &scene }];

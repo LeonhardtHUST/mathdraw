@@ -298,3 +298,116 @@ fn malformed_but_in_budget_control_cannot_expand_the_error_frame() {
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["error"]["code"], "CONTROL_SCHEMA");
     assert!(!w.child.wait().unwrap().success());
 }
+
+fn nodal_fig(fmt: &str, n: usize, b: &[u8]) -> Value {
+    let mut fig = f("triangles2d-vertex-scalar", fmt, n, b);
+    fig["valueRange"] = json!([0.0, 1.0]);
+    fig["valueUnit"] = json!("K");
+    fig["sizePt"] = json!([320., 350.]);
+    fig
+}
+
+#[test]
+fn nodal_triangle_native_path_bands_follow_analytic_scalar_not_mean() {
+    let b = bytes(&[0., 0., 0., 1., 0., 1., 0., 1., 0.]);
+    let rev = bytes(&[1., 0., 1., 0., 0., 0., 0., 1., 0.]);
+    let mut w = Worker::start();
+    let c = w.call(json!({"op":"capabilities"}), &[]);
+    assert_eq!(c["vertexScalar"]["bands"], 16);
+    let svg = output(&mut w, &nodal_fig("svg", 1, &b), &[&b]);
+    assert_eq!(svg, output(&mut w, &nodal_fig("svg", 1, &rev), &[&rev]));
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let mut spans = vec![];
+    for n in xml.descendants().filter(|n| n.has_tag_name("path") && n.attribute("fill").is_some()) {
+        let Some(d) = n.attribute("d") else {
+            continue;
+        };
+        let points = SimplifyingPathParser::from(d)
+            .filter_map(|q| match q.unwrap() {
+                MoveTo { x, y } | LineTo { x, y } => Some((x, y)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if points.len() < 3 || !points.iter().all(|(x, y)| (48.0..=304.0).contains(x) && (60.0..=316.0).contains(y)) {
+            continue;
+        }
+        let min = points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let max = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        spans.push((min, max));
+    }
+    assert_eq!(spans, (0..16).map(|i| (48. + 16. * i as f64, 64. + 16. * i as f64)).collect::<Vec<_>>());
+    let pdf = output(&mut w, &nodal_fig("pdf", 1, &b), &[&b]);
+    assert!(pdf.starts_with(b"%PDF-"));
+}
+
+#[test]
+fn nodal_invalid_data_has_no_artifact() {
+    for (row, code) in [
+        ([0., 0., 0., 0.5, 0.5, 0.4, 1., 1., 1.], "DEGENERATE"),
+        ([0., 0., -0.1, 1., 0., 1., 0., 1., 0.], "OUT_OF_RANGE"),
+        ([0., 0., f64::NAN, 1., 0., 1., 0., 1., 0.], "NONFINITE"),
+    ] {
+        let b = bytes(&row);
+        let mut w = Worker::start();
+        w.begin(&nodal_fig("svg", 1, &b));
+        w.send(json!({"op":"chunk","seq":0,"bytes":72}), &b);
+        w.code(code);
+    }
+    let b = bytes(&[0., 0., 0., 1., 0., 1., 0., 1., 0., 1., 1., 1., 0., 1., 0.75, 1., 0., 1.]);
+    let mut w = Worker::start();
+    w.begin(&nodal_fig("svg", 2, &b));
+    assert_eq!(w.call(json!({"op":"chunk","seq":0,"bytes":72}), &b[..72])["ok"], true);
+    w.send(json!({"op":"chunk","seq":1,"bytes":72}), &b[72..]);
+    w.code("NODE_CONFLICT");
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":nodal_fig("svg",16385,&[])}), &[]);
+    w.code("BUDGET");
+    let mut fig = nodal_fig("svg", 1, &[]);
+    fig["sizePt"] = json!([144., 96.]);
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":fig}), &[]);
+    w.code("SIZE");
+}
+
+#[test]
+fn nodal_generated_polygon_budget_fails_on_chunk_before_export() {
+    let row = bytes(&[0., 0., 0., 1., 0., 1., 0., 1., 0.]);
+    let rows = 8193;
+    let b = row.repeat(rows);
+    let mut w = Worker::start();
+    w.begin(&nodal_fig("svg", rows, &b));
+    let mut seq = 0;
+    let last = 8192 * 72;
+    for chunk in b[..last].chunks(3600 * 72) {
+        assert_eq!(w.call(json!({"op":"chunk","seq":seq,"bytes":chunk.len()}), chunk)["ok"], true);
+        seq += 1;
+    }
+    w.send(json!({"op":"chunk","seq":seq,"bytes":72}), &b[last..]);
+    w.code("BUDGET");
+}
+
+#[test]
+fn nodal_same_units_letterbox_preserves_equal_scale() {
+    let b = bytes(&[0., 0., 0., 1., 0., 1., 0., 1., 0.]);
+    let mut fig = nodal_fig("svg", 1, &b);
+    fig["xUnit"] = json!("mm");
+    fig["yUnit"] = json!("mm");
+    fig["sizePt"] = json!([448., 240.]);
+    let mut w = Worker::start();
+    let svg = output(&mut w, &fig, &[&b]);
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let outline =
+        xml.descendants().find(|n| n.attribute("stroke") == Some("#1a304a") && n.attribute("d").is_some()).unwrap();
+    let pts = SimplifyingPathParser::from(outline.attribute("d").unwrap())
+        .take(4)
+        .map(|p| match p.unwrap() {
+            MoveTo { x, y } | LineTo { x, y } => (x, y),
+            _ => panic!("expected frame corner"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(pts, vec![(167., 206.), (313., 206.), (313., 60.), (167., 60.)]);
+    fig["xRange"] = json!([0., 1000.]);
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":fig}), &[]);
+    w.code("SIZE");
+}

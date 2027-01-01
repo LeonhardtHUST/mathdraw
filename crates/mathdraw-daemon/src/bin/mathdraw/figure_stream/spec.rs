@@ -7,6 +7,9 @@ pub(super) const MAX_CONTROL: usize = 8192;
 pub(super) const MAX_CHUNK: usize = 256 * 1024;
 pub(super) const MAX_INPUT: usize = 4 * 1024 * 1024;
 pub(super) const MAX_ROWS: usize = 100_000;
+pub(super) const MAX_NODAL_ROWS: usize = 16_384;
+pub(super) const NODAL_BANDS: usize = 16;
+pub(super) const MAX_NODAL_POLYGONS: usize = 131_072;
 pub(super) const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
@@ -25,6 +28,7 @@ pub(super) enum Kind {
     Polyline2d,
     Segments2d,
     Triangles2dScalar,
+    Triangles2dVertexScalar,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
@@ -80,6 +84,7 @@ impl Figure {
             Kind::Polyline2d => 2,
             Kind::Segments2d => 4,
             Kind::Triangles2dScalar => 7,
+            Kind::Triangles2dVertexScalar => 9,
         };
         columns * 8
     }
@@ -99,17 +104,27 @@ impl Figure {
             return err("UNIT", "invalid x/y unit");
         }
         match (self.kind, self.value_range, self.value_unit.as_deref()) {
-            (Kind::Triangles2dScalar, Some(r), Some(u)) if range_ok(r) && unit_ok(u) => {}
+            (Kind::Triangles2dScalar | Kind::Triangles2dVertexScalar, Some(r), Some(u))
+                if range_ok(r) && unit_ok(u) => {}
             (Kind::Polyline2d | Kind::Segments2d, None, None) => {}
             _ => {
                 return err(
                     "VALUE_SCALE",
-                    "triangle cells require a finite increasing valueRange and valueUnit; other kinds forbid them",
+                    "triangles require a finite increasing valueRange and valueUnit; other kinds forbid them",
                 )
             }
         }
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
             return err("DIGEST", "sha256 must contain 64 lowercase hexadecimal digits");
+        }
+        if self.kind == Kind::Triangles2dVertexScalar && (w < 240.0 || h < 144.0) {
+            return err("SIZE", "nodal bands require a page at least 240 by 144 pt");
+        }
+        if self.kind == Kind::Triangles2dVertexScalar {
+            super::axes::plot(self)?;
+        }
+        if self.kind == Kind::Triangles2dVertexScalar && self.rows > MAX_NODAL_ROWS {
+            return err("BUDGET", "nodal triangle row ceiling exceeded");
         }
         let min = if self.kind == Kind::Polyline2d { 2 } else { 1 };
         if !(min..=MAX_ROWS).contains(&self.rows) || self.rows > MAX_INPUT / self.row_bytes() {
@@ -121,7 +136,8 @@ impl Figure {
 
 pub(super) fn capabilities() -> Value {
     json!({"ok":true,"protocol":"mathdraw.figure-stream","version":1,"encoding":"f64le",
-        "kinds":[Kind::Polyline2d,Kind::Segments2d,Kind::Triangles2dScalar],"formats":[Format::Svg, Format::Pdf],
+        "kinds":[Kind::Polyline2d,Kind::Segments2d,Kind::Triangles2dScalar,Kind::Triangles2dVertexScalar],"formats":[Format::Svg, Format::Pdf],
+        "vertexScalar":{"bands":NODAL_BANDS,"maxRows":MAX_NODAL_ROWS,"maxPolygons":MAX_NODAL_POLYGONS,"minSizePt":[240,144],"equalAspectForSameUnits":true},
         "limits":{"maxControlBytes":MAX_CONTROL,"maxChunkBytes":MAX_CHUNK,"maxInputBytes":MAX_INPUT,
         "maxRows":MAX_ROWS,"maxOutputBytes":MAX_OUTPUT,"maxInFlight":1}})
 }
