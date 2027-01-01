@@ -7,7 +7,7 @@ digraph workflow {
   author [label="Trusted Haskell drawing"];
   source [label="Measured or computed coordinates"];
   interface [label="Picture or Lab for figures\nPlain or Core for direct drawing"];
-  input [label="Specify units and axis ranges\npack little-endian binary64 rows"];
+  input [label="CSV client: pack coordinates\nMCP: reference staged binary rows"];
   daemon [label="Core RPC v14 over a Unix socket\nmathdraw-daemon"];
   worker [label="mathdraw figure-stream\nbounded stdin/stdout chunks"];
   page [label="2D page\nPDF or SVG", fillcolor="#e8f3ef"];

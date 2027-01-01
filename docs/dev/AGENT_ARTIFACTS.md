@@ -25,7 +25,9 @@ source bytes. The flags `renderSourceRelationshipVerified`,
 this local check cannot prove that an artifact was rendered from the supplied
 source, that the geometry is scientifically correct, or that the figure meets
 its visual and semantic requirements. It is not an authorization or release
-decision. No source path is required for structural-only review.
+decision. The [local MCP server](../../scripts/mathdraw_mcp/README.md) also
+provides `mathdraw_artifact_verify` for artifacts from its own session. That
+tool compares byte identity; it does **not** perform this structural check. No source path is required for structural-only review.
 
 An Agent should call the inspection tool against its frozen expected
 artifact ID, then surface the remaining semantic/visual checks to the

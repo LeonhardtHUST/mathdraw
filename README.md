@@ -18,6 +18,8 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
 
 The example checks that the worker acknowledged every chunk, echoed the requested units and ranges, and returned bytes with the promised digest before replacing the output. Change the extension to `.pdf` for a vector PDF. The [stream reference](docs/dev/FIGURE_STREAM.md) also covers independent segments and flat-coloured triangle cells. It does not accept a general scene description or resample a solver’s data.
 
+**Connecting an agent?** The optional [local MCP server](scripts/mathdraw_mcp/README.md) uses the same numeric worker. The operator stages data in a private job directory. An agent asks which figures are supported, renders a named input, then checks the output by its reference and digest. It does not receive a shell, choose file paths or send the rows through the chat.
+
 **Starting with a model or diagram instead?** You do not need a new primitive to draw a new kind of figure. For example, [RelaxationCurves.hs](lab/demos/RelaxationCurves.hs) defines a decay curve once, then plots it twice with different time constants. The helper returns a `Pic2D ()` that another diagram can reuse; `picture2d` supplies the axes and legend. From a checkout with the [Lab prerequisites](lab/README.md#prerequisites):
 
 ```sh

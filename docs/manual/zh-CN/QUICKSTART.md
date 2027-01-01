@@ -20,6 +20,8 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
 
 [Python 示例](../../../examples/figure-stream/render.py)成功写入文件后，会打印一份 JSON 回执。`inputSha256` 标识按协议编码后的浮点数据，**不是**原 CSV 的摘要；`sha256` 才是输出文件的摘要。若需追溯实验过程，请另存原始 CSV 和实验记录。支持的图元类型、数据范围和行数上限见[协议说明](../../dev/FIGURE_STREAM.md)。需要多图排版或三维建模，再读下面的 Haskell 示例。
 
+也可以通过[本地 MCP 服务](../../../scripts/mathdraw_mcp/README.md)作图。操作者将二进制数据放进私有工作目录；代理用 `mathdraw_capabilities` 查询支持的图元，向 `mathdraw_render` 提交图的参数和数据标识 `dataRef`，再用 `mathdraw_artifact_verify` 核对输出文件。接口在 POSIX 系统上通过标准输入、输出通信。代理不用传原始数组，也不能指定读写路径。
+
 ## 1. 编译与运行环境（假设已安装 `mathdraw` 命令行工具）
 
 MathDraw 采用「**后台几何守护进程 + Haskell 绘图客户端**」架构：守护进程负责几何计算、消隐与矢量导出，Haskell 程序负责描述场景并向守护进程发送指令。
