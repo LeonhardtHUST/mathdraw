@@ -1,5 +1,6 @@
 //! Regularized 2D point-set regions with boolean ops, path/asset/field constructors, and extrusion.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use glam::DVec2;
@@ -7,6 +8,7 @@ use i_overlay::core::fill_rule::FillRule as IoFillRule;
 use i_overlay::core::overlay_rule::OverlayRule as IoOverlayRule;
 use i_overlay::float::overlay::FloatOverlay;
 use i_overlay::mesh::float::{outline::offset::OutlineOffset, style::OutlineStyle};
+use num_rational::BigRational;
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::polyline::dist_sq_point_segment;
@@ -467,9 +469,17 @@ pub fn region_bool(op: RegionOp, a: &Region2Data, b: &Region2Data) -> Region2Dat
     shapes_to_region2(shapes, origin, scale)
 }
 
-fn interp_edge(p0: [f64; 2], p1: [f64; 2], v0: f64, v1: f64) -> [f64; 2] {
-    let denom = v0 - v1;
-    let t = if denom == 0.0 || !denom.is_finite() { 0.5 } else { (v0 / denom).clamp(0.0, 1.0) };
+fn interp_edge(p0: [f64; 2], p1: [f64; 2], v0: f64, v1: f64, level: f64) -> [f64; 2] {
+    let d = v1 - v0;
+    let t = if d == 0.0 {
+        0.5
+    } else if d.is_finite() {
+        (level - v0) / d
+    } else {
+        // The exact difference of two finite, opposite-sign extremes can overflow.
+        (0.5 * level - 0.5 * v0) / (0.5 * v1 - 0.5 * v0)
+    }
+    .clamp(0.0, 1.0);
     [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])]
 }
 
@@ -477,11 +487,11 @@ fn emit_boundary_side(
     segs: &mut Vec<([f64; 2], [f64; 2])>,
     a: [f64; 2],
     b: [f64; 2],
-    va: f64,
-    vb: f64,
+    inside_a: bool,
+    inside_b: bool,
     cross: [f64; 2],
 ) {
-    match (va <= 0.0, vb <= 0.0) {
+    match (inside_a, inside_b) {
         (true, true) => segs.push((a, b)),
         (true, false) => segs.push((a, cross)),
         (false, true) => segs.push((cross, b)),
@@ -489,14 +499,50 @@ fn emit_boundary_side(
     }
 }
 
+// Q = (v00-level)(v11-level) - (v10-level)(v01-level).
+// Only the checkerboard masks need this sign. Each product accumulates at
+// most three rounding errors (two subtractions and a multiply). Use exact
+// binary input values for nearly equal, subnormal or overflowing products.
+fn saddle_order(corners: [f64; 4], level: f64) -> Ordering {
+    let [a, b, c, d] = corners.map(|v| v - level);
+    // Alternating signed masks commonly have an exact tie in every cell.
+    if level == 0.0 && ((a == -b && c == -d) || (a == -d && c == -b)) {
+        return Ordering::Equal;
+    }
+    let (ac, bd) = (a * c, b * d);
+    if ac.is_normal() && bd.is_normal() && (ac - bd).abs() > tol::SADDLE_PRODUCT_ROUNDOFF * ac.max(bd) {
+        return ac.total_cmp(&bd);
+    }
+    let exact = |v| BigRational::from_float(v).expect("finite field cell");
+    let level = exact(level);
+    let [a, b, c, d] = corners.map(|v| exact(v) - &level);
+    (a * c).cmp(&(b * d))
+}
+
+fn emit_saddle(segs: &mut Vec<([f64; 2], [f64; 2])>, mask: u8, order: Ordering, [eb, er, et, el]: [[f64; 2]; 4]) {
+    // At exact equality the bilinear interpolant factors into two lines.
+    // Emit the point contact of the two sectors, not a finite-width bridge.
+    if order == Ordering::Equal {
+        let s = [eb[0], el[1]];
+        let (a, b, c, d) = if mask == 5 { (eb, el, et, er) } else { (er, eb, el, et) };
+        segs.extend([(a, s), (s, b), (c, s), (s, d)]);
+        return;
+    }
+    let pairs = match (mask, order) {
+        (5, Ordering::Greater) => [(et, el), (eb, er)],
+        (5, _) => [(eb, el), (et, er)],
+        (10, Ordering::Less) => [(el, eb), (er, et)],
+        _ => [(er, eb), (el, et)],
+    };
+    segs.extend(pairs);
+}
+
 fn emit_cell_iso(
     segs: &mut Vec<([f64; 2], [f64; 2])>,
     mask: u8,
-    vc: f64,
-    eb: [f64; 2],
-    er: [f64; 2],
-    et: [f64; 2],
-    el: [f64; 2],
+    corners: [f64; 4],
+    level: f64,
+    edges @ [eb, er, et, el]: [[f64; 2]; 4],
 ) {
     match mask {
         0 | 15 => {}
@@ -504,26 +550,11 @@ fn emit_cell_iso(
         2 => segs.push((er, eb)),
         3 => segs.push((er, el)),
         4 => segs.push((et, er)),
-        5 if vc <= 0.0 => {
-            segs.push((et, el));
-            segs.push((eb, er));
-        }
-        5 => {
-            segs.push((eb, el));
-            segs.push((et, er));
-        }
+        5 | 10 => emit_saddle(segs, mask, saddle_order(corners, level), edges),
         6 => segs.push((et, eb)),
         7 => segs.push((et, el)),
         8 => segs.push((el, et)),
         9 => segs.push((eb, et)),
-        10 if vc <= 0.0 => {
-            segs.push((el, eb));
-            segs.push((er, et));
-        }
-        10 => {
-            segs.push((er, eb));
-            segs.push((el, et));
-        }
         11 => segs.push((er, et)),
         12 => segs.push((el, er)),
         13 => segs.push((eb, er)),
@@ -538,7 +569,7 @@ fn cell_valid(vals: &[f64], cols: usize, c: usize, r: usize) -> bool {
     vals[i0].is_finite() && vals[i0 + 1].is_finite() && vals[i1].is_finite() && vals[i1 + 1].is_finite()
 }
 
-fn collect_field_segments(spec: Field2Spec, vals: &[f64]) -> Vec<([f64; 2], [f64; 2])> {
+fn collect_field_segments(spec: Field2Spec, vals: &[f64], level: f64) -> Vec<([f64; 2], [f64; 2])> {
     let dx = (spec.max[0] - spec.min[0]) / ((spec.cols - 1) as f64);
     let dy = (spec.max[1] - spec.min[1]) / ((spec.rows - 1) as f64);
     let (nx, ny) = (spec.cols - 1, spec.rows - 1);
@@ -554,30 +585,29 @@ fn collect_field_segments(spec: Field2Spec, vals: &[f64]) -> Vec<([f64; 2], [f64
             let x1 = if c + 1 == nx { spec.max[0] } else { x0 + dx };
             let (v00, v10) = (vals[r * spec.cols + c], vals[r * spec.cols + c + 1]);
             let (v01, v11) = (vals[(r + 1) * spec.cols + c], vals[(r + 1) * spec.cols + c + 1]);
-            let mask = ((v00 <= 0.0) as u8)
-                | (((v10 <= 0.0) as u8) << 1)
-                | (((v11 <= 0.0) as u8) << 2)
-                | (((v01 <= 0.0) as u8) << 3);
+            let corners = [v00, v10, v11, v01];
+            let [i0, i1, i2, i3] = corners.map(|v| v <= level);
+            let mask = i0 as u8 | ((i1 as u8) << 1) | ((i2 as u8) << 2) | ((i3 as u8) << 3);
             if mask == 0 {
                 continue;
             }
             let (bl, br, tr, tl) = ([x0, y0], [x1, y0], [x1, y1], [x0, y1]);
-            let eb = interp_edge(bl, br, v00, v10);
-            let er = interp_edge(br, tr, v10, v11);
-            let et = interp_edge(tl, tr, v01, v11);
-            let el = interp_edge(bl, tl, v00, v01);
-            emit_cell_iso(&mut segs, mask, 0.25 * (v00 + v10 + v11 + v01), eb, er, et, el);
+            let eb = interp_edge(bl, br, v00, v10, level);
+            let er = interp_edge(br, tr, v10, v11, level);
+            let et = interp_edge(tl, tr, v01, v11, level);
+            let el = interp_edge(bl, tl, v00, v01, level);
+            emit_cell_iso(&mut segs, mask, corners, level, [eb, er, et, el]);
             if r == 0 || !cell_valid(vals, spec.cols, c, r - 1) {
-                emit_boundary_side(&mut segs, bl, br, v00, v10, eb);
+                emit_boundary_side(&mut segs, bl, br, i0, i1, eb);
             }
             if c + 1 == nx || !cell_valid(vals, spec.cols, c + 1, r) {
-                emit_boundary_side(&mut segs, br, tr, v10, v11, er);
+                emit_boundary_side(&mut segs, br, tr, i1, i2, er);
             }
             if r + 1 == ny || !cell_valid(vals, spec.cols, c, r + 1) {
-                emit_boundary_side(&mut segs, tr, tl, v11, v01, et);
+                emit_boundary_side(&mut segs, tr, tl, i2, i3, et);
             }
             if c == 0 || !cell_valid(vals, spec.cols, c - 1, r) {
-                emit_boundary_side(&mut segs, tl, bl, v01, v00, el);
+                emit_boundary_side(&mut segs, tl, bl, i3, i0, el);
             }
         }
     }
@@ -649,8 +679,8 @@ pub fn region_from_field(spec: Field2Spec, level: f64, values_le: &[u8]) -> Resu
     if values_le.len() != expected {
         return Err(format!("field buffer length mismatch: expected {expected}, got {}", values_le.len()));
     }
-    let vals: Vec<f64> = values_le.as_chunks::<8>().0.iter().map(|&chunk| f64::from_le_bytes(chunk) - level).collect();
-    let segs = collect_field_segments(spec, &vals);
+    let vals: Vec<f64> = values_le.as_chunks::<8>().0.iter().map(|&chunk| f64::from_le_bytes(chunk)).collect();
+    let segs = collect_field_segments(spec, &vals, level);
     if segs.is_empty() {
         return Ok(Region2Data::empty());
     }

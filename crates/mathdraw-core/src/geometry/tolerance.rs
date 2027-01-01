@@ -185,6 +185,8 @@ pub(crate) mod region2 {
     pub(crate) const POINT_DEDUP_REL_EPS: f64 = 1e-10;
     pub(crate) const RING_DOUBLE_AREA_REL_MIN: f64 = 1e-12;
     pub(crate) const BOUNDARY_REL_EPS: f64 = 1e-7;
+    /// Dimensionless roundoff bound for comparing two products of rounded residuals.
+    pub(crate) const SADDLE_PRODUCT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
     pub(crate) const FIELD_CHAIN_QUANT_REL_EPS: f64 = 1e-9;
     pub(crate) const ARC_MIN_LEN: f64 = 1e-12;
     pub(crate) const ARC_DENOM_MIN: f64 = 1e-18;

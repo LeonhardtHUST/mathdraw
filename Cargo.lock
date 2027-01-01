@@ -752,6 +752,7 @@ dependencies = [
  "kurbo 0.11.3",
  "manifold-rust",
  "nix",
+ "num-rational",
  "parry3d-f64",
  "rustybuzz",
  "serde",

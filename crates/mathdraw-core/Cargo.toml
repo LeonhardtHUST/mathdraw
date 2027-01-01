@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 glam.workspace = true
+num-rational = "0.4"
 parry3d-f64.workspace = true
 earcutr.workspace = true
 serde.workspace = true

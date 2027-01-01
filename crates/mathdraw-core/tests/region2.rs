@@ -313,8 +313,8 @@ fn scalar_field_boundary_closure_saddle_holes_nan_and_3d_extrusion() {
     assert!(is_watertight_mesh(&field_solid));
     assert!((mesh_volume(&field_solid) - r_field.signed_area() * 0.8).abs() < 1e-6);
 
-    // 3. Bilinear saddle disambiguation on 2x2 cell: BL=-1, BR=+2, TL=+2, TR=-1 -> vc=+0.5 > 0 (2 components)
-    //    vs BL=-2, BR=+1, TL=+1, TR=-2 -> vc=-0.5 < 0 (1 connected component).
+    // 3. Bilinear saddle on a symmetric 2x2 cell: weaker negatives give
+    // two components; stronger negatives give a connected sublevel set.
     let s2 = Field2Spec { cols: 2, rows: 2, min: [0.0, 0.0], max: [1.0, 1.0] };
     let pack = |vs: [f64; 4]| vs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
     let r_split = region_from_field(s2, 0.0, &pack([-1.0, 2.0, 2.0, -1.0])).unwrap();
@@ -819,4 +819,83 @@ fn f2_revolve_cap_ends_contracts_volume_and_boolean_niche() {
     let carved = boolean_meshes(BoolOp::Difference, &pos, &niche).unwrap();
     assert!(is_watertight_mesh(&carved));
     assert!(signed_volume(&carved) < vol_pos - 0.05);
+}
+
+fn single_field_cell(spec: Field2Spec, level: f64, corners: [f64; 4]) -> Region2Data {
+    let bytes: Vec<_> = corners.into_iter().flat_map(f64::to_le_bytes).collect();
+    region_from_field(spec, level, &bytes).unwrap()
+}
+
+#[test]
+fn asymmetric_bilinear_saddles_follow_diagonal_products_not_corner_mean() {
+    let unit = Field2Spec { cols: 2, rows: 2, min: [0.; 2], max: [1.; 2] };
+    let mapped = Field2Spec { min: [-7., 6.], max: [1., 8.], ..unit };
+    // The first field has a positive vertical strip 5/7 < x < 4/5; the
+    // second has a negative strip 1/9 < x < 1/5. Both means give the wrong sign.
+    for (corners, components) in [([-10., 4., 4., -1.], 2), ([-8., 32., 1., -8.], 1)] {
+        for scale in [1.0, 2f64.powi(800), 2f64.powi(-800)] {
+            let level = 16.0 * scale;
+            let [a, b, c, d] = corners.map(|v| level + v * scale);
+            for samples in [[a, b, c, d], [b, a, d, c], [a, c, b, d]] {
+                let r = single_field_cell(mapped, level, samples);
+                assert_eq!(r.components.len(), components, "field={corners:?} scale={scale}");
+                assert_canonical_winding(&r);
+                let complement = single_field_cell(unit, -level, samples.map(|v| -v));
+                assert_eq!(complement.components.len(), 3 - components);
+                assert!((r.signed_area() / 16.0 + complement.signed_area() - 1.0).abs() < 1e-7);
+            }
+        }
+    }
+}
+
+#[test]
+fn exact_bilinear_saddle_keeps_both_sectors_and_their_point_contact() {
+    let unit = Field2Spec { cols: 2, rows: 2, min: [0.; 2], max: [1.; 2] };
+    // f = -(3x-2)(4y-3). Its negative sectors are rectangles meeting at (2/3,3/4).
+    let corners = [-6., 3., 2., -1.];
+    for sign in [1.0, -1.0] {
+        let r = single_field_cell(unit, 0.0, corners.map(|v| sign * v));
+        assert_eq!(r.components.len(), 2);
+        let area = if sign > 0. { 7.0 / 12.0 } else { 5.0 / 12.0 };
+        assert!((r.signed_area() - area).abs() < 1e-7);
+        assert_eq!(region_sign(&r, &[[2.0 / 3.0, 0.75]]), vec![PointClass::Boundary]);
+        assert_canonical_winding(&r);
+    }
+}
+
+#[test]
+fn finite_extreme_samples_do_not_overflow_the_level_or_edge_crossing() {
+    let unit = Field2Spec { cols: 2, rows: 2, min: [0.; 2], max: [1.; 2] };
+    let big = 2f64.powi(1023);
+    // The right-hand value and level differ by just half a unit; the
+    // left-hand residual and the full edge delta need not fit in f64.
+    let r = single_field_cell(unit, big, [-1.5 * big, 1.5 * big, -1.5 * big, 1.5 * big]);
+    assert_eq!(r.components.len(), 1);
+    assert!((r.signed_area() - 5.0 / 6.0).abs() < 1e-7);
+}
+
+#[test]
+fn near_saddle_cancellation_uses_exact_input_samples_and_level() {
+    let unit = Field2Spec { cols: 2, rows: 2, min: [0.; 2], max: [1.; 2] };
+    // Both products round to 1, although (1+eps)(1-eps) < 1 exactly.
+    let e = f64::EPSILON;
+    let corners = [-1., 1. + e, 1. - e, -1.];
+    assert_eq!(single_field_cell(unit, 0., corners).components.len(), 1);
+    assert_eq!(single_field_cell(unit, 0., corners.map(|v| -v)).components.len(), 2);
+    // Even the subtractions round away this nonzero level. The true
+    // saddle value (zero) is below it, so the sublevel interiors connect.
+    let m = 2f64.powi(53);
+    let above = single_field_cell(unit, 0.25, [-m, m, m, -m]);
+    assert_eq!(above.components.len(), 1);
+}
+
+#[test]
+fn neighboring_exact_saddles_do_not_weld_disconnected_interiors() {
+    let spec = Field2Spec { cols: 3, rows: 3, min: [0.; 2], max: [2.; 2] };
+    for sign in [1., -1.] {
+        let values: Vec<_> = (0..9).flat_map(|i| f64::to_le_bytes(if i % 2 == 0 { -sign } else { sign })).collect();
+        let r = region_from_field(spec, 0., &values).unwrap();
+        assert_eq!(r.components.len(), if sign > 0. { 5 } else { 4 });
+        assert!((r.signed_area() - 2.).abs() < 1e-7);
+    }
 }
