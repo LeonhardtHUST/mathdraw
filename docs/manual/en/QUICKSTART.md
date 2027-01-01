@@ -2,7 +2,7 @@
 
 > 中文版本：[`QUICKSTART.md`](../zh-CN/QUICKSTART.md)
 
-Start with a complete sphere program, then work through 2D overlays and 3D surface rendering.
+If you already have samples, start with the CSV recipe below. If you want to construct a scene, start with the Haskell sphere in section 1.
 
 ---
 
@@ -16,7 +16,7 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
   --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
 ```
 
-Run from the repository root. For an installed binary with figure-stream v1 on your PATH, skip the build and omit `--mathdraw ./target/release/mathdraw`. Change `decay.svg` to `decay.pdf` for PDF. The [sample data](../../../examples/figure-stream/decay.csv) are synthetic: at 1 second the normalized amplitude is about 0.368. Zooming in does not add samples.
+Run from the repository root. For an installed binary with figure-stream v1 on your PATH, skip the build and omit `--mathdraw ./target/release/mathdraw`. Change `decay.svg` to `decay.pdf` for PDF. The [sample data](../../../examples/figure-stream/decay.csv) are synthetic: at 1 second the normalized amplitude is about 0.368. The [rendered plot](../../assets/figure-stream-decay.svg) joins the seven samples with six segments. Zooming in does not add samples.
 
 On success the [Python client](../../../examples/figure-stream/render.py) prints a JSON receipt after replacing the output. `inputSha256` identifies the packed floating-point rows, **not** the CSV file; `sha256` identifies the output bytes. Keep the original CSV and experiment notes if you need provenance. The [protocol reference](../../dev/FIGURE_STREAM.md) lists the finite input ranges, row limits and supported mark types. Continue below for Haskell drawings with richer layout or 3D geometry.
 

@@ -16,7 +16,7 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
   --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
 ```
 
-The example checks that the worker acknowledged every chunk, echoed the requested units and ranges, and returned bytes with the promised digest before replacing the output. Change the extension to `.pdf` for a vector PDF. The [stream reference](docs/dev/FIGURE_STREAM.md) also covers independent segments and flat-coloured triangle cells. It does not accept a general scene description or resample a solver’s data.
+[Preview the resulting SVG](docs/assets/figure-stream-decay.svg). The example checks that the worker acknowledged every chunk, echoed the requested units and ranges, and returned bytes with the promised digest before replacing the output. Change the extension to `.pdf` for a vector PDF. The [stream reference](docs/dev/FIGURE_STREAM.md) also covers independent segments and flat-coloured triangle cells. It does not accept a general scene description or resample a solver’s data.
 
 **Connecting an agent?** The optional [local MCP server](scripts/mathdraw_mcp/README.md) uses the same numeric worker. The operator stages data in a private job directory. An agent asks which figures are supported, renders a named input, then checks the output by its reference and digest. It does not receive a shell, choose file paths or send the rows through the chat.
 

@@ -2,7 +2,7 @@
 
 > English version: [`QUICKSTART.md`](../en/QUICKSTART.md)
 
-先运行一个完整的球体程序，再用两个进阶示例学习二维叠层和三维曲面。
+手上已有一组采样数据，可从下面的 CSV 示例开始。要用程序构造几何场景，可直接看第 1 节的球体示例。
 
 ---
 
@@ -16,7 +16,7 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
   --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
 ```
 
-在仓库根目录运行。如果 PATH 上的 `mathdraw` 已支持 figure-stream v1，可跳过编译，删去 `--mathdraw ./target/release/mathdraw`。把 `decay.svg` 改成 `decay.pdf` 即可导出 PDF。[示例数据](../../../examples/figure-stream/decay.csv)是按公式生成的，并非实测。1 秒处的振幅约为 0.368；放大图片不会增加采样点。
+在仓库根目录运行。如果 PATH 上的 `mathdraw` 已支持 figure-stream v1，可跳过编译，删去 `--mathdraw ./target/release/mathdraw`。把 `decay.svg` 改成 `decay.pdf` 即可导出 PDF。[示例数据](../../../examples/figure-stream/decay.csv)是按公式生成的，并非实测。1 秒处的振幅约为 0.368。[生成的图](../../assets/figure-stream-decay.svg)用六条线段连接七个采样点；放大图片不会增加采样点。
 
 [Python 示例](../../../examples/figure-stream/render.py)成功写入文件后，会打印一份 JSON 回执。`inputSha256` 标识按协议编码后的浮点数据，**不是**原 CSV 的摘要；`sha256` 才是输出文件的摘要。若需追溯实验过程，请另存原始 CSV 和实验记录。支持的图元类型、数据范围和行数上限见[协议说明](../../dev/FIGURE_STREAM.md)。需要多图排版或三维建模，再读下面的 Haskell 示例。
 
