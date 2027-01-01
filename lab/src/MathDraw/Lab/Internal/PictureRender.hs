@@ -5,12 +5,16 @@ module MathDraw.Lab.Internal.PictureRender
   ( picture3d
   , sphericalEye
   , styleTransform
+  , projectPt3
+  , autoPlaceLabels3d
   ) where
 
 import GHC.Stack (HasCallStack)
 import qualified MathDraw.Core as C
 import MathDraw.Lab.Base (Figure, dashedStroke, panelScope, rgba)
 import MathDraw.Lab.Geometry (scene3d)
+import qualified MathDraw.Lab.Internal.LabelPlacer as LP
+import MathDraw.Lab.Internal.Mat4 (cross3, dot3, normalize3, sub3)
 import MathDraw.Lab.Internal.PictureOpts
 import MathDraw.Lab.Internal.PictureTypes
 import MathDraw.Lab.Sketch (SketchStyle (..), hatchShadow, sketchPen, sketchPencil)
@@ -43,7 +47,7 @@ applyHiddenPolicy style sc =
               w = max 0.50 (C.strokeWidth vis * 0.68)
               hid = dashedStroke (rgba r g b (a * 0.52)) w [4.0, 2.8]
           in case style of
-               HiddenDashed -> cn { C.curveHidden = Just (C.InScene hid) }
+               HiddenDashed -> cn { C.curveHidden = Just (C.AboveFills hid) }
                HiddenAuto   -> cn
       patchMesh mn = case C.hiddenOutline (C.nodeSilhouette mn) of
         Just _  -> mn
@@ -105,14 +109,80 @@ resolveCamera cfg vp sc =
        Just _  -> pure baseCam
        Nothing -> fitOrthoCamera (snAutoMargin cfg) vp baseCam [sc]
 
+-- Project a 3D world point to 2D viewport coordinates (pt) matching mathdraw-core.
+projectPt3 :: C.CameraSpec -> C.Viewport -> C.Pt3 -> Maybe C.Pt2
+projectPt3 cam (C.Viewport vw vh) p =
+  let fwd = normalize3 (sub3 (C.camTarget cam) (C.camEye cam))
+      up0 = if abs (dot3 fwd (0.0, 0.0, 1.0)) > 0.995 then (0.0, 1.0, 0.0) else (0.0, 0.0, 1.0)
+      right = normalize3 (cross3 fwd up0)
+      up = cross3 right fwd
+      rel = sub3 p (C.camEye cam)
+      xCam = dot3 rel right
+      yCam = dot3 rel up
+      zCam = dot3 rel fwd
+      aspect = vw / vh
+  in case C.camOrthoHalfHeight cam of
+       Just hh ->
+         let hw = hh * aspect
+         in Just ((xCam / hw * 0.5 + 0.5) * vw, (yCam / hh * 0.5 + 0.5) * vh)
+       Nothing
+         | zCam <= 1.0e-6 -> Nothing
+         | otherwise ->
+             let f = 1.0 / tan (C.camFovDeg cam * pi / 360.0)
+                 nx = (xCam * f / aspect) / zCam
+                 ny = (yCam * f) / zCam
+             in Just ((nx * 0.5 + 0.5) * vw, (ny * 0.5 + 0.5) * vh)
+
+-- Automatically place unpinned 3D labels in screen space avoiding all curves and pinned labels.
+autoPlaceLabels3d :: C.CameraSpec -> C.Viewport -> [C.CurveNode] -> [C.Label3D] -> [(C.Label3D, Bool)] -> [C.Label3D]
+autoPlaceLabels3d cam vp@(C.Viewport vw vh) curves fixedLabels picLabels =
+  let curveObs = concatMap curveSegs curves
+      curveSegs cn =
+        let pts = C.curvePoints (C.curveGeometry cn)
+        in [ LP.ObsSegment a b
+           | (p0, p1) <- zip pts (drop 1 pts)
+           , Just a <- [projectPt3 cam vp p0]
+           , Just b <- [projectPt3 cam vp p1]
+           ]
+      pinnedBox l = case projectPt3 cam vp (C.labelAnchor l) of
+        Nothing -> []
+        Just (ax, ay) ->
+          let (ox, oy) = C.labelOffsetPt l
+              x0 = ax + ox
+              y0 = ay + oy
+          in [LP.ObsBox (LP.Box x0 y0 (x0 + C.labelWidthPt l) (y0 + C.labelHeightPt l))]
+      pinnedObs = concatMap pinnedBox (fixedLabels ++ [l | (l, False) <- picLabels])
+      indexedAuto =
+        [ (idx, l, pt2)
+        | (idx, (l, True)) <- zip [0 :: Int ..] picLabels
+        , Just pt2 <- [projectPt3 cam vp (C.labelAnchor l)]
+        ]
+      anchorObs = [LP.ObsPoint pt2 2.5 | (_, _, pt2) <- indexedAuto]
+      reqs = [LP.LabelReq pt2 (C.labelWidthPt l) (C.labelHeightPt l) | (_, l, pt2) <- indexedAuto]
+      placed = LP.placeLabels vw vh (curveObs ++ pinnedObs ++ anchorObs) reqs
+      solvedMap =
+        [ (idx, l { C.labelOffsetPt = (x0 - ax, y0 - ay) })
+        | ((idx, l, (ax, ay)), LP.PlacedLabel (LP.Box x0 y0 _ _) _ _) <- zip indexedAuto placed
+        ]
+      lookupPlaced idx orig = maybe orig id (lookup idx solvedMap)
+  in [lookupPlaced idx l | (idx, (l, _)) <- zip [0 :: Int ..] picLabels]
+
 picture3d :: HasCallStack => [SceneOpt] -> Pic3D () -> Figure
 picture3d opts body = panelScope $ do
   cfg <- resolveSceneCfg opts
-  rawScene <- scene3d (execPic3D body)
-  let sc = applyHiddenPolicy (snHidden cfg) rawScene
+  let (items, labelDraws) = execPic3DParts body
+  geomScene <- scene3d items
+  picLabels <- sequence labelDraws
+  let rawScene = geomScene <> mempty { C.sceneLabels = map fst picLabels }
+      sc0 = applyHiddenPolicy (snHidden cfg) rawScene
       vp = C.Viewport (snWidthPt cfg) (snHeightPt cfg)
-  cam <- resolveCamera cfg vp sc
-  let rSpec = C.RenderSpec C.HiddenLine C.HiddenLine (snBackground cfg) Nothing
+  cam <- resolveCamera cfg vp sc0
+  let finalLabels =
+        if snAutoLabels cfg
+          then C.sceneLabels geomScene ++ autoPlaceLabels3d cam vp (C.sceneCurves sc0) (C.sceneLabels geomScene) picLabels
+          else C.sceneLabels sc0
+      sc = sc0 { C.sceneLabels = finalLabels }
+      rSpec = C.RenderSpec C.HiddenLine C.HiddenLine (snBackground cfg) Nothing
       vSpec = C.ViewSpec cam (lightingPreset (snLighting cfg)) rSpec Nothing
       tx = styleTransform (snStyle cfg) <> snPost cfg
   box <- C.renderScene vSpec vp sc

@@ -34,7 +34,6 @@ import MathDraw.Lab.Geometry
   , curve3d
   , cylinderAt
   , itemFromDraw
-  , label3d
   , rotateAxis3d
   , scene3d
   , shapeFromDraw
@@ -172,7 +171,7 @@ strokeSceneNode cfg crv =
       vis = if null (stDash cfg) then strokeOf col w else dashedStroke col w (stDash cfg)
       hidPen = dashedStroke (rgba r g b (a * 0.52)) (max 0.55 (w * 0.72)) [4.0, 2.8]
       hid = case stHidden cfg of
-        Just True  -> Just (C.InScene hidPen)
+        Just True  -> Just (C.AboveFills hidPen)
         Just False -> Nothing
         Nothing    -> Nothing
       coneR = max 0.035 (0.028 * w)
@@ -201,25 +200,28 @@ nodeWith opts anchor txt = case parseMathDelimiter txt of
   Nothing    -> textNode opts anchor txt
 
 mathNode :: HasCallStack => [Opt 'TLabel] -> C.Pt3 -> String -> Pic3D ()
-mathNode opts anchor latex = emitItem3D $ itemFromDraw $ do
+mathNode opts anchor latex = emitLabel3D $ do
   cfg <- resolveLabelCfg opts
   if not (checkFinite3 anchor)
     then labError "LAB_INVALID_PICTURE" "node anchor coordinates must be finite"
-    else
+    else do
       let wrapped = case parseMathDelimiter latex of
             Just _  -> latex
             Nothing -> "$" ++ latex ++ "$"
-      in scene3d [label3d anchor (lbOffset cfg) (lbColor cfg) wrapped]
+      asset <- C.assetFormula C.FormulaLaTeX wrapped
+      let (w, h) = C.assetSizePt asset
+          lbl = C.Label3D anchor (lbOffset cfg) asset w h (Just (lbColor cfg))
+      pure (lbl, not (lbHasOffset cfg))
 
 textNode :: HasCallStack => [Opt 'TLabel] -> C.Pt3 -> String -> Pic3D ()
-textNode opts anchor txt = emitItem3D $ itemFromDraw $ do
+textNode opts anchor txt = emitLabel3D $ do
   cfg <- resolveLabelCfg opts
   if not (checkFinite3 anchor)
     then labError "LAB_INVALID_PICTURE" "node anchor coordinates must be finite"
     else do
       ml <- measureText (lbFontSize cfg) (lbColor cfg) txt
       let lbl = C.Label3D anchor (lbOffset cfg) (mlAsset ml) (mlWidthPt ml) (mlHeightPt ml) (Just (lbColor cfg))
-      pure (mempty { C.sceneLabels = [lbl] })
+      pure (lbl, not (lbHasOffset cfg))
 
 rawItem :: Item3D -> Pic3D ()
 rawItem = emitItem3D

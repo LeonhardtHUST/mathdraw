@@ -276,6 +276,31 @@ Deterministic, analytically differentiable manifold primitives built on pure PRN
 | Fiber bundles | `FiberShape`, `FiberBundleSpec`, `fiberBundleDiagram` (arc-length fiber placement with Catmull-Rom sections and optional local symmetry arrows). |
 | 3D tangent spaces | `TangentSpaceSpec`, `evalTangentFrame`, `tangentSpaceScene` (`paramSurfaceDual` smooth surface, translucent $T_x M$, curve $\gamma(t)$, and strictly orthogonal tangent vector $v$). |
 
+### Smooth Blob (`smoothBlob`) Construction
+
+`smoothBlob` generates deterministic, $C^\infty$, closed star-shaped regions for manifold sketches, coordinate charts, and topology cover diagrams (implemented in `lab/src/MathDraw/Lab/Internal/ManifoldMath.hs` and exported from `lab/src/MathDraw/Lab/Manifold.hs`). Identical `blobSeed` and parameter values produce bit-identical geometry, anchors, containment tests, and curvature estimates.
+
+1. **Radial basis function (Fourier harmonics + Gaussian dents)**: On polar angle $\theta \in [0, 2\pi)$,
+
+   $$r_{\text{raw}}(\theta) = 1 + \sum_{k=2}^{K} w_k \bigl(a_k \cos(k\theta) + b_k \sin(k\theta)\bigr) - \sum_{i} d_i \exp\!\left(-\frac{1}{2}\left(\frac{\operatorname{wrap}_\pi(\theta - \theta_i)}{\sigma_i}\right)^2\right)$$
+
+   - Harmonics start at $k = 2$ (skipping the $k = 1$ translational mode so the contour stays centered around the ellipse).
+   - High-frequency amplitude decay uses $w_k = A / (k / 2)^{\alpha}$, where $A = \text{blobAmplitude}$ (default `0.16`) and $\alpha = \max(0.5,\ \text{blobSmoothness})$ (default `2.0`).
+   - Coefficients $(a_k, b_k) \in [-1, 1]$ come from a pure **SplitMix64** PRNG seeded with `blobSeed xor 0x243f6a8885a308d3` (zero global RNG state).
+   - Each `LocalDent` applies a wrapped Gaussian perturbation centered at `dentAngle` ($\theta_i$) with depth `dentDepth` ($d_i$, positive inward) and angular width $\sigma_i = \max(10^{-3},\ \text{dentWidth})$. `wrapPi` folds $\theta - \theta_i$ into $[-\pi, \pi)$ to preserve $C^\infty$ continuity across the seam.
+   - Final radius is clamped to $r(\theta) = \max(r_{\text{raw}}(\theta),\ r_{\min})$ with $r_{\min} = \max(10^{-3},\ \text{blobMinRadius})$ so deep dents never cross the origin or self-intersect.
+
+2. **Elliptical scaling and rigid transform**: Scaled by `blobAspect = (rx, ry)` (default `(1.6, 1.1)`), rotated by `blobAngle` ($\varphi$), and translated to `blobCenter = (cx, cy)`:
+
+   $$\begin{pmatrix} x(\theta) \\ y(\theta) \end{pmatrix} = \begin{pmatrix} c_x \\ c_y \end{pmatrix} + \begin{pmatrix} \cos\varphi & -\sin\varphi \\ \sin\varphi & \cos\varphi \end{pmatrix} \begin{pmatrix} r_x \, r(\theta) \cos\theta \\ r_y \, r(\theta) \sin\theta \end{pmatrix}$$
+
+3. **Exact `Dual` derivatives and analytic queries**:
+   - `evalRadiusDual` and `evalBlobDual` operate on `MathDraw.Core.Dual` (`wrapPiDual` preserves the derivative component), powering exact velocities (`curveVelocityDual`) and sampled curvature (`blobMaxCurvature`).
+   - `blobAnchor sp rho th` linearly interpolates between `blobCenter` and boundary point $\gamma(\theta)$ for $\rho \in [0, 1]$.
+   - `blobContains` maps a query point back to normalized ellipse coordinates $(u_x, u_y)$, evaluates $\theta = \operatorname{atan2}(u_y, u_x)$, and checks $\sqrt{u_x^2 + u_y^2} \le r(\theta)$ analytically without polygon approximation.
+
+4. **`defaultBlobSpec` defaults**: `blobCenter = (0.0, 0.0)`, `blobAspect = (1.6, 1.1)`, `blobAngle = 0.0`, `blobHarmonics = 5`, `blobAmplitude = 0.16`, `blobSmoothness = 2.0`, `blobDents = []`, `blobMinRadius = 0.25`, `blobSamples = 160` (clamped to $\ge 12$ in `blobPoints`).
+
 ## 18. `MathDraw.Lab.Sketch` — Orthogonal Hand-Drawn Style Converter
 
 Given identical seed and geometry, `Sketch` emits reproducible hand-drawn strokes, hatching, and glyphs in paper coordinates (`pt`).
@@ -382,14 +407,14 @@ TikZ-inspired declarative EDSL providing `picture3d` (`Pic3D ()`), `picture2d` (
 | Category | Exports | Description |
 | :--- | :--- | :--- |
 | Entrypoints & export | `Figure`, `Pic3D`, `picture3d`, `Pic2D`, `picture2d`, `Canvas2D`, `canvas2d`, `savePdf`, `saveSvg` | `picture3d :: [SceneOpt] -> Pic3D () -> Figure`; `picture2d :: [PlotOpt] -> Pic2D () -> Figure`; `canvas2d :: [CanvasOpt] -> Canvas2D () -> Figure`; `savePdf` / `saveSvg` export via `MATHDRAW_SOCKET`. |
-| Shared & 3D scene options | `SceneCanvasOpt`, `size`, `postProcess`, `SceneOpt`, `LightPreset`, `HiddenStyle`, `view`, `eyeAt`, `camRadius`, `autoFit`, `lighting`, `studio`, `soft`, `dramatic`, `flat`, `background`, `hiddenLine`, `autoHidden`, `dashedHidden`, `noHidden`, `penAndWash`, `engraving`, `sketchOnly`, `compactIso` | `size` and `postProcess` work across all three entrypoints; remaining options configure 3D camera, auto-fit, lighting, hidden-line policy, and `Core.transformBox` style presets. |
+| Shared & 3D scene options | `SceneCanvasOpt`, `size`, `postProcess`, `SceneOpt`, `LightPreset`, `HiddenStyle`, `view`, `eyeAt`, `camRadius`, `autoFit`, `autoLabels`, `noAutoLabels`, `lighting`, `studio`, `soft`, `dramatic`, `flat`, `background`, `hiddenLine`, `autoHidden`, `dashedHidden`, `noHidden`, `penAndWash`, `engraving`, `sketchOnly`, `compactIso` | `size` and `postProcess` work across all three entrypoints; remaining options configure 3D camera, auto-fit, lighting, hidden-line policy, and `Core.transformBox` style presets. |
 | 2D plot options | `PlotOpt`, `textbook`, `monograph`, `scientific`, `xrange`, `yrange`, `xticks`, `yticks`, `showGrid`, `plotTitle`, `axisLabels`, `asymptotes`, `showLegend` | Maps `MathDraw.Lab.Theme` presets, ranges, ticks, grid, title, asymptotes, and legend. |
 | 3D primitives & escapes | `SurfaceResult`, `surface`, `surfaceNum`, `plane`, `sphere`, `cylinder`, `draw`, `curve`, `node`, `nodeWith`, `mathNode`, `textNode`, `rawItem`, `rawShape` | `surface` computes exact normals via polymorphic `Dual` AD; `surfaceNum` takes plain `Double` functions; `node` auto-detects `$...$` math vs. plain text; `rawItem` / `rawShape` embed `Item3D` / `Shape3D`. |
 | 2D plot primitives & escapes | `plot`, `shade`, `point2d`, `node2d`, `node2dWith`, `rawPlot` | `plot []` follows theme color/dash progression (`monograph` solid/dashed/dotted); `shade` fills integrals; `point2d`, `node2d` / `node2dWith` place markers and inline LaTeX labels; `rawPlot` embeds `Plot2D` combinators. |
 | Free 2D canvas options | `CanvasOpt`, `bounds`, `padding`, `canvasBg`, `handDrawn` | Axis-free 2D vector canvas with isotropic auto-framing (preserving circles) and one-line `handDrawn` hatching preset. |
 | Free 2D primitives & escapes | `draw2d`, `circle`, `arc`, `polygon`, `dot2d`, `label2d`, `label2dWith`, `rawOverlay` | Polylines/arrows, circles, arcs/sectors, polygons, dots, auto-`$...$` labels, and raw `OverlayNode` escape hatch. |
 | Path chaining | `Path3`, `ToPath3`, `(.--)`, `polyline`, `closed` | Chain 3D polylines or closed polygons via `(0,0,0) .-- (1,0,0) .-- (1,1,0)`. |
-| Scoped options & type constraints | `Target`, `OptKind`, `Allows`, `Opt`, `fill`, `stroke`, `thin`, `medium`, `thick`, `veryThick`, `width`, `dashed`, `dotted`, `dashPattern`, `arrow`, `bothArrows`, `matte`, `glossy`, `glass`, `opacity`, `grid`, `noOutline`, `outlineWidth`, `domain`, `domain2`, `samples`, `samples2`, `extent`, `hiddenDashed`, `noHiddenStroke`, `fontSize`, `offset2d`, `legendLabel` | Compile-time option compatibility checking per primitive with readable `TypeError` diagnostics. |
+| Scoped options & type constraints | `Target`, `OptKind`, `Allows`, `Opt`, `color`, `fill`, `stroke`, `thin`, `medium`, `thick`, `veryThick`, `width`, `dashed`, `dotted`, `dashPattern`, `arrow`, `bothArrows`, `matte`, `glossy`, `glass`, `opacity`, `grid`, `noOutline`, `outlineWidth`, `domain`, `domain2`, `samples`, `samples2`, `extent`, `hiddenDashed`, `noHiddenStroke`, `fontSize`, `offset2d`, `legendLabel` | Compile-time option compatibility checking per primitive with readable `TypeError` diagnostics. |
 | Palette & colors | `ColorLike`, `rgb`, `rgba`, `red`, `blue`, `teal`, `skyBlue`, `orange`, `amber`, `green`, `navy`, `gray`, `ink`, `white` | Accepted both as standalone options and as arguments to `fill` / `stroke`. |
 
 ```haskell

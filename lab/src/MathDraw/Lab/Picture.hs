@@ -23,6 +23,8 @@ module MathDraw.Lab.Picture
   , eyeAt
   , camRadius
   , autoFit
+  , autoLabels
+  , noAutoLabels
   , lighting
   , studio
   , soft
@@ -99,6 +101,7 @@ module MathDraw.Lab.Picture
   , OptKind (..)
   , Allows
   , Opt
+  , color
   , fill
   , stroke
   , thin

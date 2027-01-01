@@ -74,9 +74,10 @@ data StrokeCfg = StrokeCfg
   } deriving stock (Show, Eq)
 
 data LabelCfg = LabelCfg
-  { lbColor    :: C.Color
-  , lbFontSize :: Double
-  , lbOffset   :: C.Pt2
+  { lbColor     :: C.Color
+  , lbFontSize  :: Double
+  , lbOffset    :: C.Pt2
+  , lbHasOffset :: Bool
   } deriving stock (Show, Eq)
 
 data SceneCfg = SceneCfg
@@ -92,6 +93,7 @@ data SceneCfg = SceneCfg
   , snHidden     :: HiddenStyle
   , snStyle      :: StylePreset
   , snPost       :: C.BoxTransform
+  , snAutoLabels :: Bool
   }
 
 checkFinite :: Double -> Bool
@@ -210,11 +212,11 @@ resolveStrokeCfg opts = do
 
 resolveLabelCfg :: HasCallStack => [Opt 'TLabel] -> C.Draw LabelCfg
 resolveLabelCfg opts = do
-  let base = LabelCfg ink 10.5 (6.0, 6.0)
+  let base = LabelCfg ink 10.5 (6.0, 6.0) False
       step c = \case
         OptColor col    -> c { lbColor = col }
         OptFontSize pt  -> c { lbFontSize = pt }
-        OptOffset2D off -> c { lbOffset = off }
+        OptOffset2D off -> c { lbOffset = off, lbHasOffset = True }
         _               -> c
       cfg = foldl' step base opts
       (ox, oy) = lbOffset cfg
@@ -226,7 +228,7 @@ resolveLabelCfg opts = do
 
 resolveSceneCfg :: HasCallStack => [SceneOpt] -> C.Draw SceneCfg
 resolveSceneCfg opts = do
-  let base = SceneCfg 55.0 28.0 Nothing Nothing 14.0 420.0 300.0 LightStudio Nothing HiddenAuto PresetNative mempty
+  let base = SceneCfg 55.0 28.0 Nothing Nothing 14.0 420.0 300.0 LightStudio Nothing HiddenAuto PresetNative mempty True
       step c = \case
         SceneView az el    -> c { snAzimDeg = az, snElevDeg = el, snEyeTarget = Nothing }
         SceneEye eye tgt   -> c { snEyeTarget = Just (eye, tgt) }
@@ -238,6 +240,7 @@ resolveSceneCfg opts = do
         SceneHidden hs     -> c { snHidden = hs }
         SceneStyle sp      -> c { snStyle = sp }
         ScenePost tx       -> c { snPost = snPost c <> tx }
+        SceneAutoLabels al -> c { snAutoLabels = al }
       cfg = foldl' step base opts
   if not (checkFinite (snWidthPt cfg) && checkFinite (snHeightPt cfg) && snWidthPt cfg > 0.0 && snHeightPt cfg > 0.0)
     then labError "LAB_INVALID_PICTURE" "size width and height must be finite and positive"

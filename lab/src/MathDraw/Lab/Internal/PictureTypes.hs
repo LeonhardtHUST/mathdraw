@@ -44,7 +44,9 @@ module MathDraw.Lab.Internal.PictureTypes
   , Pic3D (..)
   , emptyPic3D
   , emitItem3D
+  , emitLabel3D
   , execPic3D
+  , execPic3DParts
   , Pic2DItem (..)
   , Pic2DState (..)
   , Pic2D (..)
@@ -58,6 +60,7 @@ module MathDraw.Lab.Internal.PictureTypes
   , emitCanvas2D
   , execCanvas2D
     -- * Scoped Option Constructors
+  , color
   , fill
   , stroke
   , thin
@@ -92,6 +95,8 @@ module MathDraw.Lab.Internal.PictureTypes
   , eyeAt
   , camRadius
   , autoFit
+  , autoLabels
+  , noAutoLabels
   , lighting
   , studio
   , soft
@@ -305,6 +310,7 @@ data SceneOpt
   | SceneHidden HiddenStyle
   | SceneStyle StylePreset
   | ScenePost C.BoxTransform
+  | SceneAutoLabels Bool
 
 data PlotThemePreset = ThemeTextbook | ThemeMonograph | ThemeScientific
   deriving stock (Show, Eq)
@@ -400,8 +406,9 @@ ink     = fromColor (rgb 0.11 0.14 0.18)
 white   = fromColor (rgb 0.99 0.99 0.99)
 
 -- Lightweight Writer state monad for 3D pictures.
-newtype Pic3DState = Pic3DState
-  { pic3Items :: [Item3D]
+data Pic3DState = Pic3DState
+  { pic3Items  :: [Item3D]
+  , pic3Labels :: [C.Draw (C.Label3D, Bool)]
   }
 
 newtype Pic3D a = Pic3D (Pic3DState -> (a, Pic3DState))
@@ -423,13 +430,21 @@ instance Monad Pic3D where
     in fb s1)
 
 emptyPic3D :: Pic3DState
-emptyPic3D = Pic3DState []
+emptyPic3D = Pic3DState [] []
 
 emitItem3D :: Item3D -> Pic3D ()
 emitItem3D it = Pic3D (\s -> ((), s { pic3Items = it : pic3Items s }))
 
+emitLabel3D :: C.Draw (C.Label3D, Bool) -> Pic3D ()
+emitLabel3D lb = Pic3D (\s -> ((), s { pic3Labels = lb : pic3Labels s }))
+
 execPic3D :: Pic3D () -> [Item3D]
 execPic3D (Pic3D run) = reverse (pic3Items (snd (run emptyPic3D)))
+
+execPic3DParts :: Pic3D () -> ([Item3D], [C.Draw (C.Label3D, Bool)])
+execPic3DParts (Pic3D run) =
+  let st = snd (run emptyPic3D)
+  in (reverse (pic3Items st), reverse (pic3Labels st))
 
 -- Lightweight Writer state monad for 2D function/annotation plots.
 data Pic2DItem
@@ -513,6 +528,9 @@ execCanvas2D :: Canvas2D () -> [Canvas2DItem]
 execCanvas2D (Canvas2D run) = reverse (c2Items (snd (run emptyCanvas2D)))
 
 -- Scoped option smart constructors.
+color :: C.Color -> Opt t
+color = OptColor
+
 fill :: Allows 'OFill t => C.Color -> Opt t
 fill = OptFill
 
@@ -596,6 +614,12 @@ camRadius = SceneRadius
 
 autoFit :: Double -> SceneOpt
 autoFit = SceneAutoFit
+
+autoLabels :: SceneOpt
+autoLabels = SceneAutoLabels True
+
+noAutoLabels :: SceneOpt
+noAutoLabels = SceneAutoLabels False
 
 lighting :: LightPreset -> SceneOpt
 lighting = SceneLight
