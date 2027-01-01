@@ -356,7 +356,8 @@ def check_package(root, folder, profile, lab_archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("core", "full"), default="core")
+    parser.add_argument("--profile", choices=("core", "full"), default="full",
+                        help="release qualification defaults to full; core is for minimal hosts")
     parser.add_argument("--dist", type=Path, default=Path(__file__).resolve().parents[2] / "target/dist")
     args = parser.parse_args()
     dist = args.dist.resolve()

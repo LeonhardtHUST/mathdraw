@@ -16,7 +16,7 @@ Run all commands from the **repository root** (use `python3 -B` to avoid generat
 | `assemble_review.py` | **Compendium facade**: dispatch generators as needed and assemble bookmarked PDF | `review/mathdraw_demos.pdf` and `.index.tsv` |
 | `verify_all.py` | Full repository verification (hygiene, Rust tests, Haskell live daemon tests, assembly tests) | Terminal summary |
 | `check_hygiene.py` | Code hygiene checks (function length, nesting depth, ASCII comments, tolerance sync, RPC version parity) | Terminal verification report |
-| `package_release.py` | Build runtime release tarball and checksums | `target/dist/mathdraw-*.tar.gz`, `SHA256SUMS` |
+| `package_release.py` | Inspect ELF requirements and stage-install before building the runtime, Core/Plain and Lab/Picture archives | `target/dist/mathdraw-*.tar.gz`, `SHA256SUMS` |
 
 ## Common Commands
 
@@ -94,7 +94,8 @@ python3 -B scripts/verify_all.py
 python3 -B scripts/verify_all.py --only hygiene --only review
 python3 -B scripts/check_hygiene.py
 python3 -B scripts/package_release.py
-python3 -B scripts/tests/test_release.py
+python3 -B scripts/tests/test_release.py                 # Full qualification; requires the optional toolchains
+python3 -B scripts/tests/test_release.py --profile core  # Minimal Linux consumer; not full qualification
 ```
 
 ## Subdirectories
