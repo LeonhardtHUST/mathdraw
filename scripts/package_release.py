@@ -106,7 +106,7 @@ def figure_tools(share):
     """Ship only reviewed optional source files; never copy caches or working directories."""
     files = {
         "scripts/mathdraw_mcp": ("__main__.py", "contract.py", "store.py", "worker.py", "README.md"),
-        "examples/figure-stream": ("render.py", "decay.csv"),
+        "examples/figure-stream": ("render.py", "decay.csv", "window-field.csv"),
     }
     for directory, names in files.items():
         output = share / directory
