@@ -174,6 +174,7 @@ defaultPlaneCut    :: PlaneCutSpec
 defaultImplicitCut :: ImplicitCutSpec
 defaultBool        :: BoolSpec
 defaultMeshImport  :: MeshImportSpec
+preserveMeshCoordinates :: MeshImportSpec
 defaultFlatten     :: AssetFlattenSpec
 defaultTextSpec    :: TextSpec
 assetText          :: TextSpec -> Color -> String -> Draw Asset2D
@@ -206,6 +207,7 @@ defaultSsi         :: SsiSpec
 | `defaultImplicitCut` | `ImplicitCutSpec` | `implicitCutEdgeLength = Nothing`、`implicitCutLevel = 0.0`、`implicitCutTolerance = Nothing` |
 | `defaultBool` | `BoolSpec` | `boolSolver = SolverAuto`、`boolCreaseAngleDeg = 35.0` |
 | `defaultMeshImport` | `MeshImportSpec` | `importCreaseAngleDeg = 35.0`、`importRecomputeNormals = False`、`importNormalizeUnit = True` |
+| `preserveMeshCoordinates` | `MeshImportSpec` | 其余导入选项不变；`importNormalizeUnit = False`。 |
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
@@ -213,6 +215,9 @@ defaultSsi         :: SsiSpec
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`、`wrapSubdivMax = 0.04` |
 | `defaultWrapStyle` | `WrapStyle` | `wrapOpacity = 1.0`、`wrapTint = Nothing`、`wrapBack = HideBack` |
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`、`ssiGridRes = 24`、`ssiTimeoutMs = Nothing`、`ssiMaxNewtonIters = 12`、`ssiTol = 1.0e-10`、`ssiMaxTraceSteps = 4000`、`ssiRequireSymbolic = False` |
+
+导入装配体或实测模型时，可用 `meshImport preserveMeshCoordinates "board.obj"`。
+默认展示预设会对普通模型逐件居中，并把各自最长边缩放到 2；分别导入宽 100 和 10 个单位的两件模型，它们原有的 10:1 尺寸比和相对位置都会丢失。保留坐标预设只是不执行这一步，**不推断文件单位，也不把毫米换算成米**。混合单位的数据须显式换算到同一坐标系，并另存各自的来源单位和位姿。版面坐标使用的 bp（72 bp/英寸）不等于世界坐标单位。
 
 - `viewTuning = Nothing` 使用守护进程的默认调优参数。需要覆盖个别字段时，可传入 `Just (defaultTuning { ... })`。普通渲染的缓存键使用收到的视图配置，显式默认值与 `Nothing` 可能产生不同缓存键。
 - 每次投影面排序或覆盖计算都受 `tunVisibilityBudget` 限制。PDF、SVG 和 `transformBox` 读取同一视图设置。守护进程缓存与输出文件另计。

@@ -174,6 +174,7 @@ defaultPlaneCut    :: PlaneCutSpec
 defaultImplicitCut :: ImplicitCutSpec
 defaultBool        :: BoolSpec
 defaultMeshImport  :: MeshImportSpec
+preserveMeshCoordinates :: MeshImportSpec
 defaultFlatten     :: AssetFlattenSpec
 defaultTextSpec    :: TextSpec
 assetText          :: TextSpec -> Color -> String -> Draw Asset2D
@@ -206,6 +207,7 @@ defaultSsi         :: SsiSpec
 | `defaultImplicitCut` | `ImplicitCutSpec` | `implicitCutEdgeLength = Nothing`, `implicitCutLevel = 0.0`, `implicitCutTolerance = Nothing` |
 | `defaultBool` | `BoolSpec` | `boolSolver = SolverAuto`, `boolCreaseAngleDeg = 35.0` |
 | `defaultMeshImport` | `MeshImportSpec` | `importCreaseAngleDeg = 35.0`, `importRecomputeNormals = False`, `importNormalizeUnit = True` |
+| `preserveMeshCoordinates` | `MeshImportSpec` | Same crease and normals policy; `importNormalizeUnit = False`. |
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
@@ -213,6 +215,9 @@ defaultSsi         :: SsiSpec
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`, `wrapSubdivMax = 0.04` |
 | `defaultWrapStyle` | `WrapStyle` | `wrapOpacity = 1.0`, `wrapTint = Nothing`, `wrapBack = HideBack` |
 | `defaultSsi` | `SsiSpec` | `ssiBbox = ((-2.5, -2.5, -2.5), (2.5, 2.5, 2.5))`, `ssiGridRes = 24`, `ssiTimeoutMs = Nothing`, `ssiMaxNewtonIters = 12`, `ssiTol = 1.0e-10`, `ssiMaxTraceSteps = 4000`, `ssiRequireSymbolic = False` |
+
+For an assembly or measured mesh, start with `meshImport preserveMeshCoordinates "board.obj"`.
+With the display preset, each ordinary mesh is centered separately and its longest extent is scaled to 2: a 100-unit board and a 10-unit component lose both their 10:1 ratio and their shared origin. The preserving preset keeps source coordinates; it **does not infer units or convert millimetres to metres**. Convert mixed-unit inputs to one explicitly chosen frame and record source units and placements separately. Layout bp (72/inch) are independent of these world coordinates.
 
 - `viewTuning = Nothing` uses the daemon’s defaults. Pass `Just (defaultTuning { ... })` to override selected fields. Ordinary rendering hashes the supplied view, so explicit defaults and `Nothing` can use distinct cache keys.
 - The per-view `tunVisibilityBudget` limit applies to each projected face ordering or coverage calculation. PDF, SVG and `transformBox` use this view setting. The daemon cache and output bytes are accounted for separately.

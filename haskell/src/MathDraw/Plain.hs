@@ -70,7 +70,7 @@ module MathDraw.Plain
   , defaultPlaneCut
   , defaultImplicitCut
   , defaultBool
-  , defaultMeshImport
+  , defaultMeshImport, preserveMeshCoordinates
   , defaultFlatten
   , defaultPdfSpec
   , pdf
@@ -449,6 +449,10 @@ defaultBool = BoolSpec SolverAuto 35.0
 
 defaultMeshImport :: MeshImportSpec
 defaultMeshImport = MeshImportSpec 35.0 False True
+
+-- Preserve the source coordinate frame and scale; no implicit unit conversion.
+preserveMeshCoordinates :: MeshImportSpec
+preserveMeshCoordinates = defaultMeshImport { importNormalizeUnit = False }
 
 defaultFlatten :: AssetFlattenSpec
 defaultFlatten = AssetFlattenSpec 10

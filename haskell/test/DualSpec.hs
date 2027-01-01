@@ -1,5 +1,6 @@
 module Main (main) where
 
+import Control.Exception (bracket)
 import Control.Monad (void)
 import TransformSpec (testFrameBudget, testTransform)
 import TextSpec (testText, testTextSocket)
@@ -20,7 +21,8 @@ import qualified MathDraw.Core.Tolerance as Tol
 import qualified MathDraw.Plain as P
 import MathDraw.Plain ((|>))
 import MathDraw.Wire.MsgPack (MpVal (..), decodeMp, encodeMp)
-import System.Directory (doesFileExist, getFileSize)
+import System.Directory (doesFileExist, getFileSize, removeFile)
+import System.IO (openTempFile, hPutStr, hClose)
 import System.Environment (lookupEnv)
 import System.Exit (exitFailure)
 
@@ -56,8 +58,29 @@ translateMat4 (tx, ty, tz) =
   , tx, ty, tz, 1
   ]
 
+-- The two OBJ meshes share a source frame and have a 10:1 extent ratio.
+testImportScale :: FilePath -> FilePath -> IO ()
+testImportScale sock out = do
+  let obj points = unlines (map ("v " ++) points ++ ["f 1 2 3"])
+      fixture txt = do
+        (p,h) <- openTempFile out "mesh-scale.obj"
+        hPutStr h (obj txt)
+        hClose h
+        pure p
+      withObj txt = bracket (fixture txt) removeFile
+      bounds opts file = meshImport opts file >>= meshBounds
+  withObj ["10 0 0","110 0 0","10 100 0"] $ \board ->
+    withObj ["60 40 0","70 40 0","60 50 0"] $ \part -> do
+      actual <- runMathDraw sock $ mapM (uncurry bounds)
+        [(P.preserveMeshCoordinates,board),(P.preserveMeshCoordinates,part),
+         (P.defaultMeshImport,board),(P.defaultMeshImport,part)]
+      let centered = ((-1,-1,0),(1,1,0))
+      assertTrue "preserve source placement and ratio versus per-mesh display normalization"
+        (actual == Right [((10,0,0),(110,100,0)),((60,40,0),(70,50,0)),centered,centered])
+
 runLiveIntegration :: FilePath -> FilePath -> IO ()
 runLiveIntegration sockPath outDir = do
+  testImportScale sockPath outDir
   testTransform sockPath outDir
   testTextSocket sockPath outDir
   let pdfPath = outDir ++ "/core_v3_test.pdf"
@@ -229,6 +252,8 @@ testPlainLayer eps = do
   assertTrue "defaultRender uses OpaqueOnly" (outlineVisibility P.defaultRender == OpaqueOnly)
   assertTrue "defaultSplit uses SolverAuto" (splitSolver P.defaultSplit == SolverAuto)
   assertTrue "defaultMeshImport normalizes unit" (importNormalizeUnit P.defaultMeshImport)
+  assertTrue "physical-coordinate preset changes normalization only"
+    (P.preserveMeshCoordinates == P.defaultMeshImport {importNormalizeUnit=False})
   let mat = P.defaultMaterial
         |> P.withBaseColor (P.rgb 0.2 0.3 0.4)
         |> P.withShading Gouraud
