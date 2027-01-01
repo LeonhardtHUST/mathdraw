@@ -50,7 +50,8 @@ import MathDraw.Lab.Base (Figure, labResult, paperWhite, rgb, rgba, strokeOf)
 import MathDraw.Lab.Euclid
 import MathDraw.Lab.Geometry
 import MathDraw.Lab.Internal.ManifoldMath
-import MathDraw.Lab.Internal.Mat4 (add3, cross3, dot3, norm3, normalize3, scaleVec3)
+import MathDraw.Lab.Internal.Mat4 (add3, cross3, scaleVec3)
+import MathDraw.Lab.Internal.SurfaceFrame (legacyPartials, regularFrame, unitDirection)
 import MathDraw.Lab.Internal.Numeric (finite)
 import MathDraw.Lab.Surfaces (paramSurfaceDual, surfacePointNormal, tangentPlanePatch)
 import MathDraw.Lab.Theme (FigureTheme)
@@ -487,22 +488,20 @@ data TangentSpaceSpec = TangentSpaceSpec
 evalTangentFrame
   :: TangentSpaceSpec
   -> Either String (C.Pt3, C.Vec3, C.Vec3, C.Vec3, C.Vec3)
-evalTangentFrame sp =
-  let (u0, v0) = tssPointUV sp
-      f        = tssSurface sp
-      (p0, n0) = surfacePointNormal f u0 v0
-      (ruX, ruY, ruZ) = f (Dual u0 1.0) (constD v0)
-      ru = (dualDeriv ruX, dualDeriv ruY, dualDeriv ruZ)
-      (uD, vD) = tssCurveUV sp (Dual 0.0 1.0)
-      (cx, cy, cz) = f uD vD
-      vTan = (dualDeriv cx, dualDeriv cy, dualDeriv cz)
-  in if norm3 n0 < 1.0e-12 || norm3 ru < 1.0e-12 || norm3 vTan < 1.0e-12
-       then Left ("evalTangentFrame: degenerate surface normal or tangent vector")
-       else let e1 = normalize3 ru
-                e2 = cross3 n0 e1
-                -- Enforce exact tangent-plane membership check (diagnostic only; Dual guarantees dot3 ~ 0)
-                _  = dot3 vTan n0
-            in Right (p0, e1, e2, n0, vTan)
+evalTangentFrame sp = do
+  let (u0,v0) = tssPointUV sp
+      f = tssSurface sp
+      (p,ru,rv) = legacyPartials f u0 v0
+      (uD,vD) = tssCurveUV sp (Dual 0 1)
+      (cx,cy,cz) = f uD vD
+      vTan = (dualDeriv cx,dualDeriv cy,dualDeriv cz)
+      checked = either (Left . ("evalTangentFrame: " ++) . show) Right
+  if (dualVal uD,dualVal vD) /= (u0,v0)
+    then Left "evalTangentFrame: curve at zero does not meet the requested UV point"
+    else pure ()
+  (_,e1,n) <- checked (regularFrame p ru rv)
+  _ <- checked (unitDirection vTan)
+  pure (p,e1,cross3 n e1,n,vTan)
 
 surfaceUVGrid
   :: (Dual -> Dual -> (Dual, Dual, Dual))
@@ -521,6 +520,7 @@ surfaceUVGrid f (u0, u1) (v0, v1) nu nv =
 tangentSpaceScene :: FigureTheme -> C.Viewport -> TangentSpaceSpec -> Figure
 tangentSpaceScene _ vp sp = do
   (p0, _, _, nUnit, vTan) <- labResult (evalTangentFrame sp)
+  vUnit <- labResult (unitDirection vTan)
   let f = tssSurface sp
       surf = paramSurfaceDual f (tssURange sp) (tssVRange sp) (tssGrid sp) (False, False)
       surfMat = (matteMaterial (rgba 0.50 0.56 0.65 0.54))
@@ -542,7 +542,6 @@ tangentSpaceScene _ vp sp = do
             (px, py, pz) = f uD vD
             (_, nLoc) = surfacePointNormal f (dualVal uD) (dualVal vD)
         in add3 (dualVal px, dualVal py, dualVal pz) (scaleVec3 0.008 nLoc)
-      vUnit = normalize3 vTan
       vStart = add3 p0 (scaleVec3 0.022 nUnit)
       vEnd   = add3 vStart (scaleVec3 (tssVecScale sp) vUnit)
       crv3   = curve3d evalCurve3 (t0, t1) nSegs

@@ -1,6 +1,8 @@
 -- Unit and live-daemon integration tests for MathDraw.Lab.
 module Main (main) where
 
+import NumericalContracts (runNumericalContracts)
+
 import Regressions (runRegressions)
 import Control.Exception (bracket)
 import Control.Monad (unless, void)
@@ -791,6 +793,7 @@ runAutoLabelTests = do
 
 main :: IO ()
 main = do
+  runNumericalContracts
   runPurePlotTests
   runPureMat4Tests
   runGroup3PureTests

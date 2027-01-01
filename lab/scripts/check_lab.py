@@ -127,9 +127,11 @@ def expected_checks():
     tests = LAB_ROOT / "test"
     main = (tests / "LabSpec.hs").read_text()
     regression = (tests / "Regressions.hs").read_text()
+    numerics = (tests / "NumericalContracts.hs").read_text()
     names = re.findall(r'\b(?:assertTrue|assertEq)\s+"([^"]+)"', main)
     names += re.findall(r'"  \[PASS\] ([^"]+)"', main)
     names += re.findall(r'\b(?:check|ioCheck)\s+"([^"]+)"', regression)
+    names += re.findall(r'\bexpect\s+"([^"]+)"', numerics)
     if not names or len(set(names)) != len(names):
         raise AssertionError("LabSpec check names must be nonempty and unique")
     return set(names)

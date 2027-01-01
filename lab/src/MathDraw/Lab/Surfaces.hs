@@ -2,6 +2,8 @@
 module MathDraw.Lab.Surfaces
   ( paramSurfaceDual
   , surfacePointNormal
+  , CheckedDual, DifferentialError (..), FrameError (..)
+  , checkedConstant, checkedDerivative, surfacePointNormalChecked
   , tangentPlanePatch
   , implicitCutter
   , fitOrthoCamera
@@ -20,25 +22,37 @@ import Data.Word (Word64)
 import GHC.Float (castWord64ToDouble)
 import GHC.Stack (HasCallStack)
 import qualified MathDraw.Core as C
-import MathDraw.Core.Dual (Dual, evalSurfaceWithNormal)
+import MathDraw.Core.Dual (Dual)
 import MathDraw.Lab.Base (labError)
 import MathDraw.Lab.Internal.Numeric (checkedSize, finite, validSpan)
 import MathDraw.Lab.Geometry (Shape3D, shapeFromDraw)
 import MathDraw.Lab.Internal.Diagnostic
 import MathDraw.Lab.Internal.Mat4
+import MathDraw.Lab.Internal.CheckedDual
+import MathDraw.Lab.Internal.SurfaceFrame (FrameError (..), legacyPartials, regularFrame, unitDirection)
 
 isFinite3 :: C.Pt3 -> Bool
 isFinite3 (x, y, z) = not (isNaN x || isInfinite x || isNaN y || isInfinite y || isNaN z || isInfinite z)
 
--- Evaluate exact surface point and unit normal via first-order Dual automatic differentiation.
+-- Compatibility display helper: prefer the checked API for mathematical normals.
 surfacePointNormal
   :: (Dual -> Dual -> (Dual, Dual, Dual))
   -> Double
   -> Double
   -> (C.Pt3, C.Vec3)
 surfacePointNormal f u v =
-  let (p, n) = evalSurfaceWithNormal f u v
-  in (p, normalize3 n)
+  let (p,n) = displaySurfaceSample f u v
+  in (p,normalize3 n)
+
+-- The grid renderer historically accepted rank loss (e.g. polar seams).
+-- Keep a raw cross there; only replace a resolved regular normal by its unit
+-- vector. Never use this fallback in a checked tangent frame.
+displaySurfaceSample :: (Dual -> Dual -> (Dual,Dual,Dual)) -> Double -> Double -> (C.Pt3,C.Vec3)
+displaySurfaceSample f u v =
+  let (p,ru,rv) = legacyPartials f u v
+  in case regularFrame p ru rv of
+       Right (_,_,n) -> (p,n)
+       Left _ -> (p,cross3 ru rv)
 
 -- Build a parametric surface mesh with exact Dual normals.
 paramSurfaceDual
@@ -58,7 +72,7 @@ paramSurfaceDual f (u0, u1) (v0, v1) (uSegs, vSegs) (uPer, vPer) = shapeFromDraw
     else do
       let us = [u0 + (u1 - u0) * fromIntegral i / fromIntegral uSegs | i <- [0 .. uSegs]]
           vs = [v0 + (v1 - v0) * fromIntegral j / fromIntegral vSegs | j <- [0 .. vSegs]]
-          samples = [evalSurfaceWithNormal f u v | v <- vs, u <- us]
+          samples = [displaySurfaceSample f u v | v <- vs, u <- us]
           pts = map fst samples
           nrms = map snd samples
       if not (all isFinite3 pts && all isFinite3 nrms)
@@ -80,19 +94,19 @@ paramSurfaceDual f (u0, u1) (v0, v1) (uSegs, vSegs) (uPer, vPer) = shapeFromDraw
 -- Build a square planar patch centered at p0 with normal nVec and half-width halfSize.
 tangentPlanePatch :: HasCallStack => C.Pt3 -> C.Vec3 -> Double -> Shape3D
 tangentPlanePatch p0 nVec halfSize = shapeFromDraw $ do
-  if not (isFinite3 p0 && isFinite3 nVec) || norm3 nVec < 1.0e-12 || halfSize <= 0.0
-    then failDiag (LabDiagnostic "LAB_INVALID_TANGENT_PLANE" "tangentPlanePatch"
-           "Tangent plane requires finite point, non-zero normal, and positive halfSize"
-           "supply a valid surface point and normal vector"
-           (captureOrigin "tangentPlanePatch"))
-    else do
-      let n = normalize3 nVec
-          ref = if abs (dot3 n (0.0, 0.0, 1.0)) < 0.9 then (0.0, 0.0, 1.0) else (0.0, 1.0, 0.0)
+  case unitDirection nVec of
+    Right n | isFinite3 p0 && finite halfSize && halfSize > 0 -> do
+      let ref = if abs (dot3 n (0,0,1)) < 0.9 then (0,0,1) else (0,1,0)
           e1 = normalize3 (cross3 ref n)
           e2 = cross3 n e1
           mk s1 s2 = add3 p0 (add3 (scaleVec3 (s1 * halfSize) e1) (scaleVec3 (s2 * halfSize) e2))
           verts = [mk (-1) (-1), mk 1 (-1), mk 1 1, mk (-1) 1]
       C.meshPolyhedron verts [[0, 1, 2, 3]]
+    _ -> failDiag (LabDiagnostic "LAB_INVALID_TANGENT_PLANE" "tangentPlanePatch"
+           "Tangent plane requires finite point, non-zero normal, and positive finite halfSize"
+           "supply a valid surface point and normal vector"
+           (captureOrigin "tangentPlanePatch"))
+
 
 -- Half-space implicit cutter: negative = { f(x,y,z) <= level }, positive = { f(x,y,z) >= level }.
 -- Strictly for splitting existing solids via Core.ImplicitCutter (not a standalone isosurface mesher).

@@ -16,6 +16,7 @@ module MathDraw.Lab.Calculus
   , withTheme
   , withPlotTheme
   , withChrome
+  , withSampleIntervals, SamplingIssue (..), probeCurveSampling
   , withXRange
   , withYRange
   , withXTicks
@@ -79,6 +80,7 @@ data DirectLabelSpec = DirectLabelSpec
 
 data Plot2D = Plot2D
   { p2Curves         :: [CurveSpec]
+  , p2Sampling       :: SampleConfig
   , p2Shades         :: [ShadeSpec]
   , p2Markers        :: [MarkerSpec2D]
   , p2MathLabels     :: [MathLabelSpec]
@@ -103,6 +105,7 @@ data Plot2D = Plot2D
 defaultPlot :: CurveSpec -> Plot2D
 defaultPlot c = Plot2D
   { p2Curves         = [c]
+  , p2Sampling       = defaultSampleConfig
   , p2Shades         = []
   , p2Markers        = []
   , p2MathLabels     = []
@@ -176,6 +179,13 @@ withPlotTheme pt p = p { p2PlotTheme = pt }
 
 withChrome :: PlotChrome -> Plot2D -> Plot2D
 withChrome ch p = p { p2ChromeOverride = p2ChromeOverride p <> ch }
+
+-- The default remains unchanged. Bounds, shading and all curve rendering
+-- layouts use the same selected base-interval count.
+withSampleIntervals :: Int -> Plot2D -> Either String Plot2D
+withSampleIntervals n p = do
+  cfg <- samplingConfig n
+  pure (p {p2Sampling = cfg})
 
 withXRange :: (Double, Double) -> Plot2D -> Plot2D
 withXRange r p = p { p2XRange = Just r }
@@ -260,9 +270,9 @@ renderBoxed2D p fig chrome bounds = do
       showGrid = rpcGrid chrome == GridMajor || p2ShowGrid p
       gridItems = if showGrid then buildGridItems fig bounds rect xTicks yTicks False else []
       axisItems = if p2ShowAxes p then buildOriginLines bounds rect (strokeOf axisGray 0.85) else []
-      shadeItems = concatMap (buildShadeItems bounds rect) (p2Shades p)
+      shadeItems = concatMap (buildShadeItems (p2Sampling p) bounds rect) (p2Shades p)
       asymItems = buildAsymptoteItems fig bounds rect (p2Asymptotes p)
-      curveItems = concatMap (buildCurveItems bounds rect) (p2Curves p)
+      curveItems = concatMap (buildCurveItems (p2Sampling p) bounds rect) (p2Curves p)
       markerItems = map (buildMarkerItem bounds rect) (p2Markers p)
       showLeg = rpcLegend chrome == LegendBox
       (legendItems, legendEntries, legendRect) = if showLeg then buildLegendItems p rect else ([], [], [])
@@ -331,9 +341,9 @@ renderOriginCross2D p fig chrome bounds = do
           in lineItem (ox - thHalf, sy) (ox + thHalf, sy) tickSt
         | y <- yTickVals ]
 
-      shadeItems = concatMap (buildShadeItems bounds rect) (p2Shades p)
+      shadeItems = concatMap (buildShadeItems (p2Sampling p) bounds rect) (p2Shades p)
       asymItems = buildAsymptoteItems fig bounds rect (p2Asymptotes p)
-      curveItems = concatMap (buildCurveItems bounds rect) (p2Curves p)
+      curveItems = concatMap (buildCurveItems (p2Sampling p) bounds rect) (p2Curves p)
       markerItems = map (buildMarkerItem bounds rect) (p2Markers p)
       showLeg = rpcLegend chrome == LegendBox
       (legendItems, legendEntries, legendRect) = if showLeg then buildLegendItems p rect else ([], [], [])
@@ -388,9 +398,9 @@ renderHalfOpen2D p fig chrome bounds = do
         [ let (_, sy) = dataToScreen bounds rect (pbXMin bounds, y)
           in lineItem (x0, sy) (x0 - thHalf, sy) tickSt
         | y <- yTicks ]
-      shadeItems = concatMap (buildShadeItems bounds rect) (p2Shades p)
+      shadeItems = concatMap (buildShadeItems (p2Sampling p) bounds rect) (p2Shades p)
       asymItems = buildAsymptoteItems fig bounds rect (p2Asymptotes p)
-      curveItems = concatMap (buildCurveItems bounds rect) (p2Curves p)
+      curveItems = concatMap (buildCurveItems (p2Sampling p) bounds rect) (p2Curves p)
       markerItems = map (buildMarkerItem bounds rect) (p2Markers p)
       showLeg = rpcLegend chrome == LegendBox
       (legendItems, legendEntries, legendRect) = if showLeg then buildLegendItems p rect else ([], [], [])
@@ -423,7 +433,7 @@ validateAndBuildBounds p
       (y0, y1) <- case p2YRange p of
         Just r  -> validateRange "y-range" r
         Nothing ->
-          let segs = concatMap (\c -> sampleFunctionSegments defaultSampleConfig (csFunc c) (csDomain c) (csBreaks c) Nothing) (p2Curves p)
+          let segs = concatMap (\c -> sampleFunctionSegments (p2Sampling p) (csFunc c) (csDomain c) (csBreaks c) Nothing) (p2Curves p)
           in if null segs
                then labError "LAB_INVALID_PLOT2D" "No continuous finite samples to determine the y-range"
                else validateRange "automatic y-range" (inferYRange segs)
@@ -517,11 +527,11 @@ buildOriginLines b r st =
               | pbXMin b <= 0.0 && pbXMax b >= 0.0]
   in xAxis ++ yAxis
 
-buildShadeItems :: PlotBounds -> PlotRect -> ShadeSpec -> [C.Path2DItem]
-buildShadeItems b r sh
+buildShadeItems :: SampleConfig -> PlotBounds -> PlotRect -> ShadeSpec -> [C.Path2DItem]
+buildShadeItems cfg b r sh
   | a >= bEnd = []
   | otherwise =
-      let segs = sampleFunctionSegments defaultSampleConfig (shFunc sh) (a, bEnd) (shBreaks sh) (Just (pbYMin b, pbYMax b))
+      let segs = sampleFunctionSegments cfg (shFunc sh) (a, bEnd) (shBreaks sh) (Just (pbYMin b, pbYMax b))
           clampY y = min (pbYMax b) (max (pbYMin b) y)
           yBase = clampY 0.0
           mkPoly pts =
@@ -544,10 +554,10 @@ buildAsymptoteItems fig b r xs =
       inside x = x > pbXMin b && x < pbXMax b
   in [lineItem (dataToScreen b r (x, pbYMin b)) (dataToScreen b r (x, pbYMax b)) st | x <- xs, inside x]
 
-buildCurveItems :: PlotBounds -> PlotRect -> CurveSpec -> [C.Path2DItem]
-buildCurveItems b r c =
+buildCurveItems :: SampleConfig -> PlotBounds -> PlotRect -> CurveSpec -> [C.Path2DItem]
+buildCurveItems cfg b r c =
   let st = fromMaybe (strokeOf steelBlue 1.4) (csStroke c)
-      segs = sampleFunctionSegments defaultSampleConfig (csFunc c) (csDomain c) (csBreaks c) (Just (pbYMin b, pbYMax b))
+      segs = sampleFunctionSegments cfg (csFunc c) (csDomain c) (csBreaks c) (Just (pbYMin b, pbYMax b))
       clipped = concatMap (clipPolylineToRect b) segs
       toScreenPath pts = C.Path2DItem (polylineToPathCmds (map (dataToScreen b r) pts)) Nothing C.FillNonZero (Just st)
   in map toScreenPath clipped

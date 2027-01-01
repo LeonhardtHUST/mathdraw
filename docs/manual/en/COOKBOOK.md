@@ -127,3 +127,13 @@ When plotting analytical 3D surfaces (`meshParamSurface` + `meshSplit` along hor
 - `defaultMaterial` uses `matCreaseAngleDeg = 32`. To suppress crease lines between samples of a smooth surface, the example sets both `splitCreaseAngleDeg` and `matCreaseAngleDeg` to 180°. `withBackColor (Just col)` sets the base color of the reverse side. Lighting still affects the result.
 - Check small bands near extrema for self-occlusion. The example uses `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))`. Adjust these biases to the scene scale and check nearby surfaces for unintended visibility.
 - For a sphere of radius $R$ centered on a vertical edge at height $z_c$, orthographic projection at elevation $0 \leq \theta < \pi/2$ gives a lower silhouette crossing at $z_c - R\sec\theta$. The perspective example uses this as an estimate, with the angle to each sphere center and an extra 0.008 world units of clearance.
+
+### Numerical resolution in research figures
+
+On [0,1], 240 uniform intervals sample `cos(480*pi*x)` only at maxima. Lab's
+`withSampleIntervals` changes the curve, fill and automatic range sampling
+together. `probeCurveSampling` compares independent midpoint values with each
+chord; agreement does not rule out sub-grid oscillations. Fixed-step
+`integrateStreamline` also has no general accuracy guarantee. Use `probeRK4Step`
+for a local full-step/two-half-step comparison and validate against a suitable
+solver over the full integration interval before reporting a physical trajectory.

@@ -5,7 +5,7 @@ module MathDraw.Lab.VectorFields
   , defaultIntegrateSpec
   , Streamline (..)
   , integrateRK4Dir
-  , integrateStreamline
+  , integrateStreamline, probeRK4Step
   , ArrowSample (..)
   , sampleVectorGrid
   , ContourSegment (..)
@@ -79,6 +79,24 @@ rk4Step f h (x, y) =
       nx = x + (h / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x)
       ny = y + (h / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y)
   in if finitePt (nx, ny) then Just (nx, ny) else Nothing
+
+-- Compare one full step with two half-steps over the same time. The
+-- infinity-norm discrepancy is an observation, not a rigorous error bound.
+probeRK4Step :: Double -> (Double -> Double -> (Double,Double)) -> C.Pt2
+             -> Either String (C.Pt2,Double)
+probeRK4Step h f seed
+  | not (finite h && finitePt seed) || h/2 == 0 = Left "Unusable RK4 seed or step"
+  | otherwise = do
+      coarse <- checked h seed
+      fine <- checked (h/2) seed >>= checked (h/2)
+      let err = max (abs (fst coarse-fst fine)) (abs (snd coarse-snd fine))
+      if finite err then Right (fine,err) else Left "Non-finite RK4 discrepancy"
+  where
+    -- Reject invalid intermediate samples even for fields that ignore their
+    -- input and happen to return a finite vector at an infinite stage point.
+    field x y | finitePt (x,y) = f x y
+              | otherwise = (0/0,0/0)
+    checked step p = maybe (Left "Non-finite RK4 stage or result") Right (rk4Step field step p)
 
 -- Integrate one direction (dir = 1.0 forward, -1.0 backward) with explicit stop reasons.
 integrateRK4Dir

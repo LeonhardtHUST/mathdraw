@@ -127,3 +127,12 @@ fieldStencil = do
 - `defaultMaterial` 的 `matCreaseAngleDeg` 为 32°。为避免把光滑曲面的采样边画成折痕，样例将 `splitCreaseAngleDeg` 和 `matCreaseAngleDeg` 都设为 180°。`withBackColor (Just col)` 设置背面基色，光照仍会影响最终颜色。
 - 检查峰谷附近的小色带是否遮住自身轮廓。样例使用 `withTuning (Just (defaultTuning { tunSilSmoothNormBias = 0.012, tunSilSmoothViewBias = 0.004 }))`。应按场景尺度调节偏置，并检查相邻曲面有无意外露出的线段。
 - 半径为 $R$ 的球体位于竖直棱上，球心高度为 $z_c$。正交投影下，视线俯角为 $0 \leq \theta < \pi/2$ 时，棱与球体下轮廓的投影交点对应高度为 $z_c - R\sec\theta$。样例使用透视投影，按每个球心的俯角代入此式估算，再多留 0.008 个世界单位的间距。
+
+### 科研图中的数值分辨率
+
+在 [0,1] 上默认均分 240 段，`cos(480*pi*x)` 的 241 个节点全是波峰。
+Lab 的 `withSampleIntervals` 同时调整曲线、填色和自动纵轴取值的采样密度；
+`probeCurveSampling` 独立检查每段中点与弦线的偏差。即使中点全部吻合，也不能
+证明不存在更细的振荡。固定步长 `integrateStreamline` 不承诺物理轨迹的精度；
+可用 `probeRK4Step` 比较一步与两个半步，再在相同时间范围内和适合该动力系统
+的求解器独立核对，而非凭外形或局部步差判断收敛。

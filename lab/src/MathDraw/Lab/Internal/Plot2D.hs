@@ -4,6 +4,7 @@ module MathDraw.Lab.Internal.Plot2D
   , PlotRect (..)
   , SampleConfig (..)
   , defaultSampleConfig
+  , samplingConfig, SamplingIssue (..), probeCurveSampling
   , splitDomainByBreaks
   , sampleFunctionSegments
   , inferYRange
@@ -45,6 +46,42 @@ defaultSampleConfig = SampleConfig
   , scJumpLimitFrac = 0.45
   , scBreakMargin   = 1.0e-4
   }
+
+-- Limit the opt-in probe and base sampling controls, not historical defaults.
+samplingConfig :: Int -> Either String SampleConfig
+samplingConfig n
+  | n < 16 || n > 65536 = Left "Sample interval count must be in [16,65536]"
+  | otherwise = Right (defaultSampleConfig {scBaseSamples = n})
+
+data SamplingIssue = NonFiniteInterval (Double,Double)
+                   | UnresolvedInterval (Double,Double)
+                   | MidpointDeviation (Double,Double) Double
+  deriving (Show, Eq)
+
+-- A bounded, independent midpoint comparison against the endpoint chord.
+-- An empty list means no observed discrepancy, not completeness. No jumps
+-- are bridged automatically: test each known continuous domain separately.
+probeCurveSampling :: Int -> Double -> (Double -> Double) -> (Double,Double)
+                   -> Either String [SamplingIssue]
+probeCurveSampling n tol f (lo,hi) = do
+  _ <- samplingConfig n
+  if not (all finite [lo,hi,hi-lo,tol]) || hi <= lo || tol < 0
+    then Left "Expected increasing finite bounds, finite span and non-negative finite absolute tolerance"
+    else pure (concat (zipWith inspect grid (drop 1 grid)))
+  where
+    at i | i == n = hi
+         | otherwise = lo + (hi-lo)*(fromIntegral i / fromIntegral n)
+    grid = [(x,f x) | i <- [0..n], let x = at i]
+    inspect (a,ya) (b,yb)
+      | not (a < mid && mid < b) = [UnresolvedInterval bounds]
+      | not (all finite [ya,yb,ym]) = [NonFiniteInterval bounds]
+      | not (finite delta) = [UnresolvedInterval bounds]
+      | delta > tol = [MidpointDeviation bounds delta]
+      | otherwise = []
+      where bounds = (a,b)
+            mid = a+(b-a)/2
+            ym = f mid
+            delta = abs (ym-(ya/2+yb/2))
 
 -- Leave space only at actual breaks, always retaining part of each interval.
 splitDomainByBreaks :: (Double,Double) -> [Double] -> Double -> [(Double,Double)]

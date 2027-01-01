@@ -66,6 +66,8 @@ data Color     = Color Double Double Double Double  -- sRGB RGBA in [0, 1]
 
 以下类型和函数由 `MathDraw.Core.Dual` 导出，也可通过 `MathDraw.Plain` 导入。`Dual` 依次保存实部和一阶导数。`constD` 将普通数值提升为导数为零的常量。`evalSurfaceWithNormal` 返回曲面点与两个偏导向量的叉积。需要单位法向时须归一化。`Eq` 与 `Ord` 只比较实部。叉积为零时无法得到单位法向量。
 
+兼容约定：为便于绘图，`Dual` 对 `sqrt 0`、`asin 1`、`acos (-1)` 等受保护端点会把导数替换成零。这不代表经典导数存在，也不能据此推断单侧极限法向。需要区分无定义与零导数时，使用 Lab 的 `checkedDerivative` / `surfacePointNormalChecked`；参见 [Lab 参考手册](../../../lab/API_REFERENCE.md)。
+
 ```haskell
 data Dual = Dual !Double !Double
 

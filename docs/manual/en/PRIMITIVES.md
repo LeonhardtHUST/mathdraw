@@ -66,6 +66,8 @@ data Color     = Color Double Double Double Double  -- sRGB RGBA in [0, 1]
 
 `MathDraw.Core.Dual` exports these types and functions. `MathDraw.Plain` re-exports them. `Dual` stores the value and first derivative in that order. `constD` lifts a constant with zero derivative. `evalSurfaceWithNormal` returns the point and the cross product of the two partial derivatives. Normalize that vector when a unit normal is required. `Eq` and `Ord` compare only the value. A zero cross product gives no unit normal.
 
+Compatibility note: for display, the `Dual` implementation substitutes zero derivatives at guarded singular endpoints such as `sqrt 0`, `asin 1` and `acos (-1)`. This is not a classical derivative or a one-sided normal. The opt-in Lab `checkedDerivative` / `surfacePointNormalChecked` reject these active endpoints instead. See the [Lab reference](../../../lab/API_REFERENCE.md).
+
 ```haskell
 data Dual = Dual !Double !Double
 

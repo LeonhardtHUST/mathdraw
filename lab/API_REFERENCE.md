@@ -74,6 +74,21 @@ Start from `emptyChrome` and compose with `<>`:
 
 `CurveSpec` describes a single curve. Automatic y-ranges are estimated from finite samples, leaving clearance around declared discontinuities. Because discrete sampling alone cannot decide continuity, declare known singularities via `withDiscontinuities`. `render2d` fails when no valid curves or ranges exist.
 
+The default is a drawing grid, not an anti-aliasing guarantee. Use
+`withSampleIntervals n plotSpec :: Either String Plot2D` to select 16–65,536
+base intervals (default 240). The unbroken domain gets that count; across
+declared breaks the count is apportioned by width, with at least 8 per piece.
+All layouts, fills and automatic y bounds use the selection. For a known
+smallest period, choose several samples per period and compare a finer,
+differently spaced grid. For a separate midpoint check on one continuous
+domain, `probeCurveSampling n absTol f (a,b)` compares the function to the
+endpoint chord once per interval, using at most `2*n+1` evaluations. The
+tolerance is in y units. It returns a list of `SamplingIssue`: nonfinite
+values, unresolved intervals, or deviations exceeding the tolerance. No issues
+means only that the probes agreed. For example, on [0,1] with n=240,
+`cos(480*pi*x)` disagrees at the midpoints, but `cos(960*pi*x)` can agree at
+all tested points despite oscillating. Split known discontinuities yourself.
+
 Standard pipeline: `plot f (a, b) |> addCurveAuto ... |> withPlotTheme themeTextbook |> render2d`.
 
 | Category | Exports | Description |
@@ -191,9 +206,19 @@ Lightweight 2D label placement for `Calculus` and `VectorFields`:
 
 | Category | Exports | Description |
 | :--- | :--- | :--- |
-| Numerics | `defaultIntegrateSpec`, `integrateRK4Dir`, `integrateStreamline`, `sampleVectorGrid`, `marchingSquares`, `finiteDiffGrad`, `colorRamp` | Bidirectional RK4 streamlines, grid sampling, Marching Squares contours, and finite-difference gradients. |
+| Numerics | `probeRK4Step`, `defaultIntegrateSpec`, `integrateRK4Dir`, `integrateStreamline`, `sampleVectorGrid`, `marchingSquares`, `finiteDiffGrad`, `colorRamp` | Bidirectional RK4 streamlines, grid sampling, Marching Squares contours, and finite-difference gradients. |
 | Plot builder | `fieldPlot2d`, `withFieldArrows`, `withStreamlines`, `withContours`, `withColorbar`, `withFieldTitle`, `withFieldLabels`, `withFieldViewport`, `withFieldPoints` | Pipeline configuration for vector arrows, streamlines, contours, colorbars, and singularity markers. |
 | Rendering | `renderField2d :: FieldPlot2D -> Figure` | Render the 2D field `Figure`. |
+
+`integrateStreamline` uses fixed-step classical RK4 for a drawing, not a
+validated trajectory. With one forward step of 0.04 from x=1 for x′=−100x
+it returns 5 rather than exp(−4). `probeRK4Step h field seed` compares one
+step to two half-steps and returns the refined position and their infinity-norm
+difference in coordinate units (or an error for unusable/nonfinite data).
+This checks **one** step: it is not an adaptive controller, error bound or
+stability proof. Compare runs over the same time horizon, use compatible
+units or scale the axes, and import a suitable solver's trajectory for
+quantitative work.
 
 ## 10. `MathDraw.Lab.Geometry` — 3D Modeling, Booleans & Section Rendering
 
@@ -210,7 +235,10 @@ Lightweight 2D label placement for `Calculus` and `VectorFields`:
 
 ## 11. `MathDraw.Lab.Surfaces` — Parametric Surfaces & 3D Scalar Fields
 
-- **Parametric surfaces & differential geometry**: `paramSurfaceDual` (exact normals via dual-number AD), `surfacePointNormal`, `tangentPlanePatch`.
+- **Display surfaces**: `paramSurfaceDual`, `surfacePointNormal`, `tangentPlanePatch`. The first two use compatibility Dual arithmetic: guarded endpoints and rendering fallbacks do not establish regularity.
+- **Checked derivatives and unit normals**: `checkedDerivative sqrt 4 == Right (2,0.25)`; `surfacePointNormalChecked (\u v -> (u,v,sqrt u)) 0 0` rejects the endpoint rather than inventing a normal. Supply a closure over the abstract `CheckedDual` (numeric literals and `checkedConstant` for Double constants). A formula polymorphic in `Floating a` works in either mode. An already evaluated Core Dual cannot recover lost domain information.
+- `DifferentialError` distinguishes unsupported real differentiation at an active argument, nonfinite arithmetic, and a bad Jacobian (`FrameError`). Open-domain checks reject active endpoints even for a zero incoming slope: `sqrt (u*u)` at zero is not certified. Constant valid endpoints remain usable. Value-only comparisons are not offered for the checked type; it does not certify user-defined branches, one-sided limits, or all differentiable reformulations.
+- For a regular parametrization, the normal is oriented as ∂u×∂v. Each tangent is independently scaled before the cross product. Zero vectors or parallel partials give no frame; finite directions with sine of the angle at or below 64 binary64 epsilons are rejected as unresolved unless exact rank loss is detected. This is a local floating-point check, not a conditioning guarantee for distant samples.
 - `implicitCutter` builds an implicit cutter; `smin` computes polynomial smooth-minimum.
 - `Field3D` pairs `C.Field3Spec` with X-fastest, Y-next, Z-slowest little-endian `f64` samples (`field3FromBytes`, `sampleField3D` return `Either String Field3D`; `>= 2` samples/axis, finite positive spans, max 128 MiB, finite values; `blendField3D` requires matching grid specs; pass `field3Spec` and `field3Bytes` to Core).
 - `fitOrthoCamera margin viewport camera scenes` shifts eye/target in the camera plane and adjusts ortho half-height from projected ink bounds (`margin` in `pt`; retreats if geometry is behind the camera; fails with `LAB_CAMERA` if margin cannot be satisfied).
@@ -274,7 +302,7 @@ Deterministic, analytically differentiable manifold primitives built on pure PRN
 | Path homotopy | `HomotopySpec`, `defaultHomotopySpec`, `evalHomotopy`, `homotopyFamily` (fixed or free-endpoint families $H(t, s)$ with witness annotations). |
 | Tubular neighborhoods | `TubularSpec`, `TubularCheck`, `checkTubular`, `tubularNeighborhood` (`Dual` normals & $\kappa_{\max}$, checking local $\epsilon < 1/\kappa_{\max}$ and discrete global non-self-intersection) and `tubularDomainStrip`. |
 | Fiber bundles | `FiberShape`, `FiberBundleSpec`, `fiberBundleDiagram` (arc-length fiber placement with Catmull-Rom sections and optional local symmetry arrows). |
-| 3D tangent spaces | `TangentSpaceSpec`, `evalTangentFrame`, `tangentSpaceScene` (`paramSurfaceDual` smooth surface, translucent $T_x M$, curve $\gamma(t)$, and strictly orthogonal tangent vector $v$). |
+| 3D tangent spaces | `TangentSpaceSpec`, `evalTangentFrame`, `tangentSpaceScene` (`paramSurfaceDual` smooth surface, translucent $T_x M$, curve $\gamma(t)$, and tangent vector $v$ from the curve anchored at the requested UV point at t=0). |
 
 ### Smooth Blob (`smoothBlob`) Construction
 
