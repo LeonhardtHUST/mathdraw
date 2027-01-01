@@ -8,6 +8,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +40,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends binutils python3-msgpack
           rustup toolchain install 1.92.0 --profile minimal
           rustup override set 1.92.0
-          cargo build --workspace --all-targets --locked
+          cargo check --workspace --all-targets --release --locked
           /usr/bin/python3 -B scripts/package_release.py
           /usr/bin/python3 -B scripts/tests/test_release.py --profile core
       - uses: actions/upload-artifact@v4
