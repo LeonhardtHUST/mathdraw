@@ -5,14 +5,14 @@ digraph workflow {
         fontname="sans-serif", fontsize=14, fontcolor="#182a38", margin="0.17,0.1"];
   edge [color="#536978", arrowsize=0.72];
   author [label="Trusted Haskell drawing"];
-  source [label="Measured or computed coordinates"];
+  source [label="Sampled traces or planar fields"];
   interface [label="Picture or Lab for figures\nPlain or Core for direct drawing"];
-  input [label="CSV client: pack coordinates\nMCP: reference staged binary rows"];
+  input [label="CSV or application: pack numeric rows\nMCP: reference staged rows by name"];
   daemon [label="Core RPC v14 over a Unix socket\nmathdraw-daemon"];
-  worker [label="mathdraw figure-stream\nbounded stdin/stdout chunks"];
+  worker [label="mathdraw figure-stream\nbinary chunks in; one finished page out"];
   page [label="2D page\nPDF or SVG", fillcolor="#e8f3ef"];
   model [label="3D scene\nGLB", fillcolor="#e8f3ef"];
-  inspect [label="Check file identity and structure\nreview units, sampling and labels"];
+  inspect [label="Check file identity and structure\nreview units, mesh coverage and sampling"];
   author -> interface -> daemon;
   source -> input -> worker;
   daemon -> model;

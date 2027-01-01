@@ -17,14 +17,15 @@ non-integer sizes and unsupported versions fail closed. No request ID is needed:
 wait for each reply before sending another command. Only a chunk has a raw
 request body, and only a successful finish has a raw response body. Body length
 is exact, and there is **no separator after its last byte**. Do not read binary
-data with a line reader; retain the same buffered reader throughout. The size
-cap, request/reply discipline and OS pipes provide transport backpressure;
+data with a line reader; retain the same buffered reader throughout. There is
+no partial or progressive image response. The size cap, request/reply
+discipline and OS pipes provide transport backpressure;
 this is not a multiplexed asynchronous job queue. Clients should also bound
 worker lifetime, timeouts, outstanding output and number of concurrent workers.
 
 | Request | Response (in addition to `ok:true`) |
 | --- | --- |
-| `{"op":"capabilities"}` | `protocol:"mathdraw.figure-stream"`, `version:1`, arrays `kinds`, `formats`, `encoding:"f64le"`, `limits` |
+| `{"op":"capabilities"}` | `protocol:"mathdraw.figure-stream"`, `version:1`, arrays `kinds`, `formats`, `encoding:"f64le"`, `limits`; optional `vertexScalar` and `densePolyline` extensions |
 | `{"op":"begin","figure":{…}}` when idle | `rowBytes, expectedBytes, nextSeq:0` |
 | `{"op":"chunk","seq":0,"bytes":M}` + LF + M raw bytes | `nextSeq,receivedBytes` after consuming, hashing and validating all complete rows in this chunk |
 | `{"op":"finish"}` after all bytes | `mediaType,bytes,sha256,rows,inputSha256,figure` + LF + exactly `bytes` artifact bytes; worker is now idle |
@@ -53,21 +54,24 @@ SHA-256 of their **concatenated binary rows** (not their JSON or CSV encoding).
 All rows are packed IEEE-754 binary64 little-endian, without padding.
 `format` is `svg` or `pdf`; media types are `image/svg+xml` and
 `application/pdf`. All figure keys above are required (also for other kinds).
-Only triangle cells require and accept two additional keys: `valueRange`
-and `valueUnit`. Null is not a substitute for a missing key.
+Both triangle kinds require `valueRange` and `valueUnit`; lines and segments
+do not accept a value scale. Only `polyline2d` accepts the optional
+[`profile`](#optional-dense-explicit-polyline-profile). Omit unused keys.
 
 | kind | one row | semantics |
 | --- | --- | --- |
 | `polyline2d` | x,y (16 bytes) | Join consecutive samples in submitted order, across chunk boundaries. Minimum two rows. No sort, resampling, frequency assumption, interpolation of missing data, or arbitrary input domain generation. |
 | `segments2d` | x0,y0,x1,y1 (32 bytes) | Each row is a separate segment. No join between adjacent rows. Use this for intentional gaps, never NaN delimiters. |
 | `triangles2d-scalar` | x0,y0,x1,y1,x2,y2,value (56 bytes) | Each nondegenerate projected triangle has a **cell-associated constant scalar**, not three nodal values. Rows paint in input order, later over earlier. No triangulation, smoothing or inferred physical values in holes. |
+| `triangles2d-vertex-scalar` | x0,y0,v0,x1,y1,v1,x2,y2,v2 (72 bytes) | A scalar at each vertex. Linear interpolation within each supplied triangle, displayed in 16 discrete bands. See [nodal limits and boundary rules](#optional-point-associated-scalar-triangles). |
 
-Only one kind per figure, one curve per polyline, one scalar per face. Waves
-must carry real sampled x positions (time/frequency and unit); preserve each
-series and break explicitly or use separate figures. This surface cannot turn
-node values into face means, discard components, or replace a solver's
-3D/interactive time view. Use the interactive native surface or other genuinely
-supported path if an input does not fit. No flat-colored face reinterpretation.
+Use one kind per figure. For a waveform, supply the actual sample positions
+and units. Separate series or gaps must not be silently connected.
+For a planar scalar field, preserve the original association: do not replace
+three node values by one face mean. Neither triangle kind extrapolates
+across holes.
+Solving the field, choosing a physical plane and presenting an interactive
+3D or time-dependent view are outside this interface.
 
 The intervals `xRange, yRange, valueRange` are closed two-number arrays with
 finite, strictly increasing endpoints and finite difference. Every value must
@@ -82,9 +86,11 @@ and/or offset needed to read the ticks. These change only the printed scale,
 never the binary64 input coordinates. No unbounded tick iteration occurs.
 
 Page size is in PostScript points (72/in), width 144–4096, height 96–4096.
-The fixed plot uses 48 pt left, 16 pt right and 34 pt bottom inset; top is
-23 pt, or 42 pt for cells. Axis captions, numeric ticks and the cell key use
-separate bands. Cell colors interpolate the encoded sRGB channels from
+The page reserves 48 pt on the left, 16 on the right and 34 at the bottom.
+The top margin is 23 pt for lines, 42 for constant cells and 60 for nodal
+fields. Nodal plots may add margins to preserve equal aspect. Axis captions,
+numeric ticks and the scalar key occupy separate bands. Cell colors
+interpolate the encoded sRGB channels from
 (0.10,0.20,0.40) to (0.85,0.92,0.68). All three channels and thus luminance
 increase from low to high; the key reads left to right. No perceptual
 uniformity or calibrated physical intensity is implied.
@@ -95,7 +101,7 @@ decimated.
 
 ## Bounds, provenance and failure handling
 
-The exact capability limits keys are `maxControlBytes:8192`, `maxChunkBytes:262144`,
+The default limits in the `limits` object are `maxControlBytes:8192`, `maxChunkBytes:262144`,
 `maxInputBytes:4194304`, `maxRows:100000`, `maxOutputBytes:16777216`,
 `maxInFlight:1`. Segment/cell figures need at least one row. Chunks must be
 nonempty, a whole number of rows, contiguous (seq starts at 0, increment by 1),
@@ -114,7 +120,7 @@ Pin independent solver/job/revision/projection hashes upstream and retain them
 alongside the receipt; the worker cannot attest to a file it never read.
 A CSV wrapper hashes the converted binary64 rows, not the original CSV bytes.
 
-Representative codes: `CONTROL_FRAME,CONTROL_SCHEMA,VERSION,SIZE,RANGE,UNIT,
+Representative codes: `CONTROL_FRAME,CONTROL_SCHEMA,VERSION,SIZE,RANGE,UNIT,PROFILE,NODE_CONFLICT,
 VALUE_SCALE,DIGEST,BUDGET,BUSY,NO_TASK,SEQUENCE,CHUNK_SIZE,TRUNCATED_CHUNK,
 NONFINITE,OUT_OF_RANGE,DEGENERATE,INCOMPLETE,HASH_MISMATCH,TRUNCATED_TASK,
 OUTPUT_BUDGET,LABEL,EXPORT,IO`. Use the code for decisions, not the English
@@ -147,6 +153,10 @@ coordinates. Each band has the monotone palette color evaluated at its interval
 midpoint; the top legend shows 16 equal-width swatches, the declared color scale and its unit (not the observed extrema),
 and the boundary convention. A constant plateau exactly on a band boundary is
 assigned to the upper band (except b, which belongs to the last band).
+
+The [eight-triangle CSV example](../../examples/figure-stream/window-field.csv)
+and its [rendered page](../assets/figure-stream-window.svg) show both the
+bands and an unmeshed hole. Run the example in the [quickstart](../manual/en/QUICKSTART.md#plot-a-field-with-a-hole).
 
 Compute each crossing directly on the original triangle edge in canonical
 scalar order. This gives bit-identical crossings for an exactly shared edge,

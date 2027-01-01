@@ -18,13 +18,29 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
 
 在仓库根目录运行。如果 PATH 上的 `mathdraw` 已支持 figure-stream v1，可跳过编译，删去 `--mathdraw ./target/release/mathdraw`。把 `decay.svg` 改成 `decay.pdf` 即可导出 PDF。[示例数据](../../../examples/figure-stream/decay.csv)是按公式生成的，并非实测。1 秒处的振幅约为 0.368。[生成的图](../../assets/figure-stream-decay.svg)用六条线段连接七个采样点；放大图片不会增加采样点。
 
-[Python 示例](../../../examples/figure-stream/render.py)成功写入文件后，会打印一份 JSON 回执。`inputSha256` 标识按协议编码后的浮点数据，**不是**原 CSV 的摘要；`sha256` 才是输出文件的摘要。若需追溯实验过程，请另存原始 CSV 和实验记录。支持的图元类型、数据范围和行数上限见[协议说明](../../dev/FIGURE_STREAM.md)。需要多图排版或三维建模，再读下面的 Haskell 示例。
+[Python 示例](../../../examples/figure-stream/render.py)成功写入文件后，会打印一份 JSON 回执。`inputSha256` 标识按协议编码后的浮点数据，**不是**原 CSV 的摘要；`sha256` 才是输出文件的摘要。若需追溯实验过程，请另存原始 CSV 和实验记录。支持的图元类型、数据范围和行数上限见[协议说明](../../dev/FIGURE_STREAM.md)。如果一条曲线超过 100,000 个采样点，在同一命令中加上 `--profile dense-polyline-v1`。此选项仅用于单条折线，将默认的 100,000 行、4 MiB 上限提高到 500,000 行、8 MiB（按二进制输入计算）。不做抽点；超过限额就报错，不会给出一条悄悄截短的曲线。
 
 也可以通过[本地 MCP 服务](../../../scripts/mathdraw_mcp/README.md)作图。操作者将二进制数据放进私有工作目录；代理用 `mathdraw_capabilities` 查询支持的图元，向 `mathdraw_render` 提交图的参数和数据标识 `dataRef`，再用 `mathdraw_artifact_verify` 核对输出文件。接口在 POSIX 系统上通过标准输入、输出通信。代理不用传原始数组，也不能指定读写路径。
 
+### 画一张带孔的平面标量场图
+
+[场数据 CSV](../../../examples/figure-stream/window-field.csv) 描述一个 6 × 4 mm 的矩形，中心挖去 2 × 2 mm 的正方形。剩余区域由八个三角形覆盖。**一行是一个三角形**，按 `x0,y0,v0,x1,y1,v1,x2,y2,v2` 排列，每个顶点保留自己的标量。示例电压并非实测：坐标以毫米计，电压的伏特数取 `x + y/2`。
+
+```sh
+python3 examples/figure-stream/render.py examples/figure-stream/window-field.csv field.svg \
+  --mathdraw ./target/release/mathdraw --kind triangles2d-vertex-scalar \
+  --x-range 0 6 --x-unit mm --y-range 0 4 --y-unit mm --value-range 0 8 --value-unit V
+```
+
+![斜向电压色带沿矩形分布，中央 x 为 2 至 4 mm、y 为 1 至 3 mm 的方孔未着色。](../../assets/figure-stream-window.svg)
+
+图顶色标从 0 到 8 V，均分 16 段，每段宽 0.5 V。电压在每个三角形内按顶点值做线性插值；同一色带表示一个区间，不代表其中各点等电位。调整色标范围只会改变分段，不会改动输入电压。中央方孔内能看到坐标网格，但那里没有三角形，也就没有场值。若求解器给的是每个三角形一个常量，应改用 `--kind triangles2d-scalar`，按[七列格式](../../dev/FIGURE_STREAM.md#figure-descriptor-and-row-layout)填写，不必凑出三个顶点值。
+
+`figure-stream` 分块读取二进制数据，收齐并校验后才返回完整的 PDF 或 SVG，不随数据到达逐帧刷新。以 lceda-connect 为例，制图可交给独立的本地 MathDraw 进程，三维表面视图、求解记录和交互式探针仍留在原应用。
+
 ## 1. 编译与运行环境（假设已安装 `mathdraw` 命令行工具）
 
-MathDraw 采用「**后台几何守护进程 + Haskell 绘图客户端**」架构：守护进程负责几何计算、消隐与矢量导出，Haskell 程序负责描述场景并向守护进程发送指令。
+以下 Haskell 示例需要**后台几何守护进程和绘图客户端**：守护进程负责几何计算、消隐与矢量导出，Haskell 程序负责描述场景并向守护进程发送指令。
 
 本手册使用 **Core RPC v14**。只导入 `MathDraw.Plain` 即可使用下文的画笔助手和 Core 记录。
 
