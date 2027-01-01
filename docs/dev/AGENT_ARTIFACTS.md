@@ -37,3 +37,11 @@ Run `python3 -B lab/scripts/check_artifact_inspection.py` from the repository ro
 to verify success, stale source/figure, invalid SVG with matching digest and
 mid-inspection file modification. The actual rendering path is independently
 tested by the Lab and native rendering suites.
+
+A successful trusted Lab publication can emit its own receipt with
+`mathdraw-lab Figure.hs --both --receipt`. Use the emitted artifact
+SHA-256 as the inspector's expected identity. That receipt binds the
+tracked entry file (or watched Haskell dependencies) to the publication
+attempt, but is not a hermetic source proof for fonts, imported bitmaps,
+external data or all transitively consumed files. Failed/stale renders
+emit no success receipt.

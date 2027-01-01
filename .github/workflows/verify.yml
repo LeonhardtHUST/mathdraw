@@ -94,4 +94,5 @@ jobs:
           tar xf target/dist/mathdraw-*-linux-x86_64.tar.gz -C /tmp/mathdraw-candidate --strip-components=1
           cp /tmp/mathdraw-candidate/bin/* target/release/
           python3 -B scripts/verify_all.py --only haskell --skip-daemon-build --use-cabal
+          (cd lab && cabal test --offline --project-file=cabal.project lab-numerics-test --test-show-details=direct)
           python3 -B lab/scripts/check_lab.py --all

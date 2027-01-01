@@ -978,3 +978,5 @@ data Scene3D   = Scene3D
 - 帧数、`MdvaSpec` 中的帧率分子和分母均须为正，约分后分母不超过 10,000。`CoordI32PlanarDelta` 要求 `mdvaCoordScale` 为有限正数，表示每 bp 的刻度数。`CoordF32Planar` 使用浮点坐标。`mdvaGopSize` 为 0 或 1 时逐帧压缩，大于 1 时对多帧分组。`mdvaPredictivePaths` 启用路径预测编码。
 - `PolicyVectorOnly` 拒绝可见的光栅资源。`PolicyPreserveAssets` 保留已有图像并在 `AnimReport` 中列出。
 - **`MeshNodeId` 生命周期**：`preparedMeshNodes` 返回的不透明节点 ID 仅对生成它的 `PreparedScene` 有效；传入其他或已释放的 `PreparedScene` 将报错。
+
+对于场等值面，`EMPTY_ISOSURFACE` 表示采样提取未产生候选面片，不代表数学上已证明为空；`DEGENERATE_ISOSURFACE` 表示候选面片均未通过局部相对尺度的面积判据。二维歧义单元采用渐近判别式，以相对于等值级的对角乘积判定连通性；精确鞍点平局保留仅在一点接触的两个区域。
