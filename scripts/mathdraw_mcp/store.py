@@ -5,7 +5,7 @@ import secrets
 import stat
 from contextlib import contextmanager
 
-from contract import ART, HEX, SESSION_BYTES, SESSION_FILES, encode, keys, matches, require
+from contract import ART, HEX, SESSION_BYTES, SESSION_FILES, NODAL, NODAL_DISPLAY, encode, keys, matches, require
 
 DIR = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
 READ = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -84,6 +84,8 @@ class Store:
                    "bytes": len(data), "mediaType": {"svg":"image/svg+xml", "pdf":"application/pdf"}[ext],
                    "inputSha256": figure["sha256"], "figure": figure, "mathCorrectnessVerified": False,
                    "visualQualityVerified": False}
+        if figure["kind"] == NODAL:
+            receipt["vertexScalarDisplay"] = NODAL_DISPLAY
         # Stage under an unguessable name, then link without replacement. Publish the receipt last.
         self._publish_file(artifact, data)
         try:

@@ -7,10 +7,24 @@ MCP = "2025-11-25"
 CONTROL, CHUNK, INPUT, ROWS, OUTPUT = 8192, 262144, 4194304, 100000, 16777216
 LINE = 32768
 SESSION_FILES, SESSION_BYTES = 64, 128 * 1024 * 1024
-KINDS = {"polyline2d": 16, "segments2d": 32, "triangles2d-scalar": 56}
+NODAL = "triangles2d-vertex-scalar"
+CELL = "triangles2d-scalar"
+DENSE_PROFILE = "dense-polyline-v1"
+DENSE_ROWS, DENSE_INPUT = 500000, 8388608
+NODAL_ROWS, NODAL_BANDS, NODAL_POLYGONS = 16384, 16, 131072
+NODAL_MIN_SIZE = (240, 144)
+KINDS = {"polyline2d": 16, "segments2d": 32, CELL: 56, NODAL: 72}
+TRIANGLES = [CELL, NODAL]
+NODAL_DISPLAY = {"association": "vertex", "interpolation": "piecewise-linear scalar within each triangle",
+                 "display": "16 explicit scalar bands, not continuous color interpolation",
+                 "equalAspectWhenAxisUnitLabelsMatch": True}
 MEDIA = {"svg": "image/svg+xml", "pdf": "application/pdf"}
 CAPS = {"ok": True, "protocol": "mathdraw.figure-stream", "version": 1, "encoding": "f64le",
-        "kinds": list(KINDS), "formats": list(MEDIA), "limits": {
+        "kinds": list(KINDS), "formats": list(MEDIA),
+        "densePolyline": {"profile": DENSE_PROFILE, "maxRows": DENSE_ROWS, "maxInputBytes": DENSE_INPUT},
+        "vertexScalar": {"bands": NODAL_BANDS, "maxRows": NODAL_ROWS, "maxPolygons": NODAL_POLYGONS,
+                         "minSizePt": list(NODAL_MIN_SIZE), "equalAspectForSameUnits": True},
+        "limits": {
             "maxControlBytes": CONTROL, "maxChunkBytes": CHUNK, "maxInputBytes": INPUT,
             "maxRows": ROWS, "maxOutputBytes": OUTPUT, "maxInFlight": 1}}
 
@@ -69,15 +83,20 @@ def obj(properties, required=None):
             "additionalProperties": False}
 
 BASE = {"version": {"const": 1}, "kind": {"enum": list(KINDS)}, "format": {"enum": list(MEDIA)},
-        "rows": {"type": "integer", "minimum": 1, "maximum": ROWS}, "sha256": SHA,
+        "rows": {"type": "integer", "minimum": 1, "maximum": DENSE_ROWS}, "sha256": SHA,
         "sizePt": TUPLE, "xRange": TUPLE, "yRange": TUPLE, "xUnit": UNIT, "yUnit": UNIT}
 SCALAR = {"valueRange": TUPLE, "valueUnit": UNIT}
-FIGURE = obj({**BASE, **SCALAR}, BASE)
-FIGURE.update({"if": {"properties": {"kind": {"const": "triangles2d-scalar"}}},
-               "then": {"required": list(SCALAR)}, "else": {"not": {"anyOf": [{"required": [k]} for k in SCALAR]}}})
+FIGURE = obj({**BASE, **SCALAR, "profile": {"const": DENSE_PROFILE}}, BASE)
+FIGURE["allOf"] = [
+    {"if": {"properties": {"kind": {"enum": TRIANGLES}}}, "then": {"required": list(SCALAR)},
+     "else": {"not": {"anyOf": [{"required": [k]} for k in SCALAR]}}},
+    {"if": {"required": ["profile"]}, "then": {"properties": {"kind": {"const": "polyline2d"}}},
+     "else": {"properties": {"rows": {"maximum": ROWS}}}},
+    {"if": {"properties": {"kind": {"const": NODAL}}}, "then": {"properties": {"rows": {"maximum": NODAL_ROWS}}}}
+]
 TOOLS = [
     {"name": "mathdraw_capabilities", "description": "Probe the installed worker. Return supported primitives, row layouts and limits.", "inputSchema": obj({})},
-    {"name": "mathdraw_render", "description": "Render a SHA-pinned f64le dataset from inputs/<dataRef>.f64le. No inline points. Supply figure-stream v1 ranges and literal units. Triangle scalar is per cell only.", "inputSchema": obj({"dataRef": {"type": "string", "pattern": "^" + REF + "$"}, "figure": FIGURE})},
+    {"name": "mathdraw_render", "description": "Render a SHA-pinned f64le dataset from inputs/<dataRef>.f64le. No inline points. Supply figure-stream v1 ranges and literal units. Choose cell-constant or vertex-scalar bands; use explicit dense-polyline-v1 for >100k polyline rows.", "inputSchema": obj({"dataRef": {"type": "string", "pattern": "^" + REF + "$"}, "figure": FIGURE})},
     {"name": "mathdraw_artifact_verify", "description": "Recheck this session's saved receipt and artifact bytes against the caller's expected SHA-256. Not structural or mathematical verification.", "inputSchema": obj({"artifactRef": {"type": "string", "pattern": "^" + ART + "$"}, "sha256": SHA})}]
 
 def pair(values):
@@ -87,18 +106,27 @@ def pair(values):
         require(math.isfinite(n) and float(n) == n)
     return values
 
+def row_limit(f, width):
+    if "profile" in f:
+        require(f["profile"] == DENSE_PROFILE and f["kind"] == "polyline2d")
+        return min(DENSE_ROWS, DENSE_INPUT // width)
+    maximum = NODAL_ROWS if f["kind"] == NODAL else ROWS
+    return min(maximum, INPUT // width)
+
 def validate(args):
     require(keys(args, ["dataRef", "figure"]) and matches(args["dataRef"], REF))
     f = args["figure"]
     require(isinstance(f, dict) and isinstance(f.get("kind"), str) and f["kind"] in KINDS)
-    triangle = f["kind"] == "triangles2d-scalar"
-    require(keys(f, set(BASE) | (set(SCALAR) if triangle else set())))
+    triangle = f["kind"] in TRIANGLES
+    optional = {"profile"} if "profile" in f else set()
+    require(keys(f, set(BASE) | (set(SCALAR) if triangle else set()) | optional))
     require(type(f["version"]) is int and f["version"] == 1 and isinstance(f["format"], str) and f["format"] in MEDIA)
     rows, width = f["rows"], KINDS[f["kind"]]
-    require(type(rows) is int and (2 if f["kind"] == "polyline2d" else 1) <= rows <= min(ROWS, INPUT // width))
+    require(type(rows) is int and (2 if f["kind"] == "polyline2d" else 1) <= rows <= row_limit(f, width))
     require(matches(f["sha256"], HEX))
     w, h = pair(f["sizePt"])
-    require(144 <= w <= 4096 and 96 <= h <= 4096)
+    min_w, min_h = NODAL_MIN_SIZE if f["kind"] == NODAL else (144, 96)
+    require(min_w <= w <= 4096 and min_h <= h <= 4096)
     for axis in (["x", "y", "value"] if triangle else ["x", "y"]):
         lo, hi = pair(f[axis + "Range"])
         require(lo < hi and math.isfinite(float(hi) - float(lo)))

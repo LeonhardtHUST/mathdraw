@@ -4,7 +4,7 @@ import os
 import signal
 from contextlib import asynccontextmanager, suppress
 
-from contract import CAPS, CHUNK, CONTROL, HEX, MEDIA, OUTPUT, Failure, encode, matches, parse, require, same
+from contract import CAPS, CHUNK, CONTROL, HEX, MEDIA, OUTPUT, NODAL, NODAL_DISPLAY, Failure, encode, matches, parse, require, same
 from store import digest
 
 def protocol(ok):
@@ -65,8 +65,10 @@ async def capabilities(executable):
         pass
     return {k:v for k,v in CAPS.items() if k != "ok"} | {
         "rowColumns": {"polyline2d": ["x","y"], "segments2d": ["x0","y0","x1","y1"],
-                       "triangles2d-scalar": ["x0","y0","x1","y1","x2","y2","cellValue"]},
-        "input": "owner-staged inputs/<dataRef>.f64le; ordered rows; no nodal conversion"}
+                       "triangles2d-scalar": ["x0","y0","x1","y1","x2","y2","cellValue"],
+                       NODAL: ["x0","y0","v0","x1","y1","v1","x2","y2","v2"]},
+        "vertexScalarDisplay": NODAL_DISPLAY,
+        "input": "owner-staged inputs/<dataRef>.f64le; original ordered rows; no averaging or resampling"}
 
 async def transport(proc, figure, width, data):
     ack = await command(proc, {"op": "begin", "figure": figure})
