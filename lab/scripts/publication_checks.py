@@ -46,30 +46,54 @@ def pdf_value(value, objects):
     return value
 
 
-def page_box(page, objects):
-    # MediaBox is inheritable; a nonempty page tree alone does not establish a page size.
+MISSING_BOX = object()
+
+
+def page_box(page, objects, key):
+    # Both MediaBox and CropBox are inheritable; prefer the nearest definition.
     seen = set()
     while isinstance(page, dict):
-        if "/MediaBox" in page:
-            return pdf_value(page["/MediaBox"], objects)
+        if key in page:
+            return pdf_value(page[key], objects)
         parent = page.get("/Parent")
+        if parent is None:
+            return MISSING_BOX
         if not isinstance(parent, str) or parent in seen:
-            break
+            raise ValueError("Invalid PDF page parent reference")
         seen.add(parent)
         page = pdf_value(parent, objects)
-    return None
+    raise ValueError("Invalid PDF page tree")
+
+
+def box_coordinates(box, objects, key, path):
+    if not isinstance(box, list) or len(box) != 4:
+        raise ValueError(f"Missing or invalid PDF {key}: {path}")
+    values = [pdf_value(value, objects) for value in box]
+    try:
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+            raise ValueError(f"Non-finite or invalid PDF {key}: {path}")
+        coords = [float(v) for v in values]
+    except OverflowError as error:
+        raise ValueError(f"Non-finite PDF {key}: {path}") from error
+    if not all(math.isfinite(size) and size > 0
+               for size in (coords[2] - coords[0], coords[3] - coords[1])):
+        raise ValueError(f"Empty, reversed or non-finite PDF {key}: {path}")
+    return coords
+
+
+def check_page_boxes(page, objects, path):
+    media = box_coordinates(page_box(page, objects, "/MediaBox"), objects, "MediaBox", path)
+    crop = page_box(page, objects, "/CropBox")
+    if crop is MISSING_BOX:
+        return  # The default visible box is MediaBox.
+    crop = box_coordinates(crop, objects, "CropBox", path)
+    if any(max(media[i], crop[i]) >= min(media[i + 2], crop[i + 2]) for i in (0, 1)):
+        raise ValueError(f"PDF CropBox leaves no visible page inside MediaBox: {path}")
 
 
 def check_pdf_page(page, objects, path):
     obj = pdf_value(page["object"], objects)
-    box = page_box(obj, objects)
-    if not isinstance(box, list) or len(box) != 4:
-        raise ValueError(f"Missing PDF MediaBox: {path}")
-    coords = [pdf_value(value, objects) for value in box]
-    if not all(type(v) in (int, float) and math.isfinite(v) for v in coords):
-        raise ValueError(f"Invalid PDF MediaBox: {path}")
-    if coords[2] <= coords[0] or coords[3] <= coords[1]:
-        raise ValueError(f"Empty or reversed PDF MediaBox: {path}")
+    check_page_boxes(obj, objects, path)
     # Even a blank page from our exporter has a page content stream.
     refs = page.get("contents")
     if not refs or any("stream" not in objects.get("obj:" + ref, {}) for ref in refs):

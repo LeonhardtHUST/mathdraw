@@ -18,22 +18,23 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 L1 1"/></svg>'
 COMMAND = ROOT / "lab/scripts/mathdraw-lab"
 
 
-def one_page_pdf_with_inherited_box():
+def one_page_pdf_with_inherited_box(parent_extra=b"", page_extra=b"", extra_objects=()):
     # The aspect and stream are ordinary; only the MediaBox location and indirection are varied.
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-            b"<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox 5 0 R >>",
-            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
-            b"<< /Length 4 >>\nstream\nq Q\nendstream", b"[0 0 50 30]"]
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox 5 0 R " + parent_extra + b" >>",
+            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R " + page_extra + b" >>",
+            b"<< /Length 4 >>\nstream\nq Q\nendstream", b"[0 0 50 30]", *extra_objects]
     body = bytearray(b"%PDF-1.4\n")
     offsets = []
     for n, obj in enumerate(objs, 1):
         offsets.append(len(body))
         body.extend(f"{n} 0 obj\n".encode() + obj + b"\nendobj\n")
     xref = len(body)
-    body.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    size = len(objs) + 1
+    body.extend(f"xref\n0 {size}\n0000000000 65535 f \n".encode())
     for offset in offsets:
         body.extend(f"{offset:010} 00000 n \n".encode())
-    body.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    body.extend(f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
     return bytes(body)
 
 
@@ -136,6 +137,47 @@ class Publication(unittest.TestCase):
         pdf = one_page_pdf_with_inherited_box()
         self.assertEqual(self.run_cli(pdf, SVG, both=False), (0, 1, ""))
         self.assertEqual(self.pdf.read_bytes(), pdf)
+
+    def test_crop_box_must_leave_a_visible_page(self):
+        new_svg = SVG.replace(b"1 1", b"5 5")
+        for box in [b"[5 0 5 10]", b"[51 0 61 20]", b"[50 0 60 20]", b"[0 0 20 0]",
+                    b"[15 5 5 10]", b"[5 0 20]", b"[5 /Bad 20 30]", b"6 0 R"]:
+            for inherited in (False, True):
+                with self.subTest(box=box, inherited=inherited):
+                    value = b"/CropBox " + box
+                    bad = one_page_pdf_with_inherited_box(
+                        parent_extra=value if inherited else b"",
+                        page_extra=b"" if inherited else value,
+                        extra_objects=(b"(not a crop rectangle)",))
+                    rc, calls, _ = self.run_cli(bad, new_svg, receipt=True)
+                    self.assertEqual((rc, calls), (1, 0))
+                    self.assertEqual(self.stdout, "")
+                    self.assertEqual((self.pdf.read_bytes(), self.svg.read_bytes()), (PDF, SVG))
+
+    def test_null_crop_box_does_not_hide_invalid_ancestor(self):
+        bad = one_page_pdf_with_inherited_box(parent_extra=b"/CropBox [51 0 61 20]", page_extra=b"/CropBox null")
+        self.assertEqual(self.run_cli(bad, SVG.replace(b"1 1", b"5 5"), receipt=True)[:2], (1, 0))
+        self.assertEqual(self.stdout, "")
+        self.assertEqual((self.pdf.read_bytes(), self.svg.read_bytes()), (PDF, SVG))
+
+    def test_inherited_indirect_crop_box_and_page_override(self):
+        fixtures = [
+            # The crop extends beyond MediaBox but their intersection is a positive 45 x 25 rectangle.
+            one_page_pdf_with_inherited_box(parent_extra=b"/CropBox 6 0 R", extra_objects=(b"[5 5 55 35]",)),
+            # A page's own CropBox overrides an inherited one.
+            one_page_pdf_with_inherited_box(parent_extra=b"/CropBox [60 0 80 20]", page_extra=b"/CropBox [5 5 45 20]"),
+            # PDF null is emitted by qpdf as an absent dictionary entry; use MediaBox.
+            one_page_pdf_with_inherited_box(page_extra=b"/CropBox null"),
+            # Both the box and a numeric member can be indirect objects.
+            one_page_pdf_with_inherited_box(parent_extra=b"/CropBox 6 0 R",
+                                            extra_objects=(b"[7 0 R 5 45 20]", b"5")),
+        ]
+        for pdf in fixtures:
+            with self.subTest(size=len(pdf)):
+                rc, calls, err = self.run_cli(pdf, SVG, both=False, receipt=True)
+                self.assertEqual((rc, calls, err), (0, 1, ""))
+                self.assertEqual(self.pdf.read_bytes(), pdf)
+                self.assertEqual(json.loads(self.stdout)["artifacts"][0]["sha256"], hashlib.sha256(pdf).hexdigest())
 
     def test_missing_pdf_parser_blocks_pdf_not_svg(self):
         with patch.dict("os.environ", PATH=""):
