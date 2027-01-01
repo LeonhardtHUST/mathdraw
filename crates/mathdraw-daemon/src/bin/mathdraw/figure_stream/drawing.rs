@@ -88,8 +88,10 @@ impl Drawing {
             return self.nodal.add(row, f);
         }
         let mut d = [0.0; 7];
-        for (slot, eight) in d.iter_mut().zip(row.chunks_exact(8)) {
-            *slot = f64::from_le_bytes(eight.try_into().expect("fixed-width scalar"));
+        let (scalars, remainder) = row.as_chunks::<8>();
+        debug_assert!(remainder.is_empty(), "validated row");
+        for (slot, eight) in d.iter_mut().zip(scalars) {
+            *slot = f64::from_le_bytes(*eight);
         }
         let a = point(d[0], d[1], f)?;
         if f.kind == Kind::Polyline2d {
