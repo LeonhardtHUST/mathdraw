@@ -181,3 +181,18 @@ generated positive-area polygons exceed 131,072, reject midstream with
 `BUDGET`. Do not omit any triangles to fit. The extra geometry is materialized
 by the native render path; these are admission/output limits, not a fixed RSS
 or a guaranteed publication time.
+
+## Optional dense explicit polyline profile
+
+A client that has more than 100,000 actual samples may discover
+`densePolyline:{profile:"dense-polyline-v1",maxRows:500000,maxInputBytes:8388608}`.
+It may then opt in by adding `"profile":"dense-polyline-v1"` to the figure
+descriptor. Only `polyline2d` permits this field. It is echoed by finish
+and must be verified like all other descriptor fields. The original default
+100,000-row/4 MiB limits remain unchanged if profile is absent. A dense
+polyline can contain at most 500,000 original binary64 x/y pairs (8,000,000
+bytes, still below the separate 8 MiB input ceiling). Chunks and output
+remain limited to 256 KiB and 16 MiB respectively; renderer memory grows
+with the number of points. This is an explicit bounded profile, not a
+license to increase arbitrary input limits. Unsupported or oversized data
+must be refused, never silently sampled, truncated, concatenated or reduced.

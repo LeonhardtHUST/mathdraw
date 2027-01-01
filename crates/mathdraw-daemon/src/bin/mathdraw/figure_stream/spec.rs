@@ -7,6 +7,8 @@ pub(super) const MAX_CONTROL: usize = 8192;
 pub(super) const MAX_CHUNK: usize = 256 * 1024;
 pub(super) const MAX_INPUT: usize = 4 * 1024 * 1024;
 pub(super) const MAX_ROWS: usize = 100_000;
+const MAX_DENSE_ROWS: usize = 500_000;
+const MAX_DENSE_INPUT: usize = 8 * 1024 * 1024;
 pub(super) const MAX_NODAL_ROWS: usize = 16_384;
 pub(super) const NODAL_BANDS: usize = 16;
 pub(super) const MAX_NODAL_POLYGONS: usize = 131_072;
@@ -29,6 +31,12 @@ pub(super) enum Kind {
     Segments2d,
     Triangles2dScalar,
     Triangles2dVertexScalar,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum Profile {
+    DensePolylineV1,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy)]
@@ -60,6 +68,8 @@ pub(super) struct Figure {
     pub y_unit: String,
     pub rows: usize,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
+    profile: Option<Profile>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
     pub value_range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
@@ -126,8 +136,13 @@ impl Figure {
         if self.kind == Kind::Triangles2dVertexScalar && self.rows > MAX_NODAL_ROWS {
             return err("BUDGET", "nodal triangle row ceiling exceeded");
         }
+        let (row_limit, byte_limit) = match (self.kind, self.profile) {
+            (Kind::Polyline2d, Some(Profile::DensePolylineV1)) => (MAX_DENSE_ROWS, MAX_DENSE_INPUT),
+            (_, None) => (MAX_ROWS, MAX_INPUT),
+            _ => return err("PROFILE", "dense-polyline-v1 is only supported by polyline2d"),
+        };
         let min = if self.kind == Kind::Polyline2d { 2 } else { 1 };
-        if !(min..=MAX_ROWS).contains(&self.rows) || self.rows > MAX_INPUT / self.row_bytes() {
+        if !(min..=row_limit).contains(&self.rows) || self.rows > byte_limit / self.row_bytes() {
             return err("BUDGET", "invalid row count or input byte budget exceeded");
         }
         Ok(())
@@ -137,6 +152,7 @@ impl Figure {
 pub(super) fn capabilities() -> Value {
     json!({"ok":true,"protocol":"mathdraw.figure-stream","version":1,"encoding":"f64le",
         "kinds":[Kind::Polyline2d,Kind::Segments2d,Kind::Triangles2dScalar,Kind::Triangles2dVertexScalar],"formats":[Format::Svg, Format::Pdf],
+        "densePolyline":{"profile":Profile::DensePolylineV1,"maxRows":MAX_DENSE_ROWS,"maxInputBytes":MAX_DENSE_INPUT},
         "vertexScalar":{"bands":NODAL_BANDS,"maxRows":MAX_NODAL_ROWS,"maxPolygons":MAX_NODAL_POLYGONS,"minSizePt":[240,144],"equalAspectForSameUnits":true},
         "limits":{"maxControlBytes":MAX_CONTROL,"maxChunkBytes":MAX_CHUNK,"maxInputBytes":MAX_INPUT,
         "maxRows":MAX_ROWS,"maxOutputBytes":MAX_OUTPUT,"maxInFlight":1}})
