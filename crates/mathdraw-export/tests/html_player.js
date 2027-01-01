@@ -12,7 +12,7 @@ async function boot(mode) {
   let ticks = 0, bootPlayer;
   const ctx = {
     setTransform() {}, clearRect() {}, fillRect() {}, save() {}, restore() {}, transform() {},
-    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, clip() {}, fill() {},
+    setLineDash() {}, stroke() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, clip() {}, fill() {},
     drawImage: image => draws.push(image.id),
   };
   const document = {
