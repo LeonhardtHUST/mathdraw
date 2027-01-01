@@ -26,10 +26,25 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BOT_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.user.type == 'Bot' && github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'dependabot/') }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "No verifiable base commit; refusing to lint an incomplete range" >&2
             exit 1
           fi
-          pnpm exec commitlint --from "$BASE" --to "$HEAD"
+          config=commitlint.config.mjs
+          if [ "$BOT_PR" = true ]; then
+            verified=true
+            commits=$(git rev-list "$BASE..$HEAD")
+            [ -n "$commits" ] || verified=false
+            for sha in $commits; do
+              result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq '(.author.login == "dependabot[bot]") and (.commit.verification.verified == true)') || result=false
+              [ "$result" = true ] || verified=false
+            done
+            if [ "$verified" = true ]; then
+              config=commitlint.dependabot.config.mjs
+            fi
+          fi
+          pnpm exec commitlint --config "$config" --from "$BASE" --to "$HEAD"
