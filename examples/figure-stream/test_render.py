@@ -50,6 +50,15 @@ class RecipeTests(unittest.TestCase):
                     self.reply()
                 self.finish = initial
 
+    def test_boolean_is_not_a_number(self):
+        self.chunks[0]["nextSeq"] = True
+        with self.assertRaisesRegex(ValueError, "integer"):
+            self.reply()
+        self.chunks[0]["nextSeq"] = 1
+        self.finish["figure"] = {**self.figure, "xRange": [False, True]}
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            self.reply()
+
     def test_truncation_extra_and_corruption(self):
         for data in (self.svg[:-1], self.svg + b"!", b"!" * len(self.svg)):
             with self.subTest(data=data), self.assertRaises(ValueError):

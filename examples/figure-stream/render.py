@@ -26,6 +26,25 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def integers(record, *names):
+    values = tuple(record[k] for k in names)
+    require(all(type(v) is int and v >= 0 for v in values), "Expected unsigned integer fields")
+    return values
+
+
+def matches(actual, expected):
+    # Ranges and sizes are JSON numbers. In Python, bool is also a subclass of int.
+    if type(expected) in (int, float):
+        return type(actual) in (int, float) and actual == expected
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and actual.keys() == expected.keys() and all(
+            matches(actual[k], value) for k, value in expected.items())
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) == len(expected) and all(
+            matches(a, b) for a, b in zip(actual, expected))
+    return type(actual) is type(expected) and actual == expected
+
+
 def pack_csv(path):
     data = bytearray()
     require(path.is_file() and path.stat().st_size <= 16 * 1024 * 1024,
@@ -60,27 +79,28 @@ def control(proc, message, payload=b""):
 
 def exchange(proc, data, fig):
     caps = control(proc, {"op": "capabilities"})
-    require((caps["protocol"], caps["version"], caps["encoding"]) == ("mathdraw.figure-stream", 1, "f64le"),
+    require((caps["protocol"], integers(caps, "version"), caps["encoding"]) == ("mathdraw.figure-stream", (1,), "f64le"),
             "Unsupported renderer protocol")
     require(fig["kind"] in caps["kinds"] and fig["format"] in caps["formats"], "Unsupported figure or format")
     limits = caps["limits"]
-    require(len(data) <= min(MAX_INPUT, limits["maxInputBytes"]) and fig["rows"] <= limits["maxRows"],
+    input_cap, rows_cap, chunk_cap, output_cap = integers(limits, "maxInputBytes", "maxRows", "maxChunkBytes", "maxOutputBytes")
+    require(len(data) <= min(MAX_INPUT, input_cap) and fig["rows"] <= rows_cap,
             "Figure exceeds input budget")
-    chunk = min(256 * 1024, limits["maxChunkBytes"]) // ROW.size * ROW.size
+    chunk = min(256 * 1024, chunk_cap) // ROW.size * ROW.size
     require(chunk >= ROW.size, "Renderer chunk limit is smaller than one row")
     ack = control(proc, {"op": "begin", "figure": fig})
-    require((ack["nextSeq"], ack["rowBytes"], ack["expectedBytes"]) == (0, ROW.size, len(data)), "Begin mismatch")
+    require(integers(ack, "nextSeq", "rowBytes", "expectedBytes") == (0, ROW.size, len(data)), "Begin mismatch")
     for seq, start in enumerate(range(0, len(data), chunk)):
         part = memoryview(data)[start:start + chunk]
         ack = control(proc, {"op": "chunk", "seq": seq, "bytes": len(part)}, part)
-        require((ack["nextSeq"], ack["receivedBytes"]) == (seq + 1, start + len(part)), "Chunk mismatch")
+        require(integers(ack, "nextSeq", "receivedBytes") == (seq + 1, start + len(part)), "Chunk mismatch")
     receipt = control(proc, {"op": "finish"})
     proc.stdin.close()
     media = {"svg": "image/svg+xml", "pdf": "application/pdf"}[fig["format"]]
-    require((receipt["figure"], receipt["inputSha256"], receipt["rows"], receipt["mediaType"]) ==
-            (fig, fig["sha256"], fig["rows"], media), "Figure identity mismatch")
+    require(matches(receipt["figure"], fig) and integers(receipt, "rows") == (fig["rows"],)
+            and receipt["inputSha256"] == fig["sha256"] and receipt["mediaType"] == media, "Figure identity mismatch")
     size = receipt["bytes"]
-    require(type(size) is int and 0 < size <= min(limits["maxOutputBytes"], MAX_OUTPUT), "Invalid output size")
+    require(type(size) is int and 0 < size <= min(output_cap, MAX_OUTPUT), "Invalid output size")
     artifact = proc.stdout.read(size)
     require(len(artifact) == size and not proc.stdout.read(1), "Unexpected artifact length")
     require(hashlib.sha256(artifact).hexdigest() == receipt["sha256"], "Artifact digest mismatch")
@@ -104,6 +124,8 @@ def render(args):
         try:
             artifact, receipt = exchange(proc, data, fig)
         finally:
+            if proc.poll() is None:
+                proc.kill()
             stop.cancel()
             stop.join()
     temp = tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False)
