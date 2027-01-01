@@ -101,6 +101,26 @@ Pick the manual that matches what you need:
 
 [Plain/Core symbol index](SYMBOLS.md) lists the signatures and import locations of helpers used in this guide.
 
+### Reuse a curve rather than rebuilding its axes
+
+[RelaxationCurves.hs](../../../lab/demos/RelaxationCurves.hs) compares normalized amplitudes $A/A_0 = \exp(-t/\tau)$ at two time constants. The helper fixes the sampling domain and equation; its caller chooses the time constant in seconds and the legend text.
+
+```haskell
+decay :: Double -> String -> Pic2D ()
+decay tau name =
+  plot [domain (0, 3), legendLabel name] (\t -> exp (-t / tau))
+```
+
+The file calls `decay 0.5 "0.5 s"` and `decay 1.0 "1.0 s"` inside one `picture2d`, so both curves share the axes. No custom primitive or protocol change is needed. A more elaborate [3D example](../../../lab/demos/PictureShowcase.hs) reuses one scene with different drawing styles.
+
+From a checkout, run:
+
+```sh
+lab/scripts/mathdraw-lab lab/demos/RelaxationCurves.hs -o decay.svg --receipt
+```
+
+Open the SVG. Both curves should start at 1; at 1 s the value for the shorter time constant is about 0.135, against 0.368 for the longer one. Those checks follow from the equation, not from the renderer. To check a transferred file, pass the digest from the publication receipt to the [artifact inspector](../../dev/AGENT_ARTIFACTS.md). It checks file identity and structure; it does not check the model, sampling or labels.
+
 ### 2.1 How to Read Function Signatures & Parameter Docs
 
 In Haskell type signatures, `->` separates each input parameter, and the **last type is the return value**. For example, in the Core reference:

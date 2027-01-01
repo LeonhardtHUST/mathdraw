@@ -1,21 +1,20 @@
 # MathDraw
 
-MathDraw is a programmable vector graphics engine for 2D and 3D creation, powered by a Rust geometry and visibility kernel and a Haskell frontend.
+MathDraw turns mathematical descriptions into figures. Use it to plot a function, lay out several panels on a page, or project a 3D model into a paper. PDF and SVG keep the drawing in page coordinates; GLB keeps the model in 3D.
 
-From precise mathematical illustrations and scientific visualization to expressive hand-drawn graphics, procedural geometry, and animation, MathDraw offers multiple levels of abstraction without prescribing a particular way to create.
+[Get started in English](docs/manual/en/QUICKSTART.md) or [阅读中文入门指南](docs/manual/zh-CN/QUICKSTART.md). For a source build, see [Installation](#installation--quick-start).
 
-Its native vector pipeline produces publication-quality PDF and SVG, alongside interactive GLB models, compact vector animations (MDVA and HTML), and offline video exports.
+## From a figure to a file
 
-[Quickstart](docs/manual/en/QUICKSTART.md) ([中文](docs/manual/zh-CN/QUICKSTART.md)) · [Cookbook](docs/manual/en/COOKBOOK.md) ([中文](docs/manual/zh-CN/COOKBOOK.md)) · [Primitives](docs/manual/en/PRIMITIVES.md) ([中文](docs/manual/zh-CN/PRIMITIVES.md)) · [Plain Format](docs/manual/en/PLAIN.md) ([中文](docs/manual/zh-CN/PLAIN.md)) · [Symbols](docs/manual/en/SYMBOLS.md) ([中文](docs/manual/zh-CN/SYMBOLS.md)) · [Lab API](lab/API_REFERENCE.md) · [Architecture](docs/dev/ARCHITECTURE.md) · [CAS Adapter](docs/dev/CAS_ADAPTER.md) · [Roadmap](docs/dev/ROADMAP.md) · [License](LICENSE)
+![A Haskell figure uses Picture, Lab, Plain or Core. The daemon exports a 2D page as PDF or SVG, or a 3D scene as GLB. Lab can check the structure and identity of its PDF and SVG outputs.](docs/assets/figure-workflow.svg)
 
+You do not need a new primitive to draw a new kind of figure. For example, [RelaxationCurves.hs](lab/demos/RelaxationCurves.hs) defines a decay curve once, then plots it twice with different time constants. The helper returns a `Pic2D ()` that another diagram can reuse; `picture2d` supplies the axes and legend. From a checkout with the [Lab prerequisites](lab/README.md#prerequisites):
 
-## The primitives are ours. The possibilities are yours.
-
-```txt
-I just wanted to plot z = xy.
-
-Things escalated.
+```sh
+lab/scripts/mathdraw-lab lab/demos/RelaxationCurves.hs -o decay.svg --receipt
 ```
+
+The Lab runner compiles trusted Haskell, renders the figure, checks the staged SVG and prints the published file’s SHA-256. To recheck a copy, give that expected digest to the [artifact inspector](docs/dev/AGENT_ARTIFACTS.md). Open the figure as well: a valid file can still show the wrong units or a curve sampled too coarsely.
 
 ## Gallery
 
@@ -138,35 +137,22 @@ Rebuild the three SMIL SVG animations directly with `python3 -B scripts/render_s
 
 **Beyond the gallery:** Explore the full [MathDraw Demos](https://github.com/zongpingding/mathdraw/releases) compendium (`mathdraw_demos.pdf`), distributed with each release.
 
-## One Kernel, Many Ways to Create
+## Choose an authoring interface
 
-MathDraw separates graphical mechanisms from the ways they are expressed. Its core provides composable primitives rather than prescribing a fixed drawing language or a particular workflow.
+| If you want to… | Start with |
+| --- | --- |
+| Draw a labelled curve, diagram or surface | [Picture](lab/API_REFERENCE.md): use `picture2d`, `canvas2d` or `picture3d` and pass options to the marks you draw. |
+| Arrange several panels or build a domain-specific figure | [Lab](lab/README.md): a `Figure` is a drawing action that produces a 2D box. Compose figures with layout helpers such as `gridSepM`. |
+| Work directly with meshes, materials and exporters | [Plain](docs/manual/en/PLAIN.md): build a scene from primitives using the standard defaults and modifiers. |
+| Implement a new Haskell drawing library | [Core](docs/manual/en/PRIMITIVES.md): use the public primitives for geometry, layout and output. See the [developer guide](docs/dev/ARCHITECTURE.md) before changing the kernel. |
 
-The four frontend levels offer different balances between control and convenience. They are independent entry points into the same graphical capabilities, not mandatory stages of a learning path.
-
-Use the primitives directly, compose them functionally, build your own domain-specific libraries, or work with a declarative drawing language. No single frontend defines the limits of MathDraw.
-
-## Four-Tier Frontend Architecture
-
-MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** (not a mandatory dependency chain — for example, `MathDraw.Lab` builds directly on `MathDraw.Core`, independently of `MathDraw.Plain`, and you can enter at any level):
-
-| Level | Frontend | Role |
-| --- | --- | --- |
-| 1 | **`MathDraw.Core`** *(Core Primitive)* | Irreducible micro-kernel (`Draw` primitives, 2D box layout, Core RPC v14); zero defaults, maximum control. [Primitives](docs/manual/en/PRIMITIVES.md) |
-| 2 | **`MathDraw.Plain`** | Functional composition (`\|>`, `default*`, `with*`), 3D algebra, analytic sampling, and general 2D/3D drawing. [Plain Manual](docs/manual/en/PLAIN.md) |
-| 3 | **`MathDraw.Lab`** *(`Figure` + Libraries)* | Multi-panel figure layout, publication themes (`FigureTheme`), Euclidean & hyperbolic geometry, declarative constraint solver & Wu prover, and sketching. [Lab API](lab/API_REFERENCE.md) |
-| 4 | **`MathDraw.Lab.Picture`** *(`Picture` + Libraries)* | TikZ-inspired, type-safe declarative EDSL (`picture3d`, `picture2d`, `canvas2d`) with compile-time option checking and one-line style presets. [Lab API](lab/API_REFERENCE.md) |
-
-- **Zero pragmas in kernel**: `MathDraw.Core` and `MathDraw.Plain` are pure Haskell2010. User scripts written with `MathDraw.Lab.Picture` also require **zero `LANGUAGE` pragmas** (GHC type-level extensions are confined to the library internals).
-- **`Figure` vs. `Picture`**: Use `Picture` for concise, declarative single-scene 3D/2D diagrams with scoped options and style presets (`penAndWash`, `engraving`, `sketchOnly`, `handDrawn`); drop down to `Figure` + Lab libraries when composing multi-panel grids, custom algorithmic constructions, or algebraic geometry proofs.
+These are choices, not four compilation stages. Picture is part of Lab. Plain and Lab each use Core; Lab does not depend on Plain. The [cookbook](docs/manual/en/COOKBOOK.md) gives recipes, and the [symbol index](docs/manual/en/SYMBOLS.md) lists signatures. For engine changes, see the [roadmap](docs/dev/ROADMAP.md) and [CAS adapter contract](docs/dev/CAS_ADAPTER.md).
 
 ## Minimal Examples
 
 ### The `z=xy` example
 
-These Lab/Picture examples run from a checkout. Newly qualified release candidates also provide the matching `mathdraw-lab-<runtime-version>-source.tar.gz` when listed in that candidate’s SHA256SUMS; older published archives (including the original v0.2.0) do not have this kit. The runtime tarball and standalone Core/Plain package alone do not include Lab. Extract the Lab kit into a writable directory, install GHC/Cabal and `network`, and put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to the daemon binary). PDF publication via the Lab runner needs qpdf; for SVG use `-o saddle_xy.svg`.
-
-The kit includes this `saddle_xy.hs`:
+This [source file](packaging/lab/saddle_xy.hs) defines a saddle surface:
 
 ```haskell
 import MathDraw.Lab.Picture
@@ -178,12 +164,15 @@ figure = picture3d [view 60 30] $ do
 ```
 
 ```bash
-lab/scripts/mathdraw-lab saddle_xy.hs -o saddle_xy.pdf
+# From a checkout, render to SVG (no qpdf required):
+lab/scripts/mathdraw-lab packaging/lab/saddle_xy.hs -o saddle_xy.svg
 ```
+
+To use Picture without a checkout, look for `mathdraw-lab-<runtime-version>-source.tar.gz` in the matching release’s `SHA256SUMS`. In the unpacked Lab kit the source is at `saddle_xy.hs`, not `packaging/lab/saddle_xy.hs`. The runtime archive alone does not include Lab. Both routes need GHC, the Haskell dependencies and the matching daemon; Lab PDF output also needs qpdf 11+.
 
 ![](assets/mwe/saddle_xy.webp)
 
-### Declarative 3D with `MathDraw.Lab.Picture` (Level 4)
+### Declarative 3D with `MathDraw.Lab.Picture`
 
 Save as `saddle.hs`:
 
@@ -213,7 +202,7 @@ main = runFigure "saddle.pdf" Nothing scene
 
 ![](assets/mwe/saddle.webp)
 
-### Functional Composition with `MathDraw.Plain` (Level 2)
+### Functional composition with `MathDraw.Plain`
 
 Save as `sphere.hs`:
 
@@ -300,7 +289,7 @@ For newly qualified release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify 
 `mathdraw-lab` includes a built-in watch mode for live-reloading figures as you edit:
 
 ```sh
-lab/scripts/mathdraw-lab saddle_xy.hs --watch --preview -o saddle_xy.pdf
+lab/scripts/mathdraw-lab packaging/lab/saddle_xy.hs --watch --preview -o saddle_xy.pdf
 ```
 
 - **Dependency-aware incremental rebuilds**: Tracks the source file and its local module imports via `ghc -M` (including nested helper modules) against a persistent daemon session.
