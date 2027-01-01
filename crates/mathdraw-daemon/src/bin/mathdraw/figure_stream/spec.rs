@@ -137,5 +137,6 @@ pub(super) fn unit_position(x: f64, [a, b]: [f64; 2]) -> Result<f64> {
 }
 
 pub(super) fn data_err(code: &'static str, message: impl ToString) -> ErrInfo {
-    ErrInfo { code, message: message.to_string() }
+    // Even fully JSON-escaped, 384 Unicode scalar values fit in one control frame.
+    ErrInfo { code, message: message.to_string().chars().take(384).collect() }
 }

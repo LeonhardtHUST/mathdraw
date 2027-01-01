@@ -94,7 +94,10 @@ fn header(reader: &mut impl BufRead) -> Result<Option<Command>> {
     if count > MAX_CONTROL || line.last() != Some(&b'\n') {
         return err("CONTROL_FRAME", "control must terminate with LF within the control byte limit");
     }
-    serde_json::from_slice(&line).map(Some).map_err(|e| data_err("CONTROL_SCHEMA", e))
+    serde_json::from_slice(&line).map(Some).map_err(|e| {
+        // Keep externally supplied field/tag text out of diagnostics.
+        data_err("CONTROL_SCHEMA", format!("invalid control or descriptor at line {}, column {}", e.line(), e.column()))
+    })
 }
 
 fn run(reader: &mut impl BufRead, writer: &mut impl Write) -> Result<()> {
