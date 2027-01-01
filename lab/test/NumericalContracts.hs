@@ -14,6 +14,7 @@ expect label value = do
 runNumericalContracts :: IO ()
 runNumericalContracts = do
   differentialChecks
+  differentialRangeChecks
   frameChecks
   samplingChecks
   streamlineChecks
@@ -39,6 +40,52 @@ differentialChecks = do
       && case L.surfacePointNormalChecked (\u v -> (u,v,sqrt u)) 0.25 0 of
            Right ((_,_,h),(x,y,z)) -> approx h 0.5 && approx x (-sqrt 0.5) && y == 0 && approx z (sqrt 0.5)
            _ -> False)
+
+relativeSlope :: (L.CheckedDual -> L.CheckedDual) -> Double -> Double -> Bool
+relativeSlope f x expected = case L.checkedDerivative f x of
+  Right (_,d) -> abs (d/expected - 1) < 2e-13
+  Left _ -> False
+
+differentialRangeChecks :: IO ()
+differentialRangeChecks = do
+  let d = L.checkedDerivative
+      close = relativeSlope
+      tiny = encodeFloat 1 (-1074) :: Double
+      constant = L.checkedConstant
+  expect "large inverse hyperbolic slopes survive squared-scale overflow"
+    (close (\x -> asinh (1e200*x)) 1 1 && close (\x -> acosh (1e200*x)) 1 1
+      && close (\x -> asinh (1e200*x)) (-1) 1)
+  expect "arctangent derivative remains representable through large input scaling"
+    (close (\x -> atan (1e200*x)) 1 1e-200 && close (\x -> atan (1e200*x)) (-1) 1e-200)
+  expect "inverse hyperbolic surface normal follows derivative, not a false flat chart"
+    (case L.surfacePointNormalChecked (\u v -> (u,v,asinh (1e200*u))) 1 1 of
+       Right (_, (nx,ny,nz)) -> ny == 0 && abs (nx+sqrt 0.5) < 1e-12 && abs (nz-sqrt 0.5) < 1e-12
+       Left _ -> False)
+  expect "quotient derivative does not cancel due to its rounded primal value"
+    (let k = 1/3 :: Double
+         target = fromRational ((toRational k * 3 - 1)/9)
+     in close (\t -> (1+constant k*t)/(3+t)) 0 target)
+  expect "two rounded-away derivative products combine to a representable subnormal"
+    (d (\t -> (0.5+constant tiny*t)*(0.5+constant tiny*t)) 0 == Right (0.25,tiny))
+  expect "cancelling product derivatives may be finite even when each term overflows"
+    (case d (\t -> (1e150+1e160*t)*(1e150-1e160*t)) 0 of
+       Right (v,0) -> abs (v/1e300-1) < 1e-12
+       _ -> False)
+  expect "real integer power derivatives retain both signs and extreme scales"
+    (close (\x -> (1e300*x)**(-1)) 1 (-1e-300)
+     && close (\x -> (-1e300*x)**(-1)) 1 1e-300
+     && close (\t -> (1e-100+1e300*t)**(3+t)) 0 3e100)
+  expect "subnormal powers and exponentials do not amplify rounded values into bad slopes"
+    (close (\t -> (2e-108+1e300*t)**3) 0 1.2e85
+     && close (\t -> exp (-744.5+1e300*t)) 0 ((1e300*exp(-372.25))*exp(-372.25)))
+  expect "saturated tanh retains its local derivative, including large incoming scales"
+    (close (\x -> tanh (25*x)) 1 (100*exp(-50)/(1+exp(-50))^ (2::Int))
+     && close (\x -> tanh (400+1e300*x)) 0 ((4*1e300*exp(-400))*exp(-400)))
+  expect "nonzero local quantities lost completely to zero are explicit errors"
+    (d (\t -> (1e-200*t)/1e200) 1 == Left L.UnrepresentableDifferential
+     && d (\t -> exp (-800+1e300*t)) 0 == Left L.UnrepresentableDifferential
+     && d (\t -> constant tiny*t) 0.25 == Left L.UnrepresentableDifferential
+     && d atan 1e200 == Left L.UnrepresentableDifferential)
 
 frameChecks :: IO ()
 frameChecks = do
