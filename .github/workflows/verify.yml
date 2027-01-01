@@ -85,7 +85,7 @@ jobs:
           install -m755 /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
           mkdir -p "$HOME/.cabal"
           echo 'active-repositories: :none' > "$HOME/.cabal/config"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: matrix.profile == 'full'
         with:
           node-version: '24'
