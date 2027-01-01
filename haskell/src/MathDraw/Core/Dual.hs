@@ -81,7 +81,8 @@ instance Floating Dual where
   acosh (Dual x dx)     = let d = sqrt (x * x - 1.0) in Dual (acosh x) (if d == 0.0 then 0.0 else dx / d)
   atanh (Dual x dx)     = let d = 1.0 - x * x in Dual (atanh x) (if d == 0.0 then 0.0 else dx / d)
 
--- Evaluates a 3D parametric curve and its exact analytical tangent vector at t.
+-- Evaluates a curve and its forward-mode tangent. Guarded endpoints are
+-- display conventions, not a statement of differentiability.
 evalWithDeriv
   :: (Dual -> (Dual, Dual, Dual))
   -> Double
@@ -90,7 +91,8 @@ evalWithDeriv f t =
   let (Dual x dx, Dual y dy, Dual z dz) = f (Dual t 1.0)
   in ((x, y, z), (dx, dy, dz))
 
--- Evaluates a 3D parametric surface point and its exact analytical normal (r_u x r_v).
+-- Evaluates a point and the raw floating-point cross of its two Dual partials.
+-- The result is not a rank or domain certificate.
 evalSurfaceWithNormal
   :: (Dual -> Dual -> (Dual, Dual, Dual))
   -> Double

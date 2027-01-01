@@ -161,7 +161,7 @@ Pure Haskell hybrid symbolic-numerical engine inspired by Wolfram `GeometricScen
 | `CPositiveArea a b c m`, `CPositiveRadius c m`, `CDistMin a b m` | Twice signed area, radius, or distance at least $m$ (first two also strictly positive). Unsigned `ExprArea` is half the absolute determinant. |
 | `CParallel`, `CPerpendicular`, `CConcyclic` | Zero cross product, zero dot product, or four distinct points with first three noncollinear satisfying the concyclicity determinant (add `Distinct` when non-zero vectors are required). |
 
-`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` computes exact Jacobians via dual numbers, substituting fixed values directly and iterating only over free coordinates (defaults: 160 iterations, 8 restarts, perturbation 0.35, max residual `1e-10`). Results expose `srValues`, `srMaxResidual`, `srIterations`, and `srRestartUsed`. `solvedPoint`, `solvedCircle`, `solvedScalar`, `geometricSolveValue`, and `geometricSolveValues` return `Either String a`. Radii must be non-negative; `CInTriangle` and `CConvex` accept either winding; tangency requires positive radii and distinct circle centers (`CTangentInt outer inner` requires outer radius > inner radius; `CTangentLineSigned` takes direction `+1` or `-1`). `geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome` checks residuals and domains.
+`solveScene :: SolveConfig -> SceneSpec -> Either String SolvedScene` computes Jacobians by forward-mode differentiation at smooth inputs, substituting fixed values directly and iterating only over free coordinates (defaults: 160 iterations, 8 restarts, perturbation 0.35, max residual `1e-10`). Results expose `srValues`, `srMaxResidual`, `srIterations`, and `srRestartUsed`. `solvedPoint`, `solvedCircle`, `solvedScalar`, `geometricSolveValue`, and `geometricSolveValues` return `Either String a`. Radii must be non-negative; `CInTriangle` and `CConvex` accept either winding; tangency requires positive radii and distinct circle centers (`CTangentInt outer inner` requires outer radius > inner radius; `CTangentLineSigned` takes direction `+1` or `-1`). `geometricTest :: Double -> [SolvedScene] -> Constraint -> TestOutcome` checks residuals and domains.
 
 `provePredicate :: SceneSpec -> Constraint -> ProofResult` and `proveConjecture` share the exact prover: finite `Double` constants lift to exact binary rationals before squaring and clearing denominators, using `Integer` polynomial arithmetic.
 
@@ -322,7 +322,7 @@ Deterministic, analytically differentiable manifold primitives built on pure PRN
 
    $$\begin{pmatrix} x(\theta) \\ y(\theta) \end{pmatrix} = \begin{pmatrix} c_x \\ c_y \end{pmatrix} + \begin{pmatrix} \cos\varphi & -\sin\varphi \\ \sin\varphi & \cos\varphi \end{pmatrix} \begin{pmatrix} r_x \, r(\theta) \cos\theta \\ r_y \, r(\theta) \sin\theta \end{pmatrix}$$
 
-3. **Exact `Dual` derivatives and analytic queries**:
+3. **Forward-mode `Dual` derivatives and analytic queries**:
    - `evalRadiusDual` and `evalBlobDual` operate on `MathDraw.Core.Dual` (`wrapPiDual` preserves the derivative component), powering exact velocities (`curveVelocityDual`) and sampled curvature (`blobMaxCurvature`).
    - `blobAnchor sp rho th` linearly interpolates between `blobCenter` and boundary point $\gamma(\theta)$ for $\rho \in [0, 1]$.
    - `blobContains` maps a query point back to normalized ellipse coordinates $(u_x, u_y)$, evaluates $\theta = \operatorname{atan2}(u_y, u_x)$, and checks $\sqrt{u_x^2 + u_y^2} \le r(\theta)$ analytically without polygon approximation.

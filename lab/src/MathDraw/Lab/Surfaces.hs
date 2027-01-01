@@ -1,4 +1,4 @@
--- Parametric surfaces with exact Dual normals, tangent planes, implicit cutters, and camera framing.
+-- Parametric surfaces with Dual normals, tangent planes, implicit cutters, and camera framing.
 module MathDraw.Lab.Surfaces
   ( paramSurfaceDual
   , surfacePointNormal
@@ -54,7 +54,7 @@ displaySurfaceSample f u v =
        Right (_,_,n) -> (p,n)
        Left _ -> (p,cross3 ru rv)
 
--- Build a parametric surface mesh with exact Dual normals.
+-- Build a parametric surface mesh with Dual normals.
 paramSurfaceDual
   :: HasCallStack
   => (Dual -> Dual -> (Dual, Dual, Dual))
