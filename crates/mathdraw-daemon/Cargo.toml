@@ -19,3 +19,6 @@ sha2.workspace = true
 roxmltree = "0.21"
 signal-hook = "0.3"
 nix = { version = "0.30", features = ["signal"] }
+
+[dev-dependencies]
+svgtypes = "0.15"
