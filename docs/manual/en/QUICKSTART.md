@@ -6,6 +6,20 @@ Start with a complete sphere program, then work through 2D overlays and 3D surfa
 
 ---
 
+## Plot tabular data without Haskell
+
+Use this route if your instrument, notebook or solver already produced the samples. It draws straight segments from one row to the next: sorting, fitting and interpolation belong to the caller. The example file has a header `x,y`, time in seconds and a dimensionless normalized amplitude.
+
+```sh
+cargo build --release --locked -p mathdraw-daemon --bin mathdraw
+python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.svg \
+  --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
+```
+
+Run from the repository root. For an installed binary with figure-stream v1 on your PATH, skip the build and omit `--mathdraw ./target/release/mathdraw`. Change `decay.svg` to `decay.pdf` for PDF. The [sample data](../../../examples/figure-stream/decay.csv) are synthetic: at 1 second the normalized amplitude is about 0.368. Zooming in does not add samples.
+
+On success the [Python client](../../../examples/figure-stream/render.py) prints a JSON receipt after replacing the output. `inputSha256` identifies the packed floating-point rows, **not** the CSV file; `sha256` identifies the output bytes. Keep the original CSV and experiment notes if you need provenance. The [protocol reference](../../dev/FIGURE_STREAM.md) lists the finite input ranges, row limits and supported mark types. Continue below for Haskell drawings with richer layout or 3D geometry.
+
 ## 1. Compiling & Running (Assuming `mathdraw` CLI Tools Are Installed)
 
 MathDraw runs as a **background geometry daemon + Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.

@@ -30,8 +30,11 @@ decision. No source path is required for structural-only review.
 An Agent should call the inspection tool against its frozen expected
 artifact ID, then surface the remaining semantic/visual checks to the
 appropriate validator rather than treating this receipt as a mathematical
-certificate. The broader capability-discovery, rendering-revision and
-numerical evidence architecture remains in [the repair plan](REPAIR_PLAN.md).
+certificate. For numeric input, the [figure stream](FIGURE_STREAM.md) returns
+a digest of the submitted rows and a digest of the output. The latter is a
+suitable expected artifact ID for this inspector. Neither digest certifies
+scientific correctness. See [the repair plan](REPAIR_PLAN.md) for the wider
+scope of numerical evidence.
 
 Run `python3 -B lab/scripts/check_artifact_inspection.py` from the repository root
 to verify success, stale source/figure, invalid SVG with matching digest and

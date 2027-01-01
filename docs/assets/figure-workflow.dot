@@ -1,17 +1,26 @@
 digraph workflow {
   // Regenerate: dot -Tsvg docs/assets/figure-workflow.dot -o docs/assets/figure-workflow.svg
-  graph [rankdir=TB, bgcolor="#ffffff", pad=0.18, nodesep=0.35, ranksep=0.32];
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.2, nodesep=0.38, ranksep=0.35];
   node [shape=box, style="rounded,filled", fillcolor="#f2f6f9", color="#758693",
-        fontname="sans-serif", fontsize=14, fontcolor="#182a38", margin="0.18,0.11"];
+        fontname="sans-serif", fontsize=14, fontcolor="#182a38", margin="0.17,0.1"];
   edge [color="#536978", arrowsize=0.72];
-  author [label="Trusted Haskell source"];
+  author [label="Trusted Haskell drawing"];
+  source [label="Measured or computed coordinates"];
   interface [label="Picture or Lab for figures\nPlain or Core for direct drawing"];
+  input [label="Specify units and axis ranges\npack little-endian binary64 rows"];
   daemon [label="Core RPC v14 over a Unix socket\nmathdraw-daemon"];
+  worker [label="mathdraw figure-stream\nbounded stdin/stdout chunks"];
   page [label="2D page\nPDF or SVG", fillcolor="#e8f3ef"];
   model [label="3D scene\nGLB", fillcolor="#e8f3ef"];
-  inspect [label="Lab PDF/SVG: check file structure\nand compare the expected digest"];
+  inspect [label="Check file identity and structure\nreview units, sampling and labels"];
   author -> interface -> daemon;
-  daemon -> page -> inspect;
+  source -> input -> worker;
   daemon -> model;
-  {rank=same; page; model;}
+  daemon -> page;
+  worker -> page;
+  page -> inspect;
+  {rank=same; author; source;}
+  {rank=same; interface; input;}
+  {rank=same; daemon; worker;}
+  {rank=same; model; page;}
 }

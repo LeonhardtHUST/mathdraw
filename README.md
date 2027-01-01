@@ -1,14 +1,24 @@
 # MathDraw
 
-MathDraw turns mathematical descriptions into figures. Use it to plot a function, lay out several panels on a page, or project a 3D model into a paper. PDF and SVG keep the drawing in page coordinates; GLB keeps the model in 3D.
+MathDraw turns mathematical descriptions and numerical data into figures. Use it to plot a function, lay out several panels on a page, or project a 3D model into a paper. PDF and SVG keep the drawing in page coordinates; GLB keeps the model in 3D.
 
 [Get started in English](docs/manual/en/QUICKSTART.md) or [阅读中文入门指南](docs/manual/zh-CN/QUICKSTART.md). For a source build, see [Installation](#installation--quick-start).
 
 ## From a figure to a file
 
-![A Haskell figure uses Picture, Lab, Plain or Core. The daemon exports a 2D page as PDF or SVG, or a 3D scene as GLB. Lab can check the structure and identity of its PDF and SVG outputs.](docs/assets/figure-workflow.svg)
+![Trusted Haskell uses the daemon for page or model export. Numeric rows use a separate streaming process to make PDF or SVG pages. File checks and scientific review follow rendering.](docs/assets/figure-workflow.svg)
 
-You do not need a new primitive to draw a new kind of figure. For example, [RelaxationCurves.hs](lab/demos/RelaxationCurves.hs) defines a decay curve once, then plots it twice with different time constants. The helper returns a `Pic2D ()` that another diagram can reuse; `picture2d` supplies the axes and legend. From a checkout with the [Lab prerequisites](lab/README.md#prerequisites):
+**Already have data?** The [CSV example](examples/figure-stream/render.py) draws the supplied coordinates in row order. Here the [input](examples/figure-stream/decay.csv) contains seven synthetic samples of a normalized decay, not measured data. It uses only Python’s standard library and a build of `mathdraw` that supports `figure-stream`. No GHC, daemon or EDA software is needed.
+
+```sh
+cargo build --release --locked -p mathdraw-daemon --bin mathdraw
+python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.svg \
+  --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
+```
+
+The example checks that the worker acknowledged every chunk, echoed the requested units and ranges, and returned bytes with the promised digest before replacing the output. Change the extension to `.pdf` for a vector PDF. The [stream reference](docs/dev/FIGURE_STREAM.md) also covers independent segments and flat-coloured triangle cells. It does not accept a general scene description or resample a solver’s data.
+
+**Starting with a model or diagram instead?** You do not need a new primitive to draw a new kind of figure. For example, [RelaxationCurves.hs](lab/demos/RelaxationCurves.hs) defines a decay curve once, then plots it twice with different time constants. The helper returns a `Pic2D ()` that another diagram can reuse; `picture2d` supplies the axes and legend. From a checkout with the [Lab prerequisites](lab/README.md#prerequisites):
 
 ```sh
 lab/scripts/mathdraw-lab lab/demos/RelaxationCurves.hs -o decay.svg --receipt
@@ -280,7 +290,7 @@ To assemble the full bookmarked review compendium (`review/mathdraw_demos.pdf`, 
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
-The Linux x86-64 candidate package targets Ubuntu 24.04 (glibc 2.39). The packager checks every executable's ELF architecture, dynamic loader and GLIBC requirements, then installs and runs the staged core profile before writing archives. This gate applies to **new candidates**, not older upstream downloads. On WSL2 check the Linux distribution's `getconf GNU_LIBC_VERSION`; native Windows, macOS, WSL2 and older Linux distributions are not release-tested targets. Do not replace system glibc to run an older artifact.
+The stream protocol uses ordinary process pipes, but a portable protocol is not a promise of a native Windows or macOS binary. The Linux x86-64 candidate package targets Ubuntu 24.04 (glibc 2.39). The packager checks every executable's ELF architecture, dynamic loader and GLIBC requirements, then installs and runs the staged core profile before writing archives. This gate applies to **new candidates**, not older upstream downloads. On WSL2 check the Linux distribution's `getconf GNU_LIBC_VERSION`; native Windows, macOS, WSL2 and older Linux distributions are not release-tested targets. Do not replace system glibc to run an older artifact.
 
 For newly qualified release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and run `mathdraw --check`. The default install/activation profile is **core**: it opens two private daemon sessions and checks real geometry and PDF/SVG/GLB output without requiring Giac, GHC or typesetting tools. It makes no claim about unrequested capabilities. Select `--profile symbolic|typeset|haskell|animation` on the installer or self-check when that additional capability matters. `--strict` is an alias for `--profile full`: all capabilities must pass before activation.
 
@@ -312,6 +322,8 @@ Prebuilt releases install three binaries under `<prefix>/libexec/mathdraw/<versi
 - **`mathdraw`** — main CLI entrypoint (the only binary users normally invoke).
 - **`mathdraw-daemon`** — rendering and geometry daemon (launched by `mathdraw daemon`, or callable directly).
 - **`mathdraw-cas-worker`** — isolated Giac symbolic worker (lazily spawned by the daemon on the first symbolic request).
+
+To check for the numeric rendering interface on an installed binary, run `printf '%s\n' '{"op":"capabilities"}' | mathdraw figure-stream`. An older binary may pass its core installation check without providing this command.
 
 Common `mathdraw` commands:
 
