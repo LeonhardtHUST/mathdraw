@@ -207,8 +207,8 @@ main = runFigure "saddle.pdf" Nothing scene
 
 ```bash
 # Start the matching mathdraw daemon in another terminal first.
-cabal --project-file=lab/cabal.project build --offline lib:mathdraw-lab
-cabal --project-file=lab/cabal.project exec -- runghc -package=mathdraw-lab saddle.hs
+# Cabal resolves the two local packages from lab/. The program writes lab/saddle.pdf.
+(cd lab && cabal build --offline lib:mathdraw-lab && cabal exec -- runghc -package=mathdraw-lab ../saddle.hs)
 ```
 
 ![](assets/mwe/saddle.webp)
