@@ -79,6 +79,8 @@ Open the SVG in a browser. In Gouraud mode, SVG uses the mean color of each sour
 
 Choose a Haskell interface by task. The starter project depends on `mathdraw`, which provides Core and Plain. The [Lab modules](../../../lab/API_REFERENCE.md) live in the separate `mathdraw-lab` package.
 
+To use Picture without a checkout, unpack `mathdraw-lab-<runtime-version>-source.tar.gz` from the same SHA256SUMS in a writable directory. With the installed engine on PATH, GHC, Cabal and `network` available, run `lab/scripts/mathdraw-lab saddle_xy.hs -o saddle.svg` there. The runner uses qpdf for PDF publication. The runtime archive by itself does not install Lab.
+
 | Level | Frontend | Role |
 | --- | --- | --- |
 | 1 | `MathDraw.Core` | Primitive operations, records and explicit export policies, including `defaultSvgSpec` |

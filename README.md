@@ -164,7 +164,9 @@ MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** 
 
 ### The `z=xy` example
 
-Save as `saddle_xy.hs`:
+These Lab/Picture examples run from a checkout **or the matching `mathdraw-lab-<runtime-version>-source.tar.gz`** listed in the release SHA256SUMS. The runtime tarball and standalone Core/Plain package alone do not include Lab. Extract the Lab kit into a writable directory, install GHC/Cabal and `network`, and put the installed `mathdraw` CLI on PATH (or set `MATHDRAW_DAEMON` to the daemon binary). PDF publication via the Lab runner needs qpdf; for SVG use `-o saddle_xy.svg`.
+
+The kit includes this `saddle_xy.hs`:
 
 ```haskell
 import MathDraw.Lab.Picture

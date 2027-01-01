@@ -79,6 +79,8 @@ main = runMathDrawDefault example >>= either (die . show) pure
 
 按任务选择 Haskell 接口。模板依赖的 `mathdraw` 包提供 Core 和 Plain。[Lab 模块](../../../lab/API_REFERENCE.md)属于独立的 `mathdraw-lab` 包。
 
+若不使用源码仓库，可从同一份 SHA256SUMS 选择 `mathdraw-lab-<运行时版本>-source.tar.gz`，解压到可写目录。将已安装的 `mathdraw` 加入 PATH，并准备 GHC、Cabal 和 Haskell 的 `network` 包，在该目录运行 `lab/scripts/mathdraw-lab saddle_xy.hs -o saddle.svg`。使用 Lab 发布 PDF 还需要 qpdf。单独安装运行时不会安装 Lab。
+
 | 层级 | 前端 | 定位 |
 | --- | --- | --- |
 | 1 | `MathDraw.Core` | 原语、记录与显式导出策略，包括 `defaultSvgSpec` |

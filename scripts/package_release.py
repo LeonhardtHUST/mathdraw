@@ -60,6 +60,24 @@ def library(share):
     return re.search(r"(?m)^version:\s+([\d.]+)", spec).group(1)
 
 
+def lab_kit(kit, share):
+    """Ship a writable source tree, not a preinstalled GHC package or mutable system prefix."""
+    shutil.copytree(share / "haskell", kit / "haskell")
+    out = kit / "lab"
+    shutil.copytree(ROOT / "lab/src", out / "src")
+    spec = (ROOT / "lab/mathdraw-lab.cabal").read_text().split("\ntest-suite ", 1)[0]
+    spec = re.sub(r"(?m)^extra-source-files:.*$", "license-file: LICENSE", spec)
+    (out / "mathdraw-lab.cabal").write_text(spec)
+    shutil.copy2(ROOT / "lab/cabal.project", out)
+    shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
+    (out / "scripts").mkdir()
+    for name in ("mathdraw-lab", "mathdraw_lab.py"):
+        shutil.copy2(ROOT / "lab/scripts" / name, out / "scripts")
+    shutil.copy2(ROOT / "packaging/lab/saddle_xy.hs", kit)
+    shutil.copy2(ROOT / "packaging/lab/README.md", kit)
+    shutil.copy2(share / "manifest.json", kit / "manifest.json")
+
+
 def source_url(path):
     target = ROOT / path.partition("#")[0]
     page = "tree" if target.is_dir() else "blob"
@@ -114,6 +132,7 @@ def stage(folder, meta, version):
     if not m:
         raise ValueError(f"Could not parse protocol versions from mathdraw --version: {ver_out!r}")
     manifest = dict(version=version, haskell=hs, core_rpc=int(m.group(1)), cas=int(m.group(2)), platform="linux-x86_64",
+                    lab_kit=f"mathdraw-lab-{version}-source.tar.gz",
                     glibc_baseline=".".join(map(str, GLIBC_MAX)), glibc_required=floors)
     (share / "manifest.json").write_text(json.dumps(manifest, indent=2))
     inventory = {str(p.relative_to(folder)): digest(p) for base in (share, folder / "bin")
@@ -141,8 +160,11 @@ def main():
         # Exercise the exact staged bytes before producing any distribution archive.
         subprocess.run([sys.executable, folder / "install.py", "--prefix", Path(temp) / "probe",
                         "--profile", "core"], cwd=temp, check=True)
+        kit = Path(temp) / "lab-kit"
+        lab_kit(kit, folder / "share")
         sums = archive(folder, dest, f"mathdraw-{version}-linux-x86_64")
         sums += archive(folder / "share/haskell", dest, f"mathdraw-{hs}")
+        sums += archive(kit, dest, f"mathdraw-lab-{version}-source")
         (dest / "SHA256SUMS").write_text(sums)
         print(dest, sums, sep="\n")
 

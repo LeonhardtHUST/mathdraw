@@ -258,7 +258,34 @@ def check_runtime(cli, share, root):
     assert not socket.exists()
 
 
-def check_package(root, folder, profile):
+def check_lab_kit(archive, root, manifest, cli, render):
+    assert archive.name == manifest["lab_kit"]
+    run("tar", "-xzf", archive, cwd=root)
+    kit = root / archive.name.removesuffix(".tar.gz")
+    assert json.loads((kit / "manifest.json").read_text()) == manifest
+    assert (kit / "lab/src/MathDraw/Lab/Picture.hs").is_file()
+    env = dict(os.environ, PATH=str(cli.parent) + os.pathsep + os.environ["PATH"])
+    assert "--both" in run(kit / "lab/scripts/mathdraw-lab", "--help", cwd=root, env=env)
+    if render:
+        # Never accidentally consume an unrelated daemon at the default Unix socket.
+        sock = root / "kit.sock"
+        daemon = subprocess.Popen([cli, "daemon", "--socket", sock])
+        try:
+            for _ in range(100):
+                if sock.is_socket():
+                    break
+                time.sleep(0.05)
+            env["MATHDRAW_SOCKET"] = str(sock)
+            run(kit / "lab/scripts/mathdraw-lab", kit / "saddle_xy.hs", "--both", "-o", root / "saddle.pdf",
+                cwd=root, env=env)
+            run("qpdf", "--check", root / "saddle.pdf")
+            assert ElementTree.parse(root / "saddle.svg").getroot().tag == "{http://www.w3.org/2000/svg}svg"
+        finally:
+            daemon.terminate()
+            daemon.wait(timeout=5)
+
+
+def check_package(root, folder, profile, lab_archive):
     prefix = root / "my prefix"
     cmd = [sys.executable, folder / "install.py", "--prefix", prefix]
     version = json.loads((folder / "share/manifest.json").read_text())["version"]
@@ -285,6 +312,7 @@ def check_package(root, folder, profile):
     manifest = share / "manifest.json"
     original = manifest.read_bytes()
     parsed_manifest = json.loads(original)
+    check_lab_kit(lab_archive, root, parsed_manifest, cli, profile == "full")
     assert parsed_manifest["core_rpc"] == CORE_RPC_VERSION
     assert parsed_manifest["cas"] == CAS_PROTOCOL_VERSION
     version_out = run(cli, "--version")
@@ -333,11 +361,12 @@ def main():
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], check=True, cwd=dist)
     files = [dist / line.split(maxsplit=1)[1] for line in (dist / "SHA256SUMS").read_text().splitlines()]
     archive, = [path for path in files if path.name.endswith("-linux-x86_64.tar.gz")]
+    lab_archive, = [path for path in files if path.name.endswith("-source.tar.gz") and path.name.startswith("mathdraw-lab-")]
     with tempfile.TemporaryDirectory(prefix="md-") as temp:
         root = Path(temp)
         os.chdir(root)
         run("tar", "-xzf", archive)
-        check_package(root, root / archive.name.removesuffix(".tar.gz"), args.profile)
+        check_package(root, root / archive.name.removesuffix(".tar.gz"), args.profile, lab_archive)
     print("Release checks passed")
 
 
