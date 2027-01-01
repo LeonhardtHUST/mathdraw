@@ -18,13 +18,29 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
 
 Run from the repository root. For an installed binary with figure-stream v1 on your PATH, skip the build and omit `--mathdraw ./target/release/mathdraw`. Change `decay.svg` to `decay.pdf` for PDF. The [sample data](../../../examples/figure-stream/decay.csv) are synthetic: at 1 second the normalized amplitude is about 0.368. The [rendered plot](../../assets/figure-stream-decay.svg) joins the seven samples with six segments. Zooming in does not add samples.
 
-On success the [Python client](../../../examples/figure-stream/render.py) prints a JSON receipt after replacing the output. `inputSha256` identifies the packed floating-point rows, **not** the CSV file; `sha256` identifies the output bytes. Keep the original CSV and experiment notes if you need provenance. The [protocol reference](../../dev/FIGURE_STREAM.md) lists the finite input ranges, row limits and supported mark types. Continue below for Haskell drawings with richer layout or 3D geometry.
+On success the [Python client](../../../examples/figure-stream/render.py) prints a JSON receipt after replacing the output. `inputSha256` identifies the packed floating-point rows, **not** the CSV file; `sha256` identifies the output bytes. Keep the original CSV and experiment notes if you need provenance. The [protocol reference](../../dev/FIGURE_STREAM.md) lists the finite input ranges, row limits and supported mark types. If your CSV exceeds 100,000 rows, add `--profile dense-polyline-v1` to the same command. This explicitly raises the limits from 100,000 rows / 4 MiB to 500,000 rows / 8 MiB of packed input for one polyline. It does not decimate the trace. If the worker cannot fit the whole figure within its limits it fails rather than publishing a shorter one.
 
 For an agent, the [local MCP server](../../../scripts/mathdraw_mcp/README.md) runs on POSIX over stdio. The operator stages the binary rows once in a private directory. The agent calls `mathdraw_capabilities`, submits the figure descriptor and a `dataRef` to `mathdraw_render`, then uses `mathdraw_artifact_verify` to check the saved bytes. The agent passes a name, not a path or a copy of the dataset.
 
+### Plot a field with a hole
+
+The [field CSV](../../../examples/figure-stream/window-field.csv) describes a 6 × 4 mm rectangle with a 2 × 2 mm square cut out of its centre. Eight triangles cover the remaining area. Each row holds the three vertices of **one triangle**, in the order `x0,y0,v0,x1,y1,v1,x2,y2,v2`. Here the scalar is a test voltage, not a measurement: for coordinates expressed in millimetres, the voltage in volts is `x + y/2`.
+
+```sh
+python3 examples/figure-stream/render.py examples/figure-stream/window-field.csv field.svg \
+  --mathdraw ./target/release/mathdraw --kind triangles2d-vertex-scalar \
+  --x-range 0 6 --x-unit mm --y-range 0 4 --y-unit mm --value-range 0 8 --value-unit V
+```
+
+![Six-by-four-millimetre field with diagonal voltage bands and an uncoloured square from x=2 to 4 mm and y=1 to 3 mm.](../../assets/figure-stream-window.svg)
+
+Read the bands from the colour key: 0 to 8 V in 16 equal intervals gives 0.5 V per band. The voltage varies linearly within each triangle; the band colour denotes an interval, not the exact value at a point. Changing the colour scale changes the intervals, not the voltage. Grid lines still cross the blank square, but no triangle supplies a value there. If your solver stores one constant value per face instead, use `--kind triangles2d-scalar` and the [seven-column row layout](../../dev/FIGURE_STREAM.md#figure-descriptor-and-row-layout).
+
+The worker receives binary rows in chunks and returns one completed PDF or SVG, not a live view. A producer such as lceda-connect can use it as a separate local process while keeping the 3D surface view, solver records and interactive probes in its own application.
+
 ## 1. Compiling & Running (Assuming `mathdraw` CLI Tools Are Installed)
 
-MathDraw runs as a **background geometry daemon + Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.
+The Haskell route uses a **background geometry daemon and Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.
 
 This guide uses **Core RPC v14**. Importing `MathDraw.Plain` brings both the pen helpers and Core records into scope.
 

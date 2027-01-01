@@ -6,7 +6,7 @@ MathDraw turns mathematical descriptions and numerical data into figures. Use it
 
 ## From a figure to a file
 
-![Trusted Haskell uses the daemon for page or model export. Numeric rows use a separate streaming process to make PDF or SVG pages. File checks and scientific review follow rendering.](docs/assets/figure-workflow.svg)
+![Trusted Haskell uses the daemon for page or model export. Numeric samples and planar fields go to a separate worker that returns a PDF or SVG only after the last chunk. File checks and scientific review follow rendering.](docs/assets/figure-workflow.svg)
 
 **Already have data?** The [CSV example](examples/figure-stream/render.py) draws the supplied coordinates in row order. Here the [input](examples/figure-stream/decay.csv) contains seven synthetic samples of a normalized decay, not measured data. It uses only Python’s standard library and a build of `mathdraw` that supports `figure-stream`. No GHC, daemon or EDA software is needed.
 
@@ -16,9 +16,11 @@ python3 examples/figure-stream/render.py examples/figure-stream/decay.csv decay.
   --mathdraw ./target/release/mathdraw --x-range 0 3 --x-unit s --y-range 0 1 --y-unit 1
 ```
 
-[Preview the resulting SVG](docs/assets/figure-stream-decay.svg). The example checks that the worker acknowledged every chunk, echoed the requested units and ranges, and returned bytes with the promised digest before replacing the output. Change the extension to `.pdf` for a vector PDF. The [stream reference](docs/dev/FIGURE_STREAM.md) also covers independent segments and flat-coloured triangle cells. It does not accept a general scene description or resample a solver’s data.
+[Preview the resulting SVG](docs/assets/figure-stream-decay.svg). Change the extension to `.pdf` for a vector PDF. The client verifies the input, the figure parameters and the output digest before replacing the file. For a trace with more than 100,000 samples, `--profile dense-polyline-v1` accepts up to 500,000 points without downsampling. The input arrives in chunks; the figure comes back only after the last chunk has been checked.
 
-**Connecting an agent?** The optional [local MCP server](scripts/mathdraw_mcp/README.md) uses the same numeric worker. The operator stages data in a private job directory. An agent asks which figures are supported, renders a named input, then checks the output by its reference and digest. It does not receive a shell, choose file paths or send the rows through the chat.
+**Have a field on a triangular mesh?** If values belong to the vertices, MathDraw interpolates them linearly inside each supplied triangle and draws 16 colour bands. If each cell has one value, it draws one colour per cell. The [planar field example](docs/manual/en/QUICKSTART.md#plot-a-field-with-a-hole) has a square hole: [the rendered page](docs/assets/figure-stream-window.svg) leaves it uncoloured. Neither mode constructs a mesh or estimates values outside it.
+
+**Connecting an agent or another application?** The [local MCP server](scripts/mathdraw_mcp/README.md) accepts a staged dataset by name and returns a figure reference and digest; the binary rows stay out of the chat. An application can use the same [native protocol](docs/dev/FIGURE_STREAM.md) directly. For example, the optional lceda-connect adapter selects a complete trace or the triangular faces at one specified depth. Acquisition, simulation, source records and the live canvas stay in Connect. Neither project needs the other for its usual work.
 
 **Starting with a model or diagram instead?** You do not need a new primitive to draw a new kind of figure. For example, [RelaxationCurves.hs](lab/demos/RelaxationCurves.hs) defines a decay curve once, then plots it twice with different time constants. The helper returns a `Pic2D ()` that another diagram can reuse; `picture2d` supplies the axes and legend. From a checkout with the [Lab prerequisites](lab/README.md#prerequisites):
 
@@ -343,7 +345,7 @@ mathdraw wrap-html anim.mdva anim.html [--title "My Anim"]  # Bundle an MDVA vec
 | `crates/` | Rust geometry engine (`mathdraw-core`), exporters (`mathdraw-export`), daemon (`mathdraw-daemon`), CLI, and Giac CAS worker |
 | `haskell/` | Pure Haskell2010 `MathDraw.Core*` and `MathDraw.Plain` library and test suite |
 | `lab/` | High-level domain libraries (`MathDraw.Lab.*`: `Picture`, `Euclid`, `GeometricScene`, `WuProver`, `Sketch`, themes) and demos |
-| `examples/` | `plain/` (everyday & stress demos), `core/` (raw primitive demos), `rust/`, and `cas/` |
+| `examples/` | `plain/` (everyday & stress demos), `core/` (raw primitive demos), `rust/`, `cas/`, and `figure-stream/` (CSV data and client) |
 | `docs/` | Bilingual user manuals (`manual/en/`, `manual/zh-CN/`), developer docs (`dev/`), and shared figures (`assets/`) |
 
 ## License

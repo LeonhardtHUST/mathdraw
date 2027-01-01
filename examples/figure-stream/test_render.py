@@ -12,7 +12,7 @@ import render
 
 class RecipeTests(unittest.TestCase):
     def setUp(self):
-        self.data = render.ROW.pack(0, 1) + render.ROW.pack(1, 0)
+        self.data = render.ROWS[render.POLYLINE].pack(0, 1) + render.ROWS[render.POLYLINE].pack(1, 0)
         self.svg = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
         self.figure = dict(version=1, kind="polyline2d", format="svg", sizePt=[360, 200],
                            xRange=[0, 1], yRange=[0, 1], xUnit="s", yUnit="1", rows=2,
@@ -67,6 +67,45 @@ class RecipeTests(unittest.TestCase):
     def test_unsuccessful_worker(self):
         with self.assertRaisesRegex(ValueError, "exited unsuccessfully"):
             self.reply(status=2)
+
+    def test_nodal_csv_layout_and_limits(self):
+        import struct
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "field.csv"
+            values = (0, 0, 298, 1, 0, 300, 0, 1, 299)
+            src.write_text(render.HEADERS[render.NODAL] + "\n" + ",".join(map(str, values)) + "\n")
+            self.assertEqual(render.pack_csv(src, render.NODAL), struct.pack("<9d", *values))
+            with self.assertRaisesRegex(ValueError, "Only polyline2d"):
+                render.pack_csv(src, render.NODAL, render.DENSE)
+            with self.assertRaisesRegex(ValueError, "Expected header"):
+                render.pack_csv(src, "triangles2d-scalar")
+
+    def test_published_field_fixture(self):
+        data = render.pack_csv(Path(__file__).with_name("window-field.csv"), render.NODAL)
+        faces = list(render.ROWS[render.NODAL].iter_unpack(data))
+        self.assertEqual(len(faces), 8)
+        area = 0
+        for row in faces:
+            points = list(zip(row[0::3], row[1::3]))
+            for (x, y), voltage in zip(points, row[2::3]):
+                self.assertEqual(voltage, x + y / 2)
+            # Each face stays entirely on one side of the open square.
+            self.assertTrue(max(row[0::3]) <= 2 or min(row[0::3]) >= 4 or
+                            max(row[1::3]) <= 1 or min(row[1::3]) >= 3)
+            (ax, ay), (bx, by), (cx, cy) = points
+            area += abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) / 2
+        self.assertEqual(area, 6 * 4 - 2 * 2)
+
+    def test_no_silent_profile_fallback(self):
+        f = {**self.figure, "profile": render.DENSE}
+        with self.assertRaisesRegex(ValueError, "lacks dense"):
+            render.negotiated_limits(self.caps, f)
+        dense = {"profile": render.DENSE, "maxRows": 550000, "maxInputBytes": 9000000}
+        self.assertEqual(render.negotiated_limits({**self.caps, "densePolyline": dense}, f)[:2],
+                         (500000, 8388608))
+        self.assertEqual(render.negotiated_limits(self.caps, self.figure)[:2], (2, 32))
+        with self.assertRaisesRegex(ValueError, "16-band"):
+            render.negotiated_limits(self.caps, {**self.figure, "kind": render.NODAL})
 
     def test_csv_bad_rows(self):
         with tempfile.TemporaryDirectory() as d:
