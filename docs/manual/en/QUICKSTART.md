@@ -20,6 +20,8 @@ Run from the repository root. For an installed binary with figure-stream v1 on y
 
 On success the [Python client](../../../examples/figure-stream/render.py) prints a JSON receipt after replacing the output. `inputSha256` identifies the packed floating-point rows, **not** the CSV file; `sha256` identifies the output bytes. Keep the original CSV and experiment notes if you need provenance. The [protocol reference](../../dev/FIGURE_STREAM.md) lists the finite input ranges, row limits and supported mark types. Continue below for Haskell drawings with richer layout or 3D geometry.
 
+For an agent, the [local MCP server](../../../scripts/mathdraw_mcp/README.md) runs on POSIX over stdio. The operator stages the binary rows once in a private directory. The agent calls `mathdraw_capabilities`, submits the figure descriptor and a `dataRef` to `mathdraw_render`, then uses `mathdraw_artifact_verify` to check the saved bytes. The agent passes a name, not a path or a copy of the dataset.
+
 ## 1. Compiling & Running (Assuming `mathdraw` CLI Tools Are Installed)
 
 MathDraw runs as a **background geometry daemon + Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.
