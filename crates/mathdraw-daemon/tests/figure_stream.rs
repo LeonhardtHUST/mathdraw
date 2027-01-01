@@ -411,3 +411,38 @@ fn nodal_same_units_letterbox_preserves_equal_scale() {
     w.send(json!({"op":"begin","figure":fig}), &[]);
     w.code("SIZE");
 }
+
+#[test]
+fn dense_polyline_is_explicit_and_preserves_all_rows_above_default_limit() {
+    // A zigzag with exactly distinguishable x coordinates. The 500k-row
+    // upper boundary is exercised by the independent release benchmark.
+    let n = 100_003;
+    let b =
+        (0..n).flat_map(|i| [i as f64 / (n - 1) as f64, (i % 2) as f64]).flat_map(f64::to_le_bytes).collect::<Vec<_>>();
+    let mut fig = f("polyline2d", "svg", n, &b);
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":fig}), &[]);
+    w.code("BUDGET");
+    fig["profile"] = json!("dense-polyline-v1");
+    let mut w = Worker::start();
+    let caps = w.call(json!({"op":"capabilities"}), &[]);
+    assert_eq!(caps["densePolyline"], json!({"profile":"dense-polyline-v1","maxRows":500000,"maxInputBytes":8388608}));
+    let svg = output(&mut w, &fig, &b.chunks(262144).collect::<Vec<_>>());
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    let got = coordinates(&xml);
+    assert_eq!(got.len(), n);
+    assert!(got.iter().enumerate().skip(1).all(|(i, p)| matches!(p,LineTo{x:_,y} if *y == if i%2==0 {84.} else {23.})));
+    fig["rows"] = json!(500001);
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":fig}), &[]);
+    w.code("BUDGET");
+    let mut other = f("segments2d", "svg", 2, &[]);
+    other["profile"] = json!("dense-polyline-v1");
+    let mut w = Worker::start();
+    w.send(json!({"op":"begin","figure":other}), &[]);
+    w.code("PROFILE");
+    let mut w = Worker::start();
+    other["profile"] = Value::Null;
+    w.send(json!({"op":"begin","figure":other}), &[]);
+    w.code("CONTROL_SCHEMA");
+}
