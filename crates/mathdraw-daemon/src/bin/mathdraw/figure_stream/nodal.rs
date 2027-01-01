@@ -113,8 +113,12 @@ impl NodalDrawing {
     }
     pub(super) fn add(&mut self, row: &[u8], f: &Figure) -> Result<()> {
         let mut v = [Vertex { p: [0.0; 2], t: 0.0 }; 3];
-        for (vertex, chunk) in v.iter_mut().zip(row.chunks_exact(24)) {
-            let d = std::array::from_fn(|i| f64::from_le_bytes(chunk[i * 8..i * 8 + 8].try_into().expect("fixed row")));
+        let (vertices, remainder) = row.as_chunks::<24>();
+        debug_assert!(remainder.is_empty(), "validated row");
+        for (vertex, chunk) in v.iter_mut().zip(vertices) {
+            let (columns, remainder) = chunk.as_chunks::<8>();
+            debug_assert!(remainder.is_empty());
+            let d = std::array::from_fn(|i| f64::from_le_bytes(columns[i]));
             *vertex = self.vertex(d, f)?;
         }
         let [first, last] = [v.iter().map(|x| band(x.t)).min().unwrap(), v.iter().map(|x| band(x.t)).max().unwrap()];
@@ -150,7 +154,7 @@ pub(super) fn legend(nodes: &mut Vec<OverlayNode>, f: &Figure) -> Result<()> {
             None,
         ));
     }
-    nodes.push(label(&caption("node", range, unit), left, h - 26., width, [0., 0.])?);
+    nodes.push(label(&caption("color scale", range, unit), left, h - 26., width, [0., 0.])?);
     nodes.push(label(
         "Linear field: 16 equal bands; lower included, last includes high",
         left,

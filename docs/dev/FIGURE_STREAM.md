@@ -144,7 +144,7 @@ recomputed physical field. Band i covers
 `a+(b-a)*i/16 <= value < a+(b-a)*(i+1)/16`; the final band also includes b.
 These are mathematical interval definitions, evaluated in binary64 normalized
 coordinates. Each band has the monotone palette color evaluated at its interval
-midpoint; the top legend shows 16 equal-width swatches, the range and its unit,
+midpoint; the top legend shows 16 equal-width swatches, the declared color scale and its unit (not the observed extrema),
 and the boundary convention. A constant plateau exactly on a band boundary is
 assigned to the upper band (except b, which belongs to the last band).
 
