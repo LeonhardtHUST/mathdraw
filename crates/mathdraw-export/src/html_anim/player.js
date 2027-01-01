@@ -988,6 +988,38 @@
     ctx.restore();
   }
 
+  async function decodePlayerRasters(rasters) {
+    for (const [id, raster] of rasters.entries()) {
+      try {
+        if (typeof createImageBitmap !== "function") throw new Error("bitmap decoder unavailable");
+        raster.bitmap = await createImageBitmap(new Blob([raster.bytes], { type: "image/png" }));
+        if (raster.bitmap.width !== raster.widthPx || raster.bitmap.height !== raster.heightPx) {
+          throw new Error("decoded dimensions differ from the raster table");
+        }
+      } catch (err) {
+        for (const loaded of rasters) {
+          loaded.bitmap?.close();
+          loaded.bitmap = null;
+        }
+        throw new Error(`Incomplete animation: raster ${id} (PNG): ${err?.message ?? String(err)}`);
+      }
+    }
+  }
+
+  function drawRaster(ctx, asset, op) {
+    if (!asset?.bitmap) throw new Error(`Incomplete frame: raster ${op.assetId} not decoded`);
+    ctx.save();
+    if (op.clipPath) {
+      tracePath(ctx, op.clipPath);
+      ctx.clip("evenodd");
+    }
+    ctx.globalAlpha *= op.opacity / 255.0;
+    ctx.imageSmoothingEnabled = asset.interpolate;
+    ctx.transform(...op.affine);
+    ctx.drawImage(asset.bitmap, 0, 0, 1, 1);
+    ctx.restore();
+  }
+
   function renderFrameToCanvas2D(doc, frame, targetCanvas, viewTransform) {
     const W = targetCanvas.width;
     const H = targetCanvas.height;
@@ -1089,20 +1121,7 @@
         }
         ctx.stroke();
       } else if (op.op === OP_DRAW_RASTER) {
-        const asset = doc.rasters[op.assetId];
-        if (asset && asset.bitmap) {
-          ctx.save();
-          if (op.clipPath) {
-            tracePath(ctx, op.clipPath);
-            ctx.clip("evenodd");
-          }
-          ctx.globalAlpha *= op.opacity / 255.0;
-          ctx.imageSmoothingEnabled = asset.interpolate;
-          const [a, b, c, d, e, f] = op.affine;
-          ctx.transform(a, b, c, d, e, f);
-          ctx.drawImage(asset.bitmap, 0, 0, 1, 1);
-          ctx.restore();
-        }
+        drawRaster(ctx, doc.rasters[op.assetId], op);
       }
     }
   }
@@ -1165,12 +1184,13 @@
       return;
     }
 
-    // Pre-decode embedded PNG rasters if any
-    for (const r of doc.rasters) {
-      try {
-        const blob = new Blob([r.bytes], { type: "image/png" });
-        r.bitmap = await createImageBitmap(blob);
-      } catch (_) {}
+    // Do not start playback or publish a ready state for a partly decoded document.
+    try {
+      await decodePlayerRasters(doc.rasters);
+    } catch (err) {
+      statusEl.textContent = err.message;
+      for (const control of [btnPlay, scrubber, speedSel, btnReset]) control.disabled = true;
+      return;
     }
 
     const { widthPt, heightPt, fpsNum, fpsDen, playbackMode } = doc.header;
