@@ -14,6 +14,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from publication_checks import check_output
+
 VALID_TARGET_RE = re.compile(r"^[a-z_][a-zA-Z0-9_']*$")
 MODULE_DECL_RE = re.compile(r"^\s*module\s+([A-Z][A-Za-z0-9_.]*)\b")
 
@@ -257,19 +259,11 @@ def output_paths(out_path: Path, both: bool) -> list[Path]:
             for suffix in (".pdf", ".svg")]
 
 
-def check_output(path: Path):
-    with path.open("rb") as stream:
-        header = stream.read(1024)
-    valid = header.startswith(b"%PDF-") if path.suffix == ".pdf" else re.search(rb"<svg(?:\s|>)", header)
-    if not valid:
-        raise ValueError(f"Missing or invalid {path.suffix} output: {path}")
-
-
 class RecoveryError(OSError):
     """The previous version must remain available for manual recovery."""
 
 
-def publish_outputs(staged, targets):
+def publish_outputs(staged, targets, expected_snap=None):
     """Prepare every file before the first rename. Undo a partially completed publication."""
     backups = {}
     for source, target in zip(staged, targets, strict=True):
@@ -280,6 +274,9 @@ def publish_outputs(staged, targets):
             backup = source.with_name("previous" + source.suffix)
             os.link(target, backup)
             backups[target] = backup
+
+    if expected_snap is not None and snapshot_watch_state(expected_snap) != expected_snap:
+        return False
 
     published = []
     try:
@@ -293,6 +290,7 @@ def publish_outputs(staged, targets):
         except OSError as exc:
             raise RecoveryError(f"Restoration failed, retained files in {staged[0].parent}") from exc
         raise
+    return True
 
 
 def restore_output(target, backup):
@@ -308,9 +306,8 @@ def render_outputs(exe, targets, env, expected_snap):
         staged = [temp / ("result" + p.suffix.lower()) for p in targets]
         if subprocess.run([str(exe), *map(str, staged)], env=env).returncode:
             return False, {}
-        if expected_snap is not None and snapshot_watch_state(expected_snap) != expected_snap:
+        if not publish_outputs(staged, targets, expected_snap):
             return False, {"stale": True}
-        publish_outputs(staged, targets)
         return True, {}
     except RecoveryError:
         temp = None
@@ -486,7 +483,10 @@ def main():
         with daemon_socket(repo_root) as sock:
             if args.watch:
                 return run_watch_loop(args, src_path, out_path, repo_root, lab_root, sock)
-            ok, _ = run_once(args, src_path, out_path, repo_root, lab_root, sock)
+            ok, result = run_once(args, src_path, out_path, repo_root, lab_root, sock,
+                                  snapshot_watch_state([src_path]))
+            if result.get("stale"):
+                print("Source changed while rendering; output not published", file=sys.stderr)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
     if not ok:

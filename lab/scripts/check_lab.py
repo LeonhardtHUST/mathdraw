@@ -330,8 +330,8 @@ def check_publication(tmp_dir: Path):
     for existing in (False, True):
         with tempfile.TemporaryDirectory(dir=target_dir) as directory:
             staged = [Path(directory) / "new.pdf", Path(directory) / "new.svg"]
-            staged[0].write_bytes(b"%PDF-1.7\n")
-            staged[1].write_bytes(b"<svg></svg>")
+            shutil.copyfile(REPO_ROOT / "assets/p35_samples/atlas_multipage.pdf", staged[0])
+            staged[1].write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
             if existing:
                 targets[0].write_bytes(b"previous PDF")
             with patch.object(os, "replace", side_effect=fail_svg):
@@ -351,9 +351,13 @@ def check_publication_recovery(tmp_dir: Path):
     targets[1].write_bytes(b"saved SVG")
     rename = os.replace
 
+    run = subprocess.run
+
     def render(cmd, **kwargs):
-        Path(cmd[1]).write_bytes(b"%PDF-1.7\n")
-        Path(cmd[2]).write_bytes(b"<svg></svg>")
+        if cmd[0] != "driver":
+            return run(cmd, **kwargs)
+        shutil.copyfile(REPO_ROOT / "assets/p35_samples/atlas_multipage.pdf", cmd[1])
+        Path(cmd[2]).write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
         return subprocess.CompletedProcess(cmd, 0)
 
     def fail_after_pdf(source, destination):
@@ -515,6 +519,7 @@ def check_builds(tmp_dir):
 
 def run_checks(full):
     check_static_hygiene()
+    subprocess.run([sys.executable, "-B", str(LAB_ROOT / "scripts/check_publication.py")], check=True)
     jobs = review_jobs()
     if not full:
         jobs = jobs[:4]

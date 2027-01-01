@@ -6,7 +6,7 @@ Experimental high-level Haskell library and CLI built strictly on top of `MathDr
 
 - GHC and the dependencies listed in [mathdraw-lab.cabal](mathdraw-lab.cabal) and [mathdraw.cabal](../haskell/mathdraw.cabal). Both `cabal` and GHC's bundled Cabal library use these manifests. When running without the `cabal` executable, make dependencies available to GHC via its package databases or `GHC_PACKAGE_PATH`. The CLI registers the two local libraries in `lab/.ghc-pkg-db/`.
 - Built `mathdraw-daemon` binary (`target/release/mathdraw-daemon`, or `MATHDRAW_DAEMON` env var, or `mathdraw daemon` on `PATH`)
-- Python 3.10+ and `pdfinfo`. The text checks use `fc-match` with Noto Naskh Arabic, Noto Sans Hebrew and Noto Sans CJK SC. The full pixel checks use Pillow, `pdftoppm` and `rsvg-convert`. The formula example uses LaTeX and `dvisvgm`.
+- Python 3.10+; Lab PDF publication requires `qpdf` 11+ on PATH. SVG-only publication uses Python’s standard XML parser. The verification suite also uses `pdfinfo`. The text checks use `fc-match` with Noto Naskh Arabic, Noto Sans Hebrew and Noto Sans CJK SC. The full pixel checks use Pillow, `pdftoppm` and `rsvg-convert`. The formula example uses LaTeX and `dvisvgm`.
 
 ## Quickstart
 
@@ -28,6 +28,8 @@ Use `--target <identifier>` to select any top-level `Figure` binding (restricted
 lab/scripts/mathdraw-lab lab/demos/QuickPlot2D.hs --target envelope -o lab/out/env.svg
 lab/scripts/mathdraw-lab lab/demos/StyleReplications.hs --target gauss01Paper -o lab/out/gauss_paper.pdf
 ```
+
+The CLI stages outputs before replacing the current version. It parses SVG to the end of the document and checks the SVG namespace. For generated PDFs, it requires a final end marker, a clean qpdf structural check, a positive page count consistent with the page tree, and page content streams. A missing checker or a malformed file fails the attempt without firing the render hook. With `--both`, both candidates must pass before either is renamed. These are structural checks, not checks of figure meaning, font coverage or visual fidelity.
 
 ### 3. Edit Local Helper Modules & Live Refresh (`--watch`)
 
