@@ -13,6 +13,16 @@ python3 -I -B /absolute/mathdraw/scripts/mathdraw_mcp \
   --root /absolute/private-job --mathdraw /absolute/mathdraw/target/release/mathdraw
 ```
 
+In a packaged release the same adapter is available at
+`<prefix>/share/mathdraw/<version>/scripts/mathdraw_mcp`; pass this absolute
+directory in place of the checkout directory. The versioned native executable
+is `<prefix>/libexec/mathdraw/<version>/mathdraw`. Pin both to the same release
+version. The sample `<prefix>/share/mathdraw/<version>/examples/figure-stream/render.py`
+and `decay.csv` are also shipped. These optional tools use the installer’s
+existing Python 3 runtime (3.11+ for MCP); there are no new package dependencies,
+automatic MCP registration, background processes or changes to the default
+runtime profile.
+
 For a client with `command` and `args` fields, use the absolute Python executable as `command` and the tokens after `python3` above as `args`. Both paths are trusted **startup configuration**, never tool arguments. Use pipes, not a PTY or socket. Version negotiation supports `2025-11-25`; send `initialize`, then `notifications/initialized`. `tools/list`, `tools/call`, `ping` and `notifications/cancelled` are supported. Tool results are small JSON objects in the standard text content block. Tool errors set `isError:true` and include a stable code; invalid RPC requests use JSON-RPC errors.
 
 | Tool | Arguments | Result |

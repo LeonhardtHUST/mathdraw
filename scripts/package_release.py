@@ -102,6 +102,24 @@ def docs(share):
         dest.write_text(text, encoding="utf-8")
 
 
+def figure_tools(share):
+    """Ship only reviewed optional source files; never copy caches or working directories."""
+    files = {
+        "scripts/mathdraw_mcp": ("__main__.py", "contract.py", "store.py", "worker.py", "README.md"),
+        "examples/figure-stream": ("render.py", "decay.csv"),
+    }
+    for directory, names in files.items():
+        output = share / directory
+        output.mkdir(parents=True)
+        for name in names:
+            shutil.copy2(ROOT / directory / name, output / name)
+
+
+def file_inventory(folder):
+    return {str(p.relative_to(folder)): digest(p) for base in (folder / "share", folder / "bin")
+            for p in sorted(base.rglob("*")) if p.is_file()}
+
+
 def stage(folder, meta, version):
     share = folder / "share"
     (folder / "bin").mkdir(parents=True)
@@ -120,6 +138,7 @@ def stage(folder, meta, version):
             shutil.copytree(ROOT / asset_dir, share / asset_dir)
     shutil.copy2(ROOT / "examples/cas/cas_adapter.py", share)
     docs(share)
+    figure_tools(share)
     floors = {}
     for filename in BINARIES:
         binary = Path(meta["target_directory"]) / "release" / filename
@@ -137,8 +156,7 @@ def stage(folder, meta, version):
                     lab_kit=f"mathdraw-lab-{version}-source.tar.gz",
                     glibc_baseline=".".join(map(str, GLIBC_MAX)), glibc_required=floors)
     (share / "manifest.json").write_text(json.dumps(manifest, indent=2))
-    inventory = {str(p.relative_to(folder)): digest(p) for base in (share, folder / "bin")
-                 for p in sorted(base.rglob("*")) if p.is_file()}
+    inventory = file_inventory(folder)
     (folder / "files.json").write_text(json.dumps(inventory, indent=2))
     return hs
 

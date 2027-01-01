@@ -23,7 +23,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: /usr/bin/python3 -B scripts/check_hygiene.py
+      - run: cargo build --locked --bin mathdraw
       - run: /usr/bin/python3 -B -m unittest discover -s scripts/tests
+        env:
+          MATHDRAW_TEST_BIN: ${{ github.workspace }}/target/debug/mathdraw
+      - run: /usr/bin/python3 -B -m unittest discover -s examples/figure-stream
+      - run: /usr/bin/python3 -B scripts/tests/test_release_figures.py --share "$PWD" --mathdraw "$PWD/target/debug/mathdraw"
       - run: /usr/bin/python3 -B lab/scripts/check_publication.py
       - run: /usr/bin/python3 -B lab/scripts/check_artifact_inspection.py
 
