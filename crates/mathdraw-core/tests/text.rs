@@ -41,7 +41,9 @@ fn check_reference(r: Reference) {
         shaping.features.push((t.into(), v.parse().unwrap()));
     }
     let run = shape_text(&TextSpec { font: f, shaping, size_pt: 12. }, &r.text).unwrap();
-    assert_eq!(format!("{:x}", Sha256::digest(run.font.bytes())), r.sha256);
+    let digest: [u8; 32] = Sha256::digest(run.font.bytes()).into();
+    let actual: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(actual, r.sha256);
     assert_eq!(run.items.len(), r.items.len());
     let mut pen = [0., 0.];
     for (item, row) in run.items.iter().zip(&r.items) {
