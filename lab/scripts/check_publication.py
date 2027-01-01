@@ -1,6 +1,8 @@
 """Offline tests of the Lab CLI publication gate. Render fixtures stand in for GHC and the daemon."""
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import hashlib
 import io
+import json
 from pathlib import Path
 import runpy
 import sys
@@ -34,24 +36,25 @@ class Publication(unittest.TestCase):
         )
         self.fixture.chmod(0o700)
 
-    def run_cli(self, pdf, svg, both=True):
+    def run_cli(self, pdf, svg, both=True, receipt=False):
         self.fixture.with_suffix(".pdf").write_bytes(pdf)
         self.fixture.with_suffix(".svg").write_bytes(svg)
 
         def render(args, src, out, repo, lab, sock, expected_snap=None):
-            return cli.render_outputs(self.fixture, cli.output_paths(out, args.both), {}, expected_snap)
+            return cli.render_outputs(self.fixture, cli.output_paths(out, args.both), {}, expected_snap, args.receipt)
 
-        argv = [str(COMMAND), str(self.source), "-o", str(self.pdf)]
+        argv = [str(COMMAND), str(self.source), "-o", str(self.pdf)] + (["--receipt"] if receipt else [])
         with patch.object(sys, "argv", argv + (["--both"] if both else [])), \
              patch.object(cli, "daemon_socket", return_value=nullcontext("fixture")), \
              patch.object(cli, "build_and_render", side_effect=render), \
              patch.object(cli, "on_publish") as on_publish, \
-             redirect_stderr(io.StringIO()) as stderr, redirect_stdout(io.StringIO()):
+             redirect_stderr(io.StringIO()) as stderr, redirect_stdout(io.StringIO()) as stdout:
             try:
                 runpy.run_path(str(COMMAND), run_name="__main__")
                 code = 0
             except SystemExit as exc:
                 code = exc.code
+        self.stdout = stdout.getvalue()
         return code, on_publish.call_count, stderr.getvalue()
 
     def test_positive_and_preserve_both_after_bad_second_file(self):
@@ -65,6 +68,21 @@ class Publication(unittest.TestCase):
                 rc, calls, _ = self.run_cli(changed_pdf, bad)
                 self.assertEqual((rc, calls), (1, 0))
                 self.assertEqual((self.pdf.read_bytes(), self.svg.read_bytes()), (PDF, new_svg))
+
+    def test_receipt_identifies_this_publication_not_last_good_on_failure(self):
+        new = SVG.replace(b"1 1", b"5 5")
+        self.assertEqual(self.run_cli(PDF, new, receipt=True), (0, 1, ""))
+        event = json.loads(self.stdout)
+        self.assertEqual((event["event"], event["input_scope"], event["validation"]),
+                         ("mathdraw.lab.published", "entry-file", "structure-only"))
+        self.assertEqual(event["tracked_inputs"], [{"path": str(self.source),
+                         "sha256": hashlib.sha256(self.source.read_bytes()).hexdigest()}])
+        self.assertEqual(event["artifacts"], [{"path": str(p), "bytes": len(b), "sha256": hashlib.sha256(b).hexdigest()}
+                         for p, b in [(self.pdf, PDF), (self.svg, new)]])
+        self.source.write_text("figure = broken")
+        self.assertEqual(self.run_cli(PDF, b"<svg ", receipt=True)[:2], (1, 0))
+        self.assertEqual(self.stdout, "")
+        self.assertEqual(self.svg.read_bytes(), new)
 
     def test_reject_broken_pdf_and_preserve_previous(self):
         for bad in [b"%PDF-1.7\n", PDF[:-6], PDF + b"junk", PDF.replace(b"xref\n0 7", b"broken!!"),

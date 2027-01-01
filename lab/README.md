@@ -31,6 +31,8 @@ lab/scripts/mathdraw-lab lab/demos/StyleReplications.hs --target gauss01Paper -o
 
 The CLI stages outputs before replacing the current version. It parses SVG to the end of the document and checks the SVG namespace. For generated PDFs, it requires a final end marker, a clean qpdf structural check, a positive page count consistent with the page tree, and page content streams. A missing checker or a malformed file fails the attempt without firing the render hook. With `--both`, both candidates must pass before either is renamed. These are structural checks, not checks of figure meaning, font coverage or visual fidelity.
 
+Pass `--receipt` to append one JSON line (`event: "mathdraw.lab.published"`) to ordinary CLI output **after** successful replacement. It records the selected target, SHA-256 of each staged artifact, and the tracked source hashes checked immediately before publication. Single-shot checks only the entry source; watch checks the local Haskell files discovered by its dependency scan. External data, fonts, tools and build caches are not attested. Failure/staleness emits no success receipt; an older file remaining on disk is not evidence for the new attempt.
+
 ### 3. Edit Local Helper Modules & Live Refresh (`--watch`)
 
 `mathdraw-lab` adds the source file's directory to GHC's search path. The watcher reads the local import graph from `ghc -M`, including nested modules, and keeps the last known dependencies during a compile error. Files changed while rendering trigger a fresh build before publication.

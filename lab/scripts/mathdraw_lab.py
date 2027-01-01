@@ -1,6 +1,7 @@
 """Compile and publish Lab figures using the packages declared by Cabal."""
 import argparse
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -263,11 +264,21 @@ class RecoveryError(OSError):
     """The previous version must remain available for manual recovery."""
 
 
-def publish_outputs(staged, targets, expected_snap=None):
+def artifact_identity(source, target):
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"path": str(target), "bytes": source.stat().st_size, "sha256": digest.hexdigest()}
+
+
+def publish_outputs(staged, targets, expected_snap=None, artifacts=None):
     """Prepare every file before the first rename. Undo a partially completed publication."""
     backups = {}
     for source, target in zip(staged, targets, strict=True):
         check_output(source)
+        if artifacts is not None:
+            artifacts.append(artifact_identity(source, target))
         if target.is_symlink() or (target.exists() and not target.is_file()):
             raise ValueError(f"Expected a regular file at {target}")
         if len(targets) > 1 and target.exists():
@@ -300,15 +311,24 @@ def restore_output(target, backup):
         os.replace(backup, target)
 
 
-def render_outputs(exe, targets, env, expected_snap):
+def render_outputs(exe, targets, env, expected_snap, with_receipt=False):
+    if with_receipt and (not expected_snap or None in expected_snap.values()):
+        raise ValueError("Cannot identify every tracked input for this publication")
     temp = Path(tempfile.mkdtemp(prefix=".mdlab_", dir=targets[0].parent))
     try:
         staged = [temp / ("result" + p.suffix.lower()) for p in targets]
         if subprocess.run([str(exe), *map(str, staged)], env=env).returncode:
             return False, {}
-        if not publish_outputs(staged, targets, expected_snap):
+        artifacts = [] if with_receipt else None
+        if not publish_outputs(staged, targets, expected_snap, artifacts):
             return False, {"stale": True}
-        return True, {}
+        if artifacts is None:
+            return True, {}
+        inputs = [{"path": str(path), "sha256": state[1].hex()}
+                  for path, state in sorted(expected_snap.items())]
+        return True, {"receipt": {"event": "mathdraw.lab.published", "version": 1,
+                                  "tracked_inputs": inputs, "artifacts": artifacts,
+                                  "validation": "structure-only"}}
     except RecoveryError:
         temp = None
         raise
@@ -377,7 +397,7 @@ main = do
 
     t_ren0 = time.perf_counter()
     env = dict(os.environ, MATHDRAW_SOCKET=shared_sock)
-    ok, timings = render_outputs(exe_path, output_paths(out_path, args.both), env, expected_snap)
+    ok, timings = render_outputs(exe_path, output_paths(out_path, args.both), env, expected_snap, args.receipt)
     finished = time.perf_counter()
     timings.update(compile_ms=compile_ms, render_ms=(finished - t_ren0)*1000, total_ms=(finished - t_total0)*1000)
     return ok, timings
@@ -396,6 +416,13 @@ def invoke_on_render(cmd_str: str, out_path: Path):
     if not argv:
         return
     subprocess.run([*argv, str(out_path)], check=False)
+
+
+def print_receipt(args, src_path, result):
+    if args.receipt:
+        receipt = dict(result["receipt"], source=str(src_path), target=args.target,
+                       input_scope="watched-haskell-files" if args.watch else "entry-file")
+        print(json.dumps(receipt, ensure_ascii=True), flush=True)
 
 
 def on_publish(args, out_path, preview_opened=False):
@@ -442,6 +469,7 @@ def run_watch_loop(args, src_path, out_path, repo_root, lab_root, sock_path):
             continue
         print(f"[watch] published {out_path.name} (compile={timings['compile_ms']:.1f}ms, "
               f"render={timings['render_ms']:.1f}ms, total={timings['total_ms']:.1f}ms)", flush=True)
+        print_receipt(args, src_path, timings)
         on_publish(args, out_path, preview_opened)
         preview_opened = True
 
@@ -451,6 +479,7 @@ def main():
     parser.add_argument("source", help="Path to user .hs figure file")
     parser.add_argument("-o", "--output", help="Output .pdf or .svg path")
     parser.add_argument("--both", action="store_true", help="Export both .pdf and .svg in one session")
+    parser.add_argument("--receipt", action="store_true", help="Print a JSON line identifying each successful publication")
     parser.add_argument("--target", default="figure", help="Top-level Figure identifier (default: figure)")
     parser.add_argument("--module", dest="explicit_module", help="Explicit module name override")
     parser.add_argument("--watch", action="store_true", help="Watch source and local .hs files for live rebuilds")
@@ -491,4 +520,5 @@ def main():
         sys.exit(str(error))
     if not ok:
         sys.exit(1)
+    print_receipt(args, src_path, result)
     on_publish(args, out_path)
