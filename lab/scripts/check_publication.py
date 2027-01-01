@@ -18,6 +18,25 @@ SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 L1 1"/></svg>'
 COMMAND = ROOT / "lab/scripts/mathdraw-lab"
 
 
+def one_page_pdf_with_inherited_box():
+    # The aspect and stream are ordinary; only the MediaBox location and indirection are varied.
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox 5 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+            b"<< /Length 4 >>\nstream\nq Q\nendstream", b"[0 0 50 30]"]
+    body = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for n, obj in enumerate(objs, 1):
+        offsets.append(len(body))
+        body.extend(f"{n} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(body)
+    body.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets:
+        body.extend(f"{offset:010} 00000 n \n".encode())
+    body.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    return bytes(body)
+
+
 class Publication(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -88,6 +107,8 @@ class Publication(unittest.TestCase):
         for bad in [b"%PDF-1.7\n", PDF[:-6], PDF + b"junk", PDF.replace(b"xref\n0 7", b"broken!!"),
                     PDF.replace(b"/Kids [3 0 R", b"/Kids [9 0 R"),
                     PDF.replace(b"/Count 2", b"/Count 1"),
+                    PDF.replace(b"/MediaBox", b"/NotA_Box"),
+                    PDF.replace(b"[0 0 200 120]", b"[0 0 000 120]"),
                     PDF.replace(b"/Contents 4 0 R", b"/Contents 9 0 R")]:
             with self.subTest(size=len(bad), tail=bad[-30:]):
                 self.assertNotEqual(bad, PDF)
@@ -110,6 +131,11 @@ class Publication(unittest.TestCase):
             self.assertEqual(cli.render_outputs(self.fixture, [self.pdf, self.svg], {}, snapshot),
                              (False, {"stale": True}))
         self.assertEqual((self.pdf.read_bytes(), self.svg.read_bytes()), (PDF, SVG))
+
+    def test_inherited_indirect_page_size(self):
+        pdf = one_page_pdf_with_inherited_box()
+        self.assertEqual(self.run_cli(pdf, SVG, both=False), (0, 1, ""))
+        self.assertEqual(self.pdf.read_bytes(), pdf)
 
     def test_missing_pdf_parser_blocks_pdf_not_svg(self):
         with patch.dict("os.environ", PATH=""):
