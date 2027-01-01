@@ -41,12 +41,12 @@ Each request and response occupies one LF-terminated line and must be flushed pr
 1. Keep a persistent process reading lines and dispatching serially. Start your solver engine and respond to `hello` with `v: 2`, `expression_schema: 1`, and actual supported `ops`.
 2. Parse canonical expressions into your CAS representation. For `ssi.singularities`, solve $f = 0$, $g = 0$, and $\nabla f \times \nabla g = 0$ for isolated real roots, reporting an honest `completeness` value. For `expr.differentiate`, return simplified canonical syntax.
 3. Enforce an internal solver timeout leaving margin for serialization. Log diagnostics to `stderr`. Test headless. Close solver handles and reap child processes on EOF while staying in the managed process group.
-4. Validate handshake and consecutive solves with `mathdraw --check --cas-adapter /absolute/path` (add `--strict` to also check formula backends). Run protocol regressions with `cargo test --release -p mathdraw-cas-worker`.
+4. Validate handshake and consecutive solves with `mathdraw --check --cas-adapter /absolute/path` (`--strict` selects the full profile, including Haskell and both formula backends). Run protocol regressions with `cargo test --release -p mathdraw-cas-worker`.
 
 ## Health Checks, Lazy Start & Fallback
 
-- **Lazy Startup**: `mathdraw daemon` does not block numerical/geometry sessions waiting for Giac or custom CAS startup; CAS workers spawn lazily on the first symbolic request. Explicit verification runs via `mathdraw --check [--cas-adapter /PATH]`.
-- **`--check` Matrix**: Bypasses the SSI cache and runs four sequential requests per worker (numerical fallback does not count as success):
+- **Lazy Startup**: `mathdraw daemon` does not block numerical/geometry sessions waiting for Giac or custom CAS startup; CAS workers spawn lazily on the first symbolic request. Explicit symbolic verification uses `mathdraw --check --profile symbolic [--cas-adapter /PATH]`. Bare `--check` is the core profile and does not start Giac.
+- **Symbolic profile matrix**: Bypasses the SSI cache and runs four sequential requests per worker (numerical fallback does not count as success):
 
 | Zero Level Sets | Expected Points |
 | --- | --- |

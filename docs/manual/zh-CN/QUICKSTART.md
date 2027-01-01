@@ -15,9 +15,12 @@ MathDraw 采用「**后台几何守护进程 + Haskell 绘图客户端**」架�
 ### 第 1 步：检查安装环境
 
 ```bash
-mathdraw --check
-# 将可选检查的警告也视为失败，包括 LaTeX（含 dvisvgm）与 Typst
-mathdraw --check --strict
+mathdraw --check                 # 基础检查：两个守护进程会话及 PDF/SVG/GLB，无需 Giac、GHC
+mathdraw --check --profile haskell    # 另行编译并运行已安装的离线模板
+mathdraw --check --profile symbolic   # 另行验证 Giac 求解
+mathdraw --check --profile typeset    # 实际调用 LaTeX 和 Typst 排版
+mathdraw --check --profile animation  # 编码、解码 MDVA 并生成离线 HTML
+mathdraw --check --strict             # 全部功能，任何一项失败都不通过
 ```
 
 ### 第 2 步：在终端 1 启动守护进程

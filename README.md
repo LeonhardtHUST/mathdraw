@@ -285,7 +285,7 @@ To assemble the full bookmarked review compendium (`review/mathdraw_demos.pdf`, 
 python3 -B scripts/assemble_review.py --run --strict --full --animations sample
 ```
 
-For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and verify your environment with `mathdraw --check` (add `--strict` to also check LaTeX/Typst).
+For prebuilt release tarballs (`mathdraw-*-linux-x86_64.tar.gz`), verify `SHA256SUMS`, run `python3 install.py --prefix "$HOME/.local"`, and run `mathdraw --check`. The default install/activation profile is **core**: it opens two private daemon sessions and checks real geometry and PDF/SVG/GLB output without requiring Giac, GHC or typesetting tools. It makes no claim about unrequested capabilities. Select `--profile symbolic|typeset|haskell|animation` on the installer or self-check when that additional capability matters. `--strict` is an alias for `--profile full`: all capabilities must pass before activation.
 
 ## Live Preview
 
@@ -320,7 +320,7 @@ Common `mathdraw` commands:
 
 ```sh
 mathdraw --version                                          # Print binary, Core RPC, and CAS protocol versions
-mathdraw --check [--strict]                                 # Verify daemon, Giac, and optional LaTeX/Typst (--strict fails on missing tools)
+mathdraw --check [--profile core|symbolic|typeset|haskell|animation|full]  # --strict selects full
 mathdraw daemon [--socket PATH] [--max-cache-mb 512] [--max-transform-mb 512]  # Start the geometry & rendering daemon (default socket: /tmp/mathdraw-daemon.sock)
 mathdraw wrap-html anim.mdva anim.html [--title "My Anim"]  # Bundle an MDVA vector animation into a standalone offline HTML player
 ```

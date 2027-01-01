@@ -52,9 +52,9 @@ def active(entry):
     return version
 
 
-def activate(entry, version, roots, strict):
+def activate(entry, version, roots, profile):
     binary = roots["bin"] / "mathdraw"
-    subprocess.run([binary, "--check"] + (["--strict"] if strict else []), check=True)
+    subprocess.run([binary, "--check", "--profile", profile], check=True)
     entry.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=entry.parent) as tmp:
         link = Path(tmp) / "mathdraw"
@@ -63,7 +63,7 @@ def activate(entry, version, roots, strict):
     print(f"Active MathDraw {version} at {entry}. Restart any running daemon.")
 
 
-def install(prefix, source, version, entry, strict):
+def install(prefix, source, version, entry, profile):
     roots = locations(prefix, version)
     inventory = json.loads((source / "files.json").read_text())
     files = verify({k: source / k for k in roots}, inventory)
@@ -83,7 +83,7 @@ def install(prefix, source, version, entry, strict):
                 (Path(tmp) / key).rename(root)
                 published.append(root)
         verify(roots, inventory)
-        activate(entry, version, roots, strict)
+        activate(entry, version, roots, profile)
     except BaseException:
         if active(entry) != version:
             for path in published:
@@ -106,7 +106,9 @@ def uninstall(entry, version, current, receipt, files, roots):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
-    parser.add_argument("--strict", action="store_true")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--profile", choices=("core", "symbolic", "typeset", "haskell", "animation", "full"), default="core")
+    checks.add_argument("--strict", action="store_const", dest="profile", const="full", help="alias for --profile full")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--activate", metavar="VERSION")
     action.add_argument("--uninstall", metavar="VERSION")
@@ -117,14 +119,14 @@ def main():
     if not (args.activate or args.uninstall):
         source = Path(__file__).resolve().parent
         manifest = json.loads((source / "share/manifest.json").read_text())
-        install(prefix, source, checked_version(manifest["version"]), entry, args.strict)
+        install(prefix, source, checked_version(manifest["version"]), entry, args.profile)
         return
     version = checked_version(args.activate or args.uninstall)
     roots = locations(prefix, version)
     receipt = roots["share"] / "files.json"
     files = verify(roots, json.loads(receipt.read_text()))
     if args.activate:
-        activate(entry, version, roots, args.strict)
+        activate(entry, version, roots, args.profile)
     else:
         uninstall(entry, version, current, receipt, files, roots)
 

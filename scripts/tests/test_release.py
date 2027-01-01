@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the actual distribution in a disposable prefix, outside the checkout."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -174,7 +175,7 @@ def check_required_giac(cli, root):
             env["NO_COLOR"] = "1"
         master, slave = pty.openpty()
         try:
-            result = subprocess.run([cli, "--check"], env=env, stdout=slave,
+            result = subprocess.run([cli, "--check", "--profile", "symbolic"], env=env, stdout=slave,
                                     stderr=subprocess.DEVNULL, timeout=20)
             assert result.returncode == 1
             assert (b"\x1b[" in os.read(master, 4096)) != no_color
@@ -244,28 +245,43 @@ def check_runtime(cli, share, root):
         broken = root / "typst"
         broken.symlink_to("/bin/false")
         missing = dict(env, PATH=str(root) + os.pathsep + env["PATH"])
-        assert "[WARN] Typesetting / Typst" in run(cli, "--check", env=missing)
+        assert "Typesetting /" not in run(cli, "--check", env=missing)
         assert "[FAIL] Typesetting / Typst" in run(cli, "--check", "--strict", env=missing, code=1)
         broken.unlink()
         log = run(cli, "--check", "--cas-adapter", "/bin/false", "--color", "always", env=env, code=1)
         assert "\x1b[31m[FAIL]" in log and "\x1b[32m[PASS]" in log
-        log = run(cli, "--check", "--color", "always", env=dict(env, PATH=str(root)), code=1)
-        assert "\x1b[33m[WARN]" in log and "[FAIL]" in log and "[SKIP]" in log
+        log = run(cli, "--check", "--profile", "full", "--color", "always", env=dict(env, PATH=str(root)), code=1)
+        assert "[FAIL]" in log and "[PASS]" in log
     finally:
         daemon.terminate()
         daemon.wait(timeout=5)
     assert not socket.exists()
 
 
-def check_package(root, folder):
+def check_package(root, folder, profile):
     prefix = root / "my prefix"
-    cmd = ["python3", folder / "install.py", "--prefix", prefix]
+    cmd = [sys.executable, folder / "install.py", "--prefix", prefix]
     version = json.loads((folder / "share/manifest.json").read_text())["version"]
     share = prefix / "share/mathdraw" / version
     cli = prefix / "bin/mathdraw"
-    print(run(*cmd, "--strict"))
-    check_runtime(cli, share, root)
-    check_required_giac(cli, root)
+    empty = root / "empty-path"
+    empty.mkdir()
+    without_tools = dict(os.environ, PATH=str(empty))
+    # No Giac, GHC, Cabal, LaTeX or Typst. The installed CLI must render real geometry.
+    log = run(*cmd, env=without_tools)
+    assert "[PASS] Rendering / HLR, PDF, SVG, GLB" in log and "[PASS] Runtime / socket and sessions" in log
+    assert "[PASS] Symbolic" not in log and "Giac availability not tested" in log
+    assert "[PASS] Animation" in run(cli, "--check", "--profile", "animation", env=without_tools)
+    run(cli, "--check", "--profile", "invalid", code=2)
+    run(cli, "--check", "--profile", "core", "--cas-adapter", "/bin/false", code=2)
+    for capability in ("symbolic", "typeset", "haskell"):
+        run(*cmd, "--activate", version, "--profile", capability, env=without_tools, code=1)
+        assert cli.resolve().is_file() and cli.resolve().parent.name == version
+    unavailable_rpc(cli, root, without_tools)
+    if profile == "full":
+        print(run(*cmd, "--activate", version, "--strict"))
+        check_runtime(cli, share, root)
+        check_required_giac(cli, root)
     manifest = share / "manifest.json"
     original = manifest.read_bytes()
     parsed_manifest = json.loads(original)
@@ -298,14 +314,22 @@ def check_package(root, folder):
     assert not cli.is_symlink() and user_file.read_text() == "keep"
     user_file.unlink()
     share.rmdir()
-    empty = root / "empty"
-    empty.mkdir()
-    run(sys.executable, *cmd[1:], env=dict(os.environ, PATH=str(empty)), code=1)
-    assert not cli.is_symlink() and not (prefix / "libexec/mathdraw" / version).exists()
+    old = prefix / "libexec/mathdraw/0.0.0/mathdraw"
+    old.parent.mkdir(parents=True)
+    old.write_text("#!/bin/sh\necho old-version\n")
+    old.chmod(0o755)
+    cli.symlink_to("../libexec/mathdraw/0.0.0/mathdraw")
+    run(*cmd, "--profile", "symbolic", env=without_tools, code=1)
+    assert run(cli).strip() == "old-version"
+    assert not share.exists() and not (prefix / "libexec/mathdraw" / version).exists()
 
 
 def main():
-    dist = Path(__file__).resolve().parents[2] / "target/dist"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("core", "full"), default="core")
+    parser.add_argument("--dist", type=Path, default=Path(__file__).resolve().parents[2] / "target/dist")
+    args = parser.parse_args()
+    dist = args.dist.resolve()
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], check=True, cwd=dist)
     files = [dist / line.split(maxsplit=1)[1] for line in (dist / "SHA256SUMS").read_text().splitlines()]
     archive, = [path for path in files if path.name.endswith("-linux-x86_64.tar.gz")]
@@ -313,7 +337,7 @@ def main():
         root = Path(temp)
         os.chdir(root)
         run("tar", "-xzf", archive)
-        check_package(root, root / archive.name.removesuffix(".tar.gz"))
+        check_package(root, root / archive.name.removesuffix(".tar.gz"), args.profile)
     print("Release checks passed")
 
 

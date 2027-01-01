@@ -17,14 +17,30 @@ fn help() -> String {
     format!(
         "Usage: mathdraw --help | --version
        mathdraw daemon {}
-       mathdraw --check [--strict] [--color auto|always|never] [--cas-adapter /PATH]
+       mathdraw --check [--profile core|symbolic|typeset|haskell|animation|full | --strict] [--color auto|always|never] [--cas-adapter /PATH]
        mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]",
         mathdraw_daemon::DAEMON_OPTIONS
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Core,
+    Symbolic,
+    Typeset,
+    Haskell,
+    Animation,
+    Full,
+}
+
+impl Profile {
+    fn includes(self, other: Self) -> bool {
+        self == Self::Full || self == other
+    }
+}
+
 struct Options {
-    strict: bool,
+    profile: Profile,
     color: bool,
     adapter: Option<PathBuf>,
 }
@@ -32,12 +48,24 @@ struct Options {
 fn options(args: &[String]) -> Result<Options, String> {
     let mut color = "auto";
     let mut adapter = None;
-    let mut strict = false;
+    let mut profile = None;
     let mut it = args.iter();
     while let Some(opt) = it.next() {
         match opt.as_str() {
             "--color" => color = it.next().ok_or("missing color")?,
-            "--strict" => strict = true,
+            "--strict" | "--profile" if profile.is_some() => return Err("specify only one check profile".into()),
+            "--strict" => profile = Some(Profile::Full),
+            "--profile" => {
+                profile = Some(match it.next().map(String::as_str) {
+                    Some("core") => Profile::Core,
+                    Some("symbolic") => Profile::Symbolic,
+                    Some("typeset") => Profile::Typeset,
+                    Some("haskell") => Profile::Haskell,
+                    Some("animation") => Profile::Animation,
+                    Some("full") => Profile::Full,
+                    _ => return Err("invalid --profile".into()),
+                });
+            }
             "--cas-adapter" => {
                 adapter = Some(PathBuf::from(
                     it.next().filter(|v| Path::new(v).is_absolute()).ok_or("expected absolute adapter path")?,
@@ -56,13 +84,16 @@ fn options(args: &[String]) -> Result<Options, String> {
         }
         _ => return Err("invalid --color".into()),
     };
-    Ok(Options { strict, color, adapter })
+    let profile = profile.unwrap_or(if adapter.is_some() { Profile::Symbolic } else { Profile::Core });
+    if adapter.is_some() && !profile.includes(Profile::Symbolic) {
+        return Err("--cas-adapter requires the symbolic or full profile".into());
+    }
+    Ok(Options { profile, color, adapter })
 }
 
 struct Report {
     options: Options,
     passed: u32,
-    warnings: u32,
     failed: u32,
     skipped: u32,
 }
@@ -73,7 +104,7 @@ impl Report {
         println!("{tag} {name}  {msg}");
     }
 
-    fn check<T>(&mut self, name: &str, optional: bool, job: impl FnOnce() -> Result<T, String>) -> Option<T> {
+    fn check<T>(&mut self, name: &str, job: impl FnOnce() -> Result<T, String>) -> Option<T> {
         let start = Instant::now();
         let result = job();
         let elapsed = format!("{} ms", start.elapsed().as_millis());
@@ -85,15 +116,22 @@ impl Report {
             }
             Err(e) => {
                 let msg = format!("{elapsed}  {e}");
-                if optional && !self.options.strict {
-                    self.warnings += 1;
-                    self.line("WARN", 33, name, &msg);
-                } else {
-                    self.failed += 1;
-                    self.line("FAIL", 31, name, &msg);
-                }
+                self.failed += 1;
+                self.line("FAIL", 31, name, &msg);
                 None
             }
+        }
+    }
+}
+
+fn symbolic(report: &mut Report, dir: &Path, adapter: Option<PathBuf>) {
+    for (label, path) in [("Giac", Some(dir.join("mathdraw-cas-worker"))), ("Adapter", adapter)] {
+        let Some(path) = path else { continue };
+        let mut client = CasWorkerClient::new(path.clone());
+        if let Some(identity) = report.check(&format!("Symbolic / {label} ({})", path.display()), || {
+            client.check(true).map(str::to_string).map_err(|e| format!("{e}. Check the adapter, Giac and PATH."))
+        }) {
+            println!("  {identity}");
         }
     }
 }
@@ -101,59 +139,44 @@ impl Report {
 fn check(dir: &Path, opts: Options) -> ExitCode {
     let deadline = Instant::now() + Duration::from_secs(150);
     let adapter = opts.adapter.clone();
-    let mut report = Report { options: opts, passed: 0, warnings: 0, failed: 0, skipped: 0 };
-    println!("MathDraw {VERSION}  |  {}", dir.display());
-    let share = report.check("Runtime / components", false, || runtime::components(dir));
-    let giac =
-        env::split_paths(&env::var_os("PATH").unwrap_or_default()).map(|dir| dir.join("giac")).find(|p| p.is_file());
-    println!("Giac executable  {}", giac.unwrap_or_else(|| "missing from PATH".into()).display());
-    let mut cas_ready = true;
-    for (label, path) in [("Giac", Some(dir.join("mathdraw-cas-worker"))), ("Adapter", adapter.clone())] {
-        let Some(path) = path else { continue };
-        let name = format!("Symbolic / {label} ({})", path.display());
-        let mut client = CasWorkerClient::new(path);
-        let result = report.check(&name, false, || {
-            client.check(true).map(str::to_string).map_err(|e| format!("{e}. Check the adapter, Giac and PATH."))
-        });
-        if let Some(identity) = result {
-            println!("  {identity}")
-        } else {
-            cas_ready = false
+    let profile = opts.profile;
+    let mut report = Report { options: opts, passed: 0, failed: 0, skipped: 0 };
+    println!("MathDraw {VERSION}  |  {}  |  profile: {profile:?}", dir.display());
+    let share = report.check("Runtime / components", || runtime::components(dir));
+    report.check("Geometry / transform, cut, boolean, SSI", checks::geometry);
+    report.check("Rendering / HLR, PDF, SVG, GLB", checks::render);
+    let service = report.check("Runtime / socket and sessions", || runtime::Service::start(dir, adapter.as_deref()));
+    if profile.includes(Profile::Symbolic) {
+        symbolic(&mut report, dir, adapter);
+    } else {
+        println!("Symbolic / not requested (Giac availability not tested)");
+    }
+    if profile.includes(Profile::Typeset) {
+        for backend in [FormulaBackend::LaTeX, FormulaBackend::Typst] {
+            report.check(&format!("Typesetting / {backend:?}"), || {
+                checks::formula(backend).map_err(|e| format!("{e}. Check {backend:?} tools and fonts."))
+            });
         }
     }
-    report.check("Geometry / transform, cut, boolean, SSI", false, checks::geometry);
-    report.check("Rendering / HLR, shading, transparency", false, checks::render);
-    for backend in [FormulaBackend::LaTeX, FormulaBackend::Typst] {
-        report.check(&format!("Typesetting / {backend:?}"), true, || {
-            checks::formula(backend).map_err(|e| format!("{e}. Check {backend:?} tools and fonts."))
-        });
+    if profile.includes(Profile::Animation) {
+        report.check("Animation / MDVA encode, decode and offline HTML", checks::animation);
     }
-    let service = if cas_ready && share.is_some() {
-        report.check("Runtime / socket and sessions", false, || runtime::Service::start(dir, adapter.as_deref()))
-    } else {
-        None
-    };
-    if let (Some(service), Some(share)) = (service, share) {
-        let result =
-            report.check("Haskell / offline Cabal and MathDraw.Core", false, || service.example(&share, deadline));
-        if result.is_some() {
-            report.check("Export / PDF, SVG, GLB", false, || checks::exports(service.dir.path()));
+    if profile.includes(Profile::Haskell) {
+        if let (Some(service), Some(share)) = (service, share) {
+            report.check("Haskell / offline Cabal and PDF, SVG, GLB", || {
+                service.example(&share, deadline)?;
+                checks::exports(service.dir.path())
+            });
         } else {
             report.skipped += 1;
-            report.line("SKIP", 33, "Export", "Haskell example failed");
+            report.line("SKIP", 33, "Haskell", "runtime unavailable");
         }
-    } else {
-        report.skipped += 1;
-        report.line("SKIP", 33, "Haskell and export", "runtime unavailable");
     }
     if Instant::now() >= deadline {
         report.line("FAIL", 31, "Runtime", "150 s check deadline exceeded");
         report.failed += 1;
     }
-    println!(
-        "{} passed, {} warnings, {} failed, {} skipped",
-        report.passed, report.warnings, report.failed, report.skipped
-    );
+    println!("{} passed, {} failed, {} skipped", report.passed, report.failed, report.skipped);
     if report.failed == 0 && report.skipped == 0 {
         ExitCode::SUCCESS
     } else {

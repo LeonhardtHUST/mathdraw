@@ -15,9 +15,12 @@ This guide uses **Core RPC v14**. Importing `MathDraw.Plain` brings both the pen
 ### Step 1: Verify your installation
 
 ```bash
-mathdraw --check
-# Treat optional check warnings as failures, including LaTeX (with dvisvgm) and Typst
-mathdraw --check --strict
+mathdraw --check                 # Core: two daemon sessions + PDF/SVG/GLB; no Giac or GHC needed
+mathdraw --check --profile haskell    # Also build and run the installed offline template
+mathdraw --check --profile symbolic   # Also require working Giac
+mathdraw --check --profile typeset    # Also compile a real LaTeX and Typst formula
+mathdraw --check --profile animation  # Also encode/decode MDVA and wrap it as offline HTML
+mathdraw --check --strict             # Full: all of the above
 ```
 
 ### Step 2: Start the daemon in Terminal 1

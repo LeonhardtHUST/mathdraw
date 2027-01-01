@@ -86,8 +86,10 @@ pub fn render() -> Result<(), String> {
     if spans != [true, false, true] {
         return Err(format!("unexpected visibility {spans:?}"));
     }
-    let (pdf, _) = export(&s)?;
-    pdf_contains(&pdf, &["/ShadingType 4", "/Transparency"])
+    let (pdf, svg) = export(&s)?;
+    pdf_contains(&pdf, &["/ShadingType 4", "/Transparency"])?;
+    validate_svg(&svg)?;
+    glb(&mathdraw_export::write_scene_glb(&s))
 }
 
 pub fn formula(backend: FormulaBackend) -> Result<(), String> {
@@ -157,4 +159,31 @@ pub fn exports(dir: &Path) -> Result<(), String> {
     pdf_contains(&read("sphere.pdf")?, &["/Type /Page", "/Resources", "/Contents", "/ShadingType 4"])?;
     validate_svg(std::str::from_utf8(&read("sphere.svg")?).map_err(|e| e.to_string())?)?;
     glb(&read("sphere.glb")?)
+}
+
+pub fn animation() -> Result<(), String> {
+    use mathdraw_export::display_list::ResolvedPage;
+    use mathdraw_export::{write_self_contained_html_from_reader, MdvaLimits, MdvaReader, MdvaSpec, MdvaWriter};
+    use std::io::Cursor;
+
+    let error = |e: mathdraw_export::MdvaError| e.to_string();
+    let panel = scene().render_2d((160., 160.)).map_err(|e| e.to_string())?;
+    let panels = [ViewportPanel { offset_x_pt: 0., offset_y_pt: 0., scene: &panel }];
+    let page =
+        ResolvedPage { width_pt: 160., height_pt: 160., background: ColorRgba::rgb(1., 1., 1.), panels: &panels };
+    let mut writer = MdvaWriter::new(Cursor::new(Vec::new()), MdvaSpec { expected_frames: 1, ..Default::default() })
+        .map_err(error)?;
+    writer.push_frame(0, &page).map_err(error)?;
+    let (data, _) = writer.finish().map_err(error)?;
+    let reader = MdvaReader::open(data.get_ref(), MdvaLimits::default()).map_err(error)?;
+    if reader.decode_frame(0).map_err(error)?.ops.is_empty() {
+        return Err("empty animation frame".into());
+    }
+    let mut html = Vec::new();
+    write_self_contained_html_from_reader(data.get_ref().as_slice(), &mut html, "Self-check")
+        .map_err(|e| e.to_string())?;
+    if !String::from_utf8_lossy(&html).contains("Self-check") {
+        return Err("missing animation HTML title".into());
+    }
+    Ok(())
 }
