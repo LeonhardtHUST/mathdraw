@@ -74,12 +74,20 @@ finite, strictly increasing endpoints and finite difference. Every value must
 be finite and inside its declared interval. Constant data still needs an explicit
 nonzero display span; no implicit padding/clamping/log scale. Units are literal
 labels: 1–24 UTF-8 bytes of ASCII alphanumerics or `/.*^()%_-µΩ°·²³−`; use
-`1` for dimensionless. There is no automatic unit conversion. Two ranges and
-their labels are printed on the page, with x increasing right and y increasing
-up. Page size is in PostScript points (72/in), width 144–4096, height 96–4096.
-The fixed plot uses 8 pt left/right and 30 pt bottom inset; top is 8 pt, or 23 pt
-for cells. Cell colors are linear sRGB triples interpolated from
-(0.10,0.32,0.82) to (0.90,0.52,0.12); the key runs low to high, left to right.
+`1` for dimensionless. There is no automatic unit conversion. The returned descriptor preserves the exact range endpoints.
+The page shows a boxed grid with numeric 1/2/5 major ticks, x to the right and
+y upwards, with labels outside the data rectangle. When numbers are large,
+small or extremely close, the axis caption explicitly gives the multiplier
+and/or offset needed to read the ticks. These change only the printed scale,
+never the binary64 input coordinates. No unbounded tick iteration occurs.
+
+Page size is in PostScript points (72/in), width 144–4096, height 96–4096.
+The fixed plot uses 48 pt left, 16 pt right and 34 pt bottom inset; top is
+23 pt, or 42 pt for cells. Axis captions, numeric ticks and the cell key use
+separate bands. Cell colors interpolate the encoded sRGB channels from
+(0.10,0.20,0.40) to (0.85,0.92,0.68). All three channels and thus luminance
+increase from low to high; the key reads left to right. No perceptual
+uniformity or calibrated physical intensity is implied.
 This publication graphic is not a numeric interchange format: use original
 rows for quantitative work. Native presentation geometry, font outlines,
 output precision and color quantization apply even though samples are not

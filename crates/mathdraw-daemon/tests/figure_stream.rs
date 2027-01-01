@@ -109,7 +109,7 @@ fn line_carries_exact_nonlinear_x_samples_across_chunk_boundary() {
     let svg = output(&mut w, &f, &[&b[..16], &b[16..]]);
     assert_eq!(svg, output(&mut w, &f, &[&b]));
     let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
-    assert_eq!(coordinates(&xml), [MoveTo { x: 8., y: 88. }, LineTo { x: 48., y: 8. }, LineTo { x: 168., y: 68. }]);
+    assert_eq!(coordinates(&xml), [MoveTo { x: 48., y: 84. }, LineTo { x: 76., y: 23. }, LineTo { x: 160., y: 68.75 }]);
     assert!(xml.descendants().any(|n| n.has_tag_name("use")), "native axis labels");
     drop(w.input.take());
     assert!(w.child.wait().unwrap().success());
@@ -127,7 +127,12 @@ fn segments_keep_discontinuity_and_cancel_does_not_leak_state() {
     let xml = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
     assert_eq!(
         coordinates(&xml),
-        [MoveTo { x: 8., y: 88. }, LineTo { x: 48., y: 8. }, MoveTo { x: 88., y: 48. }, LineTo { x: 168., y: 68. }]
+        [
+            MoveTo { x: 48., y: 84. },
+            LineTo { x: 76., y: 23. },
+            MoveTo { x: 104., y: 53.5 },
+            LineTo { x: 160., y: 68.75 }
+        ]
     );
 }
 
@@ -148,7 +153,7 @@ fn actual_pdf_and_svg_render_both_cell_extrema_and_legend() {
         let xml = roxmltree::Document::parse(std::str::from_utf8(&data).unwrap()).unwrap();
         let paths: Vec<_> =
             xml.descendants().filter(|n| n.has_tag_name("path")).filter_map(|n| n.attribute("d")).collect();
-        assert!(paths.iter().any(|d| d.contains("160") && d.ends_with('z')));
+        assert!(paths.iter().any(|d| d.contains("112") && d.ends_with('z')));
         assert!(paths.len() > 32, "legend and both cells must be present");
     }
 }
