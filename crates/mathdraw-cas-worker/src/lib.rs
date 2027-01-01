@@ -61,14 +61,29 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(path: &Path) -> Result<Self, SymbolicError> {
-        let mut child = Command::new(path)
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| SymbolicError::new(SymbolicErrorCode::StartFailed, format!("{}: {e}", path.display())))?;
+    fn spawn(path: &Path, deadline: Instant) -> Result<Self, SymbolicError> {
+        // An executable may be transiently busy when another fork still owns a
+        // writable descriptor. Retry only this pre-exec error, never a started
+        // worker or a failed protocol exchange. Preserve the query deadline.
+        let retry_until = deadline.min(Instant::now() + Duration::from_millis(50));
+        let mut child = loop {
+            remaining_budget(deadline)?;
+            match Command::new(path)
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => break child,
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < retry_until => {
+                    thread::sleep(retry_until.saturating_duration_since(Instant::now()).min(Duration::from_millis(5)));
+                }
+                Err(e) => {
+                    return Err(SymbolicError::new(SymbolicErrorCode::StartFailed, format!("{}: {e}", path.display())));
+                }
+            }
+        };
         let mut input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let diagnostics = Diagnostics::drain(child.stderr.take().unwrap());
@@ -215,7 +230,7 @@ impl CasWorkerClient {
             return Ok(());
         }
         let _ = remaining_budget(deadline)?;
-        let mut candidate = Worker::spawn(&self.path)?;
+        let mut candidate = Worker::spawn(&self.path, deadline)?;
         let req = match self.next_request("hello", None, deadline) {
             Ok(r) => r,
             Err(e) => {
