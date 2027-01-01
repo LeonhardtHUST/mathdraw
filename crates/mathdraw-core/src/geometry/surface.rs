@@ -192,6 +192,31 @@ pub struct GridSurface {
     index: OnceLock<Arc<GridIndex>>,
 }
 
+/// A parameter span is valid irrespective of units, provided its difference is representable.
+pub(crate) fn parameter_span((start, end): (f64, f64)) -> Option<f64> {
+    let span = end - start;
+    (span.is_finite() && span != 0.0).then_some(span)
+}
+
+fn cell_coordinate(value: f64, range: (f64, f64), count: usize) -> Option<(usize, f64)> {
+    let span = parameter_span(range)?;
+    if count < 2 || !value.is_finite() {
+        return None;
+    }
+    let at = ((value - range.0) / span).clamp(0.0, 1.0) * (count - 1) as f64;
+    let index = (at.floor() as usize).min(count - 2);
+    Some((index, at - index as f64))
+}
+
+struct BilinearPatch([DVec3; 4]);
+
+impl BilinearPatch {
+    fn at(&self, s: f64, t: f64) -> DVec3 {
+        let [a, b, c, d] = self.0;
+        a.lerp(b, s).lerp(c.lerp(d, s), t)
+    }
+}
+
 impl GridSurface {
     pub fn new(
         u_count: usize,
@@ -209,76 +234,44 @@ impl GridSurface {
         self.index.get_or_init(|| Arc::new(GridIndex::build(&self.points, self.u_count))).clone()
     }
 
-    pub fn eval_bilinear(&self, u: f64, v: f64) -> Option<(DVec3, DVec3)> {
-        if self.u_count < 2
-            || self.v_count < 2
-            || self.u_count.checked_mul(self.v_count) != Some(self.points.len())
-            || self.normals.len() != self.points.len()
+    fn patch(&self, data: &[[f64; 3]], i: usize, j: usize) -> Option<BilinearPatch> {
+        if self.u_count.checked_mul(self.v_count) != Some(data.len())
+            || i >= self.u_count.saturating_sub(1)
+            || j >= self.v_count.saturating_sub(1)
         {
             return None;
         }
-        let u_span = self.u_range.1 - self.u_range.0;
-        let v_span = self.v_range.1 - self.v_range.0;
-        let tu =
-            if u_span.abs() <= parametric::SPAN_EPS { 0.0 } else { ((u - self.u_range.0) / u_span).clamp(0.0, 1.0) };
-        let tv =
-            if v_span.abs() <= parametric::SPAN_EPS { 0.0 } else { ((v - self.v_range.0) / v_span).clamp(0.0, 1.0) };
-        let fu = tu * (self.u_count - 1) as f64;
-        let fv = tv * (self.v_count - 1) as f64;
-        let iu0 = (fu.floor() as usize).min(self.u_count - 2);
-        let iv0 = (fv.floor() as usize).min(self.v_count - 2);
-        let (iu1, iv1) = (iu0 + 1, iv0 + 1);
-        let (du, dv) = ((fu - iu0 as f64).clamp(0.0, 1.0), (fv - iv0 as f64).clamp(0.0, 1.0));
-        let idx = |iv: usize, iu: usize| iv * self.u_count + iu;
-        let p = |iv: usize, iu: usize| DVec3::from_array(self.points[idx(iv, iu)]);
-        let n = |iv: usize, iu: usize| DVec3::from_array(self.normals[idx(iv, iu)]);
-        let pos = p(iv0, iu0).lerp(p(iv0, iu1), du).lerp(p(iv1, iu0).lerp(p(iv1, iu1), du), dv);
-        let nrm = n(iv0, iu0).lerp(n(iv0, iu1), du).lerp(n(iv1, iu0).lerp(n(iv1, iu1), du), dv).normalize_or_zero();
-        Some((pos, nrm))
+        let a = j * self.u_count + i;
+        let c = a + self.u_count;
+        Some(BilinearPatch([a, a + 1, c, c + 1].map(|k| DVec3::from_array(data[k]))))
+    }
+
+    pub fn eval_bilinear(&self, u: f64, v: f64) -> Option<(DVec3, DVec3)> {
+        let (i, s) = cell_coordinate(u, self.u_range, self.u_count)?;
+        let (j, t) = cell_coordinate(v, self.v_range, self.v_count)?;
+        let pos = self.patch(&self.points, i, j)?.at(s, t);
+        let nrm = self.patch(&self.normals, i, j)?.at(s, t).normalize_or_zero();
+        (pos.is_finite() && nrm.is_finite()).then_some((pos, nrm))
     }
 
     /// Evaluates piecewise bilinear position and exact local partials `(pos, dP/du, dP/dv)` on the cell.
     pub fn eval_bilinear_partials(&self, u: f64, v: f64) -> Option<(DVec3, DVec3, DVec3)> {
-        if self.u_count < 2 || self.v_count < 2 {
-            return None;
-        }
-        let u_span = self.u_range.1 - self.u_range.0;
-        let v_span = self.v_range.1 - self.v_range.0;
-        if u_span == 0.0 || v_span == 0.0 || !u.is_finite() || !v.is_finite() {
-            return None;
-        }
-        let tu = ((u - self.u_range.0) / u_span).clamp(0.0, 1.0) * (self.u_count - 1) as f64;
-        let tv = ((v - self.v_range.0) / v_span).clamp(0.0, 1.0) * (self.v_count - 1) as f64;
-        let iu0 = (tu.floor() as usize).min(self.u_count - 2);
-        let iv0 = (tv.floor() as usize).min(self.v_count - 2);
-        self.cell_partials((iu0, tu - iu0 as f64), (iv0, tv - iv0 as f64))
+        self.cell_partials(
+            cell_coordinate(u, self.u_range, self.u_count)?,
+            cell_coordinate(v, self.v_range, self.v_count)?,
+        )
     }
 
     // The two one-sided derivatives on a grid line need not agree.
-    pub(crate) fn cell_partials(
-        &self,
-        (iu0, s): (usize, f64),
-        (iv0, t): (usize, f64),
-    ) -> Option<(DVec3, DVec3, DVec3)> {
-        let u_span = self.u_range.1 - self.u_range.0;
-        let v_span = self.v_range.1 - self.v_range.0;
-        if self.u_count.checked_mul(self.v_count) != Some(self.points.len())
-            || iu0 + 1 >= self.u_count
-            || iv0 + 1 >= self.v_count
-            || u_span == 0.
-            || v_span == 0.
-        {
-            return None;
-        }
-        let idx = |iv: usize, iu: usize| iv * self.u_count + iu;
-        let p = |iv: usize, iu: usize| DVec3::from_array(self.points[idx(iv, iu)]);
-        let (p00, p10, p01, p11) = (p(iv0, iu0), p(iv0, iu0 + 1), p(iv0 + 1, iu0), p(iv0 + 1, iu0 + 1));
-        let pos = p00.lerp(p10, s).lerp(p01.lerp(p11, s), t);
-        let ds = (1.0 - t) * (p10 - p00) + t * (p11 - p01);
-        let dt = (1.0 - s) * (p01 - p00) + s * (p11 - p10);
-        let du_step = u_span / (self.u_count - 1) as f64;
-        let dv_step = v_span / (self.v_count - 1) as f64;
-        Some((pos, ds / du_step, dt / dv_step))
+    pub(crate) fn cell_partials(&self, (i, s): (usize, f64), (j, t): (usize, f64)) -> Option<(DVec3, DVec3, DVec3)> {
+        let patch = self.patch(&self.points, i, j)?;
+        let pos = patch.at(s, t);
+        let [a, b, c, d] = patch.0;
+        let ds = (1.0 - t) * (b - a) + t * (d - c);
+        let dt = (1.0 - s) * (c - a) + s * (d - b);
+        let du = ds / (parameter_span(self.u_range)? / (self.u_count - 1) as f64);
+        let dv = dt / (parameter_span(self.v_range)? / (self.v_count - 1) as f64);
+        (pos.is_finite() && du.is_finite() && dv.is_finite()).then_some((pos, du, dv))
     }
 
     pub fn estimated_bytes(&self) -> usize {
