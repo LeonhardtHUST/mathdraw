@@ -2,7 +2,7 @@ mod giac;
 pub mod protocol;
 
 pub use giac::GiacCliBackend;
-use mathdraw_core::process::{kill_group, Diagnostics};
+use mathdraw_core::process::{detach_process_group, kill_group, Diagnostics};
 use mathdraw_core::{tolerance::scalar, validate_ssi_singularity_candidates, Expr, WorldTolerance};
 pub use protocol::{
     BackendInfo, Completeness, SymbolicError, SymbolicErrorCode, SymbolicRequest, SymbolicResult, EXPRESSION_SCHEMA,
@@ -11,7 +11,6 @@ pub use protocol::{
 use protocol::{DiffArguments, DiffResultPayload, Hello, Request, Response, SsiArguments, SsiResultPayload, LIMIT};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -68,13 +67,9 @@ impl Worker {
         let retry_until = deadline.min(Instant::now() + Duration::from_millis(50));
         let mut child = loop {
             remaining_budget(deadline)?;
-            match Command::new(path)
-                .process_group(0)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-            {
+            let mut command = Command::new(path);
+            detach_process_group(&mut command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            match command.spawn() {
                 Ok(child) => break child,
                 Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < retry_until => {
                     thread::sleep(retry_until.saturating_duration_since(Instant::now()).min(Duration::from_millis(5)));

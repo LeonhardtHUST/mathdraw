@@ -1,19 +1,32 @@
+#[cfg(unix)]
 mod checks;
 mod figure_stream;
+#[cfg(unix)]
 mod runtime;
 
+#[cfg(unix)]
 use mathdraw_cas_worker::CasWorkerClient;
+#[cfg(unix)]
 use mathdraw_core::FormulaBackend;
 use mathdraw_daemon::CORE_RPC_VERSION;
 use std::env;
+#[cfg(unix)]
 use std::io::IsTerminal;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::Command;
+use std::process::ExitCode;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CAS_PROTOCOL_VERSION: u8 = mathdraw_cas_worker::VERSION;
+
+#[cfg(unix)]
 fn help() -> String {
     format!(
         "Usage: mathdraw --help | --version
@@ -25,6 +38,15 @@ fn help() -> String {
     )
 }
 
+#[cfg(not(unix))]
+fn help() -> String {
+    "Usage: mathdraw --help | --version
+       mathdraw figure-stream
+       mathdraw wrap-html <IN.mdva> <OUT.html> [--title TITLE]"
+        .into()
+}
+
+#[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
     Core,
@@ -35,18 +57,21 @@ enum Profile {
     Full,
 }
 
+#[cfg(unix)]
 impl Profile {
     fn includes(self, other: Self) -> bool {
         self == Self::Full || self == other
     }
 }
 
+#[cfg(unix)]
 struct Options {
     profile: Profile,
     color: bool,
     adapter: Option<PathBuf>,
 }
 
+#[cfg(unix)]
 fn options(args: &[String]) -> Result<Options, String> {
     let mut color = "auto";
     let mut adapter = None;
@@ -93,6 +118,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(Options { profile, color, adapter })
 }
 
+#[cfg(unix)]
 struct Report {
     options: Options,
     passed: u32,
@@ -100,6 +126,7 @@ struct Report {
     skipped: u32,
 }
 
+#[cfg(unix)]
 impl Report {
     fn line(&self, label: &str, code: u8, name: &str, msg: &str) {
         let tag = if self.options.color { format!("\x1b[{code}m[{label}]\x1b[0m") } else { format!("[{label}]") };
@@ -126,6 +153,7 @@ impl Report {
     }
 }
 
+#[cfg(unix)]
 fn symbolic(report: &mut Report, dir: &Path, adapter: Option<PathBuf>) {
     for (label, path) in [("Giac", Some(dir.join("mathdraw-cas-worker"))), ("Adapter", adapter)] {
         let Some(path) = path else { continue };
@@ -138,6 +166,7 @@ fn symbolic(report: &mut Report, dir: &Path, adapter: Option<PathBuf>) {
     }
 }
 
+#[cfg(unix)]
 fn check(dir: &Path, opts: Options) -> ExitCode {
     let deadline = Instant::now() + Duration::from_secs(150);
     let adapter = opts.adapter.clone();
@@ -222,7 +251,11 @@ fn wrap_html(args: &[String]) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
-    let Ok(exe) = env::current_exe() else { return ExitCode::FAILURE };
+    #[cfg(unix)]
+    let Ok(exe) = env::current_exe() else {
+        return ExitCode::FAILURE;
+    };
+    #[cfg(unix)]
     let dir = exe.parent().unwrap();
     match args.first().map(String::as_str) {
         Some("--help") | None if args.len() <= 1 => println!("{}", help()),
@@ -237,11 +270,18 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        #[cfg(unix)]
         Some("daemon") => {
             let e = Command::new(dir.join("mathdraw-daemon")).args(&args[1..]).exec();
             eprintln!("cannot launch daemon: {e}");
             return ExitCode::FAILURE;
         }
+        #[cfg(not(unix))]
+        Some("daemon") => {
+            eprintln!("mathdraw daemon is not supported on this platform: it requires Unix domain sockets");
+            return ExitCode::from(2);
+        }
+        #[cfg(unix)]
         Some("--check") => match options(&args[1..]) {
             Ok(opts) => return check(dir, opts),
             Err(e) => {
@@ -249,6 +289,11 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        #[cfg(not(unix))]
+        Some("--check") => {
+            eprintln!("mathdraw --check is not supported on this platform: it requires a Unix runtime");
+            return ExitCode::from(2);
+        }
         _ => {
             eprintln!("{}", help());
             return ExitCode::from(2);

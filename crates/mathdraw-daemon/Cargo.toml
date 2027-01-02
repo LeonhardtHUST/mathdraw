@@ -17,8 +17,10 @@ tempfile = "3"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2.workspace = true
 roxmltree = "0.21"
-signal-hook = "0.3"
-nix = { version = "0.30", features = ["signal"] }
 
 [dev-dependencies]
 svgtypes = "0.15"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+nix = { version = "0.30", features = ["signal"] }
