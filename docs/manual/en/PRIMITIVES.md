@@ -2,7 +2,7 @@
 
 > 中文版：[`PRIMITIVES.md`](../zh-CN/PRIMITIVES.md)
 
-`MathDraw.Core` provides primitives for 2D and 3D mathematical graphics. It talks to `mathdraw-daemon` over a Unix socket using MessagePack RPC v14. PDF and SVG retain vector geometry. Imported or sampled images can appear inside a drawing.
+`MathDraw.Core` provides primitives for 2D and 3D mathematical graphics. It talks to `mathdraw-daemon` over a Unix socket using MessagePack RPC v15. PDF and SVG retain vector geometry. Imported or sampled images can appear inside a drawing.
 
 ## 1. Architecture & Module Surface
 
@@ -94,6 +94,7 @@ regionResource   :: Region2 -> ResourceRef
 assetResource    :: Asset2D -> ResourceRef
 pdfDocResource   :: PdfDoc -> ResourceRef
 glyphRunResource :: GlyphRun -> ResourceRef
+wrappedTextResources :: WrappedText -> [ResourceRef]
 wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
@@ -209,6 +210,8 @@ pdfDocOpen             :: FilePath -> Draw PdfDoc
 pdfDocPage             :: Int -> PdfDoc -> Draw Asset2D
 assetFormula           :: FormulaBackend -> String -> Draw Asset2D
 shapeText              :: TextSpec -> String -> Draw GlyphRun
+wrapText               :: TextSpec -> ParagraphSpec -> String -> Draw WrappedText
+wrappedTextResources   :: WrappedText -> [ResourceRef]
 glyphRunFromPositioned :: PositionedRunSpec -> [PositionedGlyph] -> Draw GlyphRun
 glyphRunMetrics        :: GlyphRun -> TextMetrics
 glyphRunResource       :: GlyphRun -> ResourceRef
@@ -361,6 +364,7 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 The public facade is `haskell/src/MathDraw/Core.hs`. See `Core/Text.hs` for run operations, `Core/Types.hs` for records and `Core/Scene.hs` for export. The [executable proof](../../../scripts/text_audit/TextProof.hs) transfers a panel across a scope. The [multiline example](../../../haskell/test/TextSpec.hs) preserves blank lines and trailing breaks.
 
 - `shapeText` uses bundled Liberation Sans or a file, a zero-based collection face and design-space axes. A run has one direction. Empty features preserve standard kerning and ligatures. Language, four-letter script and direction are optional. Missing glyphs, control characters, line breaks, invalid faces and unknown axes fail explicitly. There is no automatic font fallback. Limits are 65,536 characters and 65,536 glyphs per run, 256 KiB of UTF-8 and 64 MiB per font file.
+- `wrapText` breaks plain multi-line text into aligned `WrappedLine` runs (each reusing a `GlyphRun` handle with its relative baseline origin and UTF-8 byte range) plus aggregate `ParagraphMetrics`. Break opportunities follow UAX #14 plus optional TeX Liang English hyphenation (`paraHyphenation`, enabled by default in `MathDraw.Plain`'s `defaultParagraph`). `WrapOptimalFit` uses scale-normalized SMAWK global ragged-line optimization and falls back to `WrapFirstFit` whenever a breakable line would exceed `paraMaxWidthPt`; only a single unbreakable fragment may exceed `paraMaxWidthPt`. `paraLineHeightFactor = 1.0` equals the font's native `ascent - descent + line_gap`; consecutive blank lines collapse TeX-style into a single paragraph break advancing by `line_step + paraParagraphGapPt`.
 - Coordinates are PostScript points, right and up positive. Size must be finite and positive. The baseline starts at (0,0), descent is nonpositive and `inkBounds` gives optional (left,bottom,right,top) extents. Whitespace may advance without ink. An empty asset has a nominal one-em square size. Other assets use tight ink bounds. At natural size, add the lower-left ink offset to the baseline. For a resized stamp, scale each component of that offset by the corresponding axis scale. `glyphRunMetrics` and `glyphRunResource` are local. Transfer a run, asset or box one scope at a time as needed.
 - `glyphOutline` returns one-em curves for a GID. `glyphRunOutlines` returns positioned point coordinates grouped by glyph, including empty paths, quadratics and cubics. Boolean operations and extrusion consume geometry. The geometry consumer selects flattening precision.
 - `glyphRunFromPositioned` accepts one instance and final origins in a batch and bypasses shaping. Apply (a x+c y,b x+d y) to the sized local point, then add its origin. Use finite invertible matrices. Offsets are already included. Supply total logical advance separately. Preserve the returned fingerprint to detect a changed font. Optional source mapping uses zero-based half-open UTF-8 byte ranges. Repeated ranges share a cluster. Unique ranges must partition the source. Supply Nothing for both source and all ranges when unknown. Errors include `INVALID_CLUSTER`, `INVALID_GLYPH`, `FONT_MISMATCH` and `TEXT_LIMIT`.
@@ -425,7 +429,7 @@ Evaluate colors in Haskell and attach the results to geometry.
 - **3D Mesh Construction**: `RegisterPrimitive` (`Cylinder` / `Sphere` / `Cone`), `RegisterParamSurface`, `RegisterPolyhedron`, `RegisterRevolve`, `RegisterLoft`, `RegisterRegion`, `RegisterExtrude`, `Sweep`, `ImportMesh3D`, `BuildInstancedMesh`, `MeshFromField3D`, `MeshFromImplicit`
 - **2D Regularized Regions**: `RegionFromPath`, `RegionFromAsset`, `RegionFromField`, `RegionBool`, `RegionComponents`, `RegionSign`, `RegionSignedDistance`
 - **3D Mesh Ops & Queries**: `TransformMesh`, `UpdateMeshVertices`, `MeshSignedDistance3D` (`query.kind = Points` for `meshSignedDistance3D`, `Grid` for `meshSignedField3D`), `SetVertexColors`, `Split`, `BoolOp`, `ProjectMesh`, `IntersectSurfaces`, `IntersectCurveSurface`, `BoundingBox`, `ProjectPoint`, `MeasureScene`
-- **2D Assets**: `ImportAsset`, `ImportPdfDoc`, `ExtractPdfPage`, `FormulaAsset`, `ShapeText`, `BuildPositionedGlyphRun`, `GetGlyphRunItems`, `BuildGlyphRunAsset`, `GetGlyphOutline`, `GetRunOutlines`, `BuildPath2D`, `ParseSvgPath`, `BuildPixelAsset`
+- **2D Assets**: `ImportAsset`, `ImportPdfDoc`, `ExtractPdfPage`, `FormulaAsset`, `ShapeText`, `WrapText`, `BuildPositionedGlyphRun`, `GetGlyphRunItems`, `BuildGlyphRunAsset`, `GetGlyphOutline`, `GetRunOutlines`, `BuildPath2D`, `ParseSvgPath`, `BuildPixelAsset`
 - **UV Mapping & Rendering**: `WrapWith`, `UnwrapItems`, `Render2DOverlay`, `RenderWith`, `TransformBox`, `StackBoxes`
 - **Prepared scenes**: `PrepareScene`, `MeasurePreparedFrame`, `RenderPreparedFrame`
 - **Export & Animation**: `ExportPdf`, `ExportSvg`, `ExportGlb`, `BeginAnim`, `PushAnimFrame`, `FinishAnim`, `AbortAnim`
@@ -669,9 +673,9 @@ data TuningSpec = TuningSpec
 
 #### Stroke geometry
 
-[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v14 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
+[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) declares `HiddenStroke`. [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) defines `encHiddenStroke`. Core RPC v15 uses the same MessagePack representation for `hidden_stroke` and `hidden_silhouette_stroke`. Each field contains `nil` or a map with `placement` (`InScene` or `AboveFills`) and `stroke` (the complete `StrokeStyle`).
 
-See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs). Core RPC v14 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
+See `StrokeStyle`, `LineJoin`, `LineCap`, and `AssetFlattenSpec` in [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) and `encStroke` in [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs). Core RPC v15 requires `line_join` (Miter, Round, Bevel), `line_cap` (Butt, Round, Square), and `miter_limit`. CAS uses v2.
 
 - For sharp corners and flat ends use `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20`. Core requires every field.
 - Width and dash lengths are finite, nonnegative pt values representable in single precision. An empty list gives a solid stroke. A nonempty list needs a finite positive period. Odd lists repeat twice per period. Zero width gives a native hairline and leaves no stroke ink in path assets.
@@ -739,6 +743,39 @@ data TextMetrics = TextMetrics
 type GlyphId        = Int
 newtype TextMapping = TextMapping String
 -- GlyphRun is opaque
+
+data TextAlign = AlignLeft | AlignCenter | AlignRight
+
+data WrapAlgorithm = WrapOptimalFit | WrapFirstFit
+
+data ParagraphSpec = ParagraphSpec
+  { paraMaxWidthPt       :: Double
+  , paraAlign            :: TextAlign
+  , paraLineHeightFactor :: Double
+  , paraParagraphGapPt   :: Double
+  , paraAlgorithm        :: WrapAlgorithm
+  , paraHyphenation      :: Bool
+  }
+
+data ParagraphMetrics = ParagraphMetrics
+  { paraWidthPt        :: Double
+  , paraHeightPt       :: Double
+  , paraInk            :: Maybe (Double, Double, Double, Double)
+  , paraFirstBaselineY :: Double
+  , paraLastBaselineY  :: Double
+  , paraLineCount      :: Int
+  }
+
+data WrappedLine = WrappedLine
+  { wrappedLineRun       :: GlyphRun
+  , wrappedLineOrigin    :: Pt2
+  , wrappedLineByteRange :: (Int, Int)
+  }
+
+data WrappedText = WrappedText
+  { wrappedMetrics :: ParagraphMetrics
+  , wrappedLines   :: [WrappedLine]
+  }
 
 data GlyphTransform = GlyphTransform Double Double Double Double
 

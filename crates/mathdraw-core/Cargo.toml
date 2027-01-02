@@ -19,6 +19,9 @@ ttf-parser.workspace = true
 tempfile = "3"
 nix = { version = "0.30", features = ["signal"] }
 rustybuzz.workspace = true
+textwrap.workspace = true
+unicode-linebreak.workspace = true
+hypher.workspace = true
 sha2.workspace = true
 kurbo.workspace = true
 

@@ -176,7 +176,11 @@ defaultBool        :: BoolSpec
 defaultMeshImport  :: MeshImportSpec
 defaultFlatten     :: AssetFlattenSpec
 defaultTextSpec    :: TextSpec
+defaultParagraph   :: Double -> ParagraphSpec
 assetText          :: TextSpec -> Color -> String -> Draw Asset2D
+stampWrappedLine   :: Color -> Pt2 -> WrappedLine -> Draw (Maybe StampedAsset2D)
+overlayWrappedText :: Color -> Pt2 -> WrappedText -> Draw Overlay2DLayer
+wrappedTextStamps  :: TextSpec -> ParagraphSpec -> Color -> Pt2 -> String -> Draw (ParagraphMetrics, [StampedAsset2D])
 defaultPdfSpec     :: PdfSpec
 defaultSvgSpec     :: SvgSpec
 pdf                :: FilePath -> Box2D -> Draw ()
@@ -208,6 +212,7 @@ defaultSsi         :: SsiSpec
 | `defaultMeshImport` | `MeshImportSpec` | `importCreaseAngleDeg = 35.0`、`importRecomputeNormals = False`、`importNormalizeUnit = True` |
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
+| `defaultParagraph` | `Double -> ParagraphSpec` | `ParagraphSpec maxW AlignLeft 1.0 6.0 WrapOptimalFit True` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
 | `defaultSvgSpec` | `SvgSpec` | `SvgSpec 0 0`（从 `MathDraw.Core` 重新导出） |
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`、`wrapSubdivMax = 0.04` |
@@ -393,6 +398,6 @@ animSpecCompact   :: Int -> MdvaSpec
 
 ### 文字和出版
 
-`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../../../haskell/test/TextSpec.hs)。
+`MathDraw.Plain` 中的 `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` 只向外层交接资产。相同文字需要度量、轮廓或多种颜色时，直接复用 `shapeText` 的结果。按自然尺寸贴印时，将墨迹框左下角偏移加到基线。默认字号 10 bp，采用标准字偶距和连字，缺字会报错。空格会改变前进量。多行按基线分开排版，见[多行布局测试](../../../haskell/test/TextSpec.hs)；自动换行段落可配合 `wrapText`、`defaultParagraph`、`overlayWrappedText` 和 `wrappedTextStamps`（自动完成基线与墨迹原点补偿）。
 
 `pdf "plot.pdf" panel` 采用首选嵌入模式，丢弃成功报告。需要核对嵌入和映射时，用 `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`。详见[原语手册](PRIMITIVES.md#单段文字与-pdf-策略)。

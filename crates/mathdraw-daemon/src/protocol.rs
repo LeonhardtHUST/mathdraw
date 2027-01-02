@@ -1,4 +1,4 @@
-use mathdraw_core::text::{FontSpec, PositionedGlyph, PositionedRunSpec, TextMetrics, TextSpec};
+use mathdraw_core::text::{FontSpec, ParagraphMetrics, ParagraphSpec, PositionedGlyph, PositionedRunSpec, TextMetrics, TextSpec};
 use mathdraw_core::{
     AssetFlattenSpec, BoolOp, ColorRgba, FillRule, GeometrySolver, MaterialSpec, MeshImportSpec, Path2DItem, PathCmd,
     PrimitiveSpec, Profile2D, ProfileRegion, RegionOp, RevolveSpec, StrokeStyle, SweepSpec, TuningSpec, UVRect,
@@ -632,6 +632,11 @@ pub enum RpcRequest {
         text_spec: TextSpec,
         text: String,
     },
+    WrapText {
+        text_spec: TextSpec,
+        paragraph_spec: ParagraphSpec,
+        text: String,
+    },
     BuildPositionedGlyphRun {
         spec: PositionedRunSpec,
         items: Vec<PositionedGlyph>,
@@ -880,6 +885,14 @@ pub enum RpcRequest {
 
 /// Immediate Unix Domain Socket RPC response (MessagePack).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WrappedLineInfo {
+    pub handle: GeomHandle,
+    pub origin: [f64; 2],
+    pub metrics: TextMetrics,
+    pub byte_range: [usize; 2],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "status")]
 pub enum RpcResponse {
     PdfReport {
@@ -933,6 +946,10 @@ pub enum RpcResponse {
     GlyphRunInfo {
         handle: GeomHandle,
         metrics: TextMetrics,
+    },
+    WrappedTextInfo {
+        metrics: ParagraphMetrics,
+        lines: Vec<WrappedLineInfo>,
     },
     GlyphItems {
         items: Vec<PositionedGlyph>,

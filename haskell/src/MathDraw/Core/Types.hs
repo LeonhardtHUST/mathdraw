@@ -253,6 +253,39 @@ type GlyphId = Int
 newtype TextMapping = TextMapping String deriving (Show, Eq)
 data GlyphRun = GlyphRun Word64 TextMetrics deriving (Show, Eq)
 
+data TextAlign = AlignLeft | AlignCenter | AlignRight deriving (Show, Eq)
+
+data WrapAlgorithm = WrapOptimalFit | WrapFirstFit deriving (Show, Eq)
+
+data ParagraphSpec = ParagraphSpec
+  { paraMaxWidthPt       :: Double
+  , paraAlign            :: TextAlign
+  , paraLineHeightFactor :: Double
+  , paraParagraphGapPt   :: Double
+  , paraAlgorithm        :: WrapAlgorithm
+  , paraHyphenation      :: Bool
+  } deriving (Show, Eq)
+
+data ParagraphMetrics = ParagraphMetrics
+  { paraWidthPt        :: Double
+  , paraHeightPt       :: Double
+  , paraInk            :: Maybe (Double, Double, Double, Double)
+  , paraFirstBaselineY :: Double
+  , paraLastBaselineY  :: Double
+  , paraLineCount      :: Int
+  } deriving (Show, Eq)
+
+data WrappedLine = WrappedLine
+  { wrappedLineRun       :: GlyphRun
+  , wrappedLineOrigin    :: Pt2
+  , wrappedLineByteRange :: (Int, Int)
+  } deriving (Show, Eq)
+
+data WrappedText = WrappedText
+  { wrappedMetrics :: ParagraphMetrics
+  , wrappedLines   :: [WrappedLine]
+  } deriving (Show, Eq)
+
 data GlyphTransform = GlyphTransform Double Double Double Double deriving (Show, Eq)
 
 data PositionedGlyph = PositionedGlyph

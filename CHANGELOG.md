@@ -4,6 +4,16 @@ All notable changes to **MathDraw** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `wrap_text` / `FontInstance::wrap` in `mathdraw-core` (exposed via Core RPC v15 `WrapText`, `MathDraw.Core.wrapText`, and `MathDraw.Plain` helpers `defaultParagraph`, `stampWrappedLine`, `overlayWrappedText`, `wrappedTextStamps`) for automatic plain-text paragraph wrapping with UAX #14 line breaking (`unicode-linebreak`), optional TeX Liang English hyphenation (`hypher`), scale-normalized SMAWK `OptimalFit` with strict `max_width_pt` enforcement (`FirstFit` fallback on breakable overflow), font-native line height (`ascent - descent + line_gap`), and TeX-style blank-line collapsing. [WrapText demo](examples/plain/haskell/WrapTextDemo.hs)
+
+### Changed
+
+- Bumped `CORE_RPC_VERSION` from 14 to 15 across `mathdraw-daemon`, `MathDraw.Core.Session`, `scripts/text_audit/session.py`, and bilingual manuals (`docs/manual/{en,zh-CN}/`, `docs/dev/ARCHITECTURE.md`, `README.md`).
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

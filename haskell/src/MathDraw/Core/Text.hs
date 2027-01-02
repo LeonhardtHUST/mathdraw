@@ -1,6 +1,7 @@
 module MathDraw.Core.Text
-  ( shapeText, glyphRunFromPositioned, glyphRunResource, glyphRunMetrics
-  , glyphRunItems, assetGlyphRun, glyphOutline, glyphRunOutlines
+  ( shapeText, wrapText, wrappedTextResources, glyphRunFromPositioned
+  , glyphRunResource, glyphRunMetrics, glyphRunItems, assetGlyphRun
+  , glyphOutline, glyphRunOutlines
   ) where
 
 import Data.Char (isControl, isAscii, isAlpha, isAlphaNum)
@@ -130,6 +131,49 @@ glyphRunMetrics (GlyphRun _ m) = m
 glyphRunResource :: GlyphRun -> ResourceRef
 glyphRunResource (GlyphRun h _) = ResourceRef h
 
+wrappedTextResources :: WrappedText -> [ResourceRef]
+wrappedTextResources (WrappedText _ ls) = map (glyphRunResource . wrappedLineRun) ls
+
+normalizeCrlf :: String -> String
+normalizeCrlf ('\r':'\n':rest) = '\n' : normalizeCrlf rest
+normalizeCrlf (c:rest)          = c : normalizeCrlf rest
+normalizeCrlf []                = []
+
+encAlign :: TextAlign -> MpVal
+encAlign AlignLeft   = MpStr "Left"
+encAlign AlignCenter = MpStr "Center"
+encAlign AlignRight  = MpStr "Right"
+
+encWrapAlgorithm :: WrapAlgorithm -> MpVal
+encWrapAlgorithm WrapOptimalFit = MpStr "OptimalFit"
+encWrapAlgorithm WrapFirstFit   = MpStr "FirstFit"
+
+wrapText :: TextSpec -> ParagraphSpec -> String -> Draw WrappedText
+wrapText (TextSpec font (ShapingSpec features lang script dir) size)
+         (ParagraphSpec maxW align lh pgap algo hyph) str
+  | not (finite size && size > 0) = invalid "INVALID_TEXT_SIZE" "Expected a finite positive point size"
+  | not (validTags 128 features && all (u32 . snd) features) = invalid "INVALID_FEATURE" "Invalid feature list"
+  | not (maybe True validLanguage lang) = invalid "INVALID_LANGUAGE" "Invalid language tag"
+  | not (maybe True validScript script) = invalid "INVALID_SCRIPT" "Invalid script tag"
+  | not (finite maxW && maxW > 0) = invalid "INVALID_WRAP_SPEC" "max_width_pt must be finite and positive"
+  | not (finite lh && lh > 0) = invalid "INVALID_WRAP_SPEC" "line_height_factor must be finite and positive"
+  | not (finite pgap && pgap >= 0) = invalid "INVALID_WRAP_SPEC" "paragraph_gap_pt must be finite and non-negative"
+  | length (take 65537 str) > 65536 = invalid "TEXT_LIMIT" "Paragraph exceeds 65536 characters"
+  | otherwise =
+      let norm = normalizeCrlf str
+      in case break (\c -> c /= '\n' && (isControl c || c == '\x2028' || c == '\x2029')) norm of
+           (prefix,_:_) -> invalid "INVALID_TEXT" ("Control or line break at byte " ++ show (byteLength prefix))
+           _ -> withFont font $ \f ->
+             let feature (k,v) = MpArr [MpStr k, uint v]
+                 opts = MpMap [("features",MpArr (map feature features)), ("language",encMaybe MpStr lang)
+                              ,("script",encMaybe MpStr script), ("direction",encMaybe (MpStr . show) dir)]
+                 tspec = MpMap [("font",f), ("shaping",opts), ("size_pt",MpFloat size)]
+                 pspec = MpMap [("max_width_pt",MpFloat maxW), ("align",encAlign align)
+                               ,("line_height_factor",MpFloat lh), ("paragraph_gap_pt",MpFloat pgap)
+                               ,("algorithm",encWrapAlgorithm algo), ("hyphenation",MpBool hyph)]
+             in rpcDraw (MpMap [("op",MpStr "WrapText"), ("text_spec",tspec)
+                               ,("paragraph_spec",pspec), ("text",MpStr str)]) parseWrappedText
+
 glyphRunItems :: GlyphRun -> Draw [PositionedGlyph]
 glyphRunItems (GlyphRun h _) = rpcDraw (MpMap [("op",MpStr "GetGlyphRunItems"),("run",MpUInt h)]) $
   \fields -> lookupKey "items" fields >>= expectArr >>= mapM parseItem
@@ -163,15 +207,42 @@ four v = do
     [a,b,c,d] -> Right (a,b,c,d)
     _ -> Left "Expected four components"
 
+parseMetrics :: Fields -> Either String TextMetrics
+parseMetrics m =
+  let number k = lookupKey k m >>= expectDouble
+  in TextMetrics <$> (lookupKey "advance" m >>= decodePoint2)
+                 <*> (lookupKey "ink" m >>= optional four)
+                 <*> number "ascent" <*> number "descent" <*> number "line_gap"
+                 <*> (lookupKey "baseline" m >>= decodePoint2)
+
 parseRun :: Fields -> Either String GlyphRun
 parseRun fields = do
   h <- lookupKey "handle" fields >>= expectUInt
   m <- lookupKey "metrics" fields >>= expectMap
+  GlyphRun h <$> parseMetrics m
+
+parseWrappedLine :: MpVal -> Either String WrappedLine
+parseWrappedLine val = do
+  m <- expectMap val
+  h <- lookupKey "handle" m >>= expectUInt
+  orig <- lookupKey "origin" m >>= decodePoint2
+  tm <- lookupKey "metrics" m >>= expectMap >>= parseMetrics
+  br <- lookupKey "byte_range" m >>= expectArr >>= mapM expectUInt
+  range <- case br of
+    [a, b] -> Right (fromIntegral a, fromIntegral b)
+    _      -> Left "Expected two-element byte_range"
+  Right (WrappedLine (GlyphRun h tm) orig range)
+
+parseWrappedText :: Fields -> Either String WrappedText
+parseWrappedText fields = do
+  m <- lookupKey "metrics" fields >>= expectMap
   let number k = lookupKey k m >>= expectDouble
-  GlyphRun h <$> (TextMetrics <$> (lookupKey "advance" m >>= decodePoint2)
-                 <*> (lookupKey "ink" m >>= optional four)
-                 <*> number "ascent" <*> number "descent" <*> number "line_gap"
-                 <*> (lookupKey "baseline" m >>= decodePoint2))
+  pm <- ParagraphMetrics <$> number "width_pt" <*> number "height_pt"
+                         <*> (lookupKey "ink" m >>= optional four)
+                         <*> number "first_baseline_y" <*> number "last_baseline_y"
+                         <*> (fromIntegral <$> (lookupKey "line_count" m >>= expectUInt))
+  ls <- lookupKey "lines" fields >>= expectArr >>= mapM parseWrappedLine
+  Right (WrappedText pm ls)
 
 parseItem :: MpVal -> Either String PositionedGlyph
 parseItem val = do

@@ -30,5 +30,8 @@ hayro-svg = { version = "0.9", features = ["embed-fonts"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ttf-parser = "0.25"
 rustybuzz = "0.20.1"
+textwrap = { version = "0.16", default-features = false, features = ["smawk"] }
+unicode-linebreak = "0.1.5"
+hypher = { version = "0.1", default-features = false, features = ["alloc", "english"] }
 sha2 = "0.10.9"
 kurbo = "0.11.3"

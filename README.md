@@ -152,7 +152,7 @@ MathDraw organizes its Haskell frontends by **decreasing authoring difficulty** 
 
 | Level | Frontend | Role |
 | --- | --- | --- |
-| 1 | **`MathDraw.Core`** *(Core Primitive)* | Irreducible micro-kernel (`Draw` primitives, 2D box layout, Core RPC v14); zero defaults, maximum control. [Primitives](docs/manual/en/PRIMITIVES.md) |
+| 1 | **`MathDraw.Core`** *(Core Primitive)* | Irreducible micro-kernel (`Draw` primitives, 2D box layout, Core RPC v15); zero defaults, maximum control. [Primitives](docs/manual/en/PRIMITIVES.md) |
 | 2 | **`MathDraw.Plain`** | Functional composition (`\|>`, `default*`, `with*`), 3D algebra, analytic sampling, and general 2D/3D drawing. [Plain Manual](docs/manual/en/PLAIN.md) |
 | 3 | **`MathDraw.Lab`** *(`Figure` + Libraries)* | Multi-panel figure layout, publication themes (`FigureTheme`), Euclidean & hyperbolic geometry, declarative constraint solver & Wu prover, and sketching. [Lab API](lab/API_REFERENCE.md) |
 | 4 | **`MathDraw.Lab.Picture`** *(`Picture` + Libraries)* | TikZ-inspired, type-safe declarative EDSL (`picture3d`, `picture2d`, `canvas2d`) with compile-time option checking and one-line style presets. [Lab API](lab/API_REFERENCE.md) |

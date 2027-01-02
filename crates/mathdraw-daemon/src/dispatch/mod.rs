@@ -164,6 +164,7 @@ fn dispatch_locked(req: RpcRequest, shared: &DaemonShared, pins: &mut HashSet<Ge
         }
 
         req @ (ShapeText { .. }
+        | WrapText { .. }
         | BuildPositionedGlyphRun { .. }
         | GetGlyphOutline { .. }
         | GetGlyphRunItems { .. }

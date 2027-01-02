@@ -176,7 +176,11 @@ defaultBool        :: BoolSpec
 defaultMeshImport  :: MeshImportSpec
 defaultFlatten     :: AssetFlattenSpec
 defaultTextSpec    :: TextSpec
+defaultParagraph   :: Double -> ParagraphSpec
 assetText          :: TextSpec -> Color -> String -> Draw Asset2D
+stampWrappedLine   :: Color -> Pt2 -> WrappedLine -> Draw (Maybe StampedAsset2D)
+overlayWrappedText :: Color -> Pt2 -> WrappedText -> Draw Overlay2DLayer
+wrappedTextStamps  :: TextSpec -> ParagraphSpec -> Color -> Pt2 -> String -> Draw (ParagraphMetrics, [StampedAsset2D])
 defaultPdfSpec     :: PdfSpec
 defaultSvgSpec     :: SvgSpec
 pdf                :: FilePath -> Box2D -> Draw ()
@@ -208,6 +212,7 @@ defaultSsi         :: SsiSpec
 | `defaultMeshImport` | `MeshImportSpec` | `importCreaseAngleDeg = 35.0`, `importRecomputeNormals = False`, `importNormalizeUnit = True` |
 | `defaultFlatten` | `AssetFlattenSpec` | `flattenCurveSteps = 10` |
 | `defaultTextSpec` | `TextSpec` | `TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10` |
+| `defaultParagraph` | `Double -> ParagraphSpec` | `ParagraphSpec maxW AlignLeft 1.0 6.0 WrapOptimalFit True` |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing` |
 | `defaultSvgSpec` | `SvgSpec` | `SvgSpec 0 0` (re-exported from `MathDraw.Core`) |
 | `defaultWrap` | `WrapSpec` | `wrapLift = 0.015`, `wrapSubdivMax = 0.04` |
@@ -393,6 +398,6 @@ The two directories overlap, and each also contains examples specific to its API
 
 ### Text and publication
 
-In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../../../haskell/test/TextSpec.hs).
+In `MathDraw.Plain`, `assetText (defaultTextSpec { textSizePt = 12 }) black "AV"` transfers only the asset to its parent. Reuse a `shapeText` result for measurement, curves or multiple colors. At natural size, add the lower-left ink offset to the baseline when stamping. The default is 10 bp with standard kerning and ligatures. Missing glyphs fail explicitly. Spaces contribute to advance. Place separate lines on explicit baselines as in the [multiline example](../../../haskell/test/TextSpec.hs), or use `wrapText` with `defaultParagraph`, `overlayWrappedText`, and `wrappedTextStamps` for automatic paragraph wrapping with baseline-aligned ink compensation.
 
 `pdf "plot.pdf" panel` prefers embedding and discards the success report. For auditing, use `report <- shipoutPdf "plot.pdf" (PdfSpec PdfRequireEmbedded Nothing) panel`. See [text runs and PDF policy](PRIMITIVES.md#text-runs-and-pdf-policy).
