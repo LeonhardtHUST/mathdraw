@@ -8,7 +8,7 @@ digraph workflow {
   source [label="Sampled traces or planar fields"];
   interface [label="Picture or Lab for figures\nPlain or Core for direct drawing"];
   input [label="CSV or application: pack numeric rows\nMCP: reference staged rows by name"];
-  daemon [label="Core RPC v14 over a Unix socket\nmathdraw-daemon"];
+  daemon [label="Core RPC v15 over a Unix socket\nmathdraw-daemon"];
   worker [label="mathdraw figure-stream\nbinary chunks in; one finished page out"];
   page [label="2D page\nPDF or SVG", fillcolor="#e8f3ef"];
   model [label="3D scene\nGLB", fillcolor="#e8f3ef"];

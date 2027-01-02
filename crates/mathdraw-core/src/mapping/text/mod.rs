@@ -1,4 +1,4 @@
-//! Single-run OpenType shaping. Positions are baseline-relative PostScript points.
+//! OpenType shaping and paragraph line breaking. Positions are in PostScript points.
 mod asset;
 pub use asset::{Placement, TextAsset};
 mod font;
@@ -6,6 +6,7 @@ mod outline;
 mod positioned;
 pub use positioned::{GlyphTransform, PositionedRunSpec, IDENTITY};
 mod shape;
+mod wrap;
 
 pub use font::{FontInstance, FontKey, FontSpec, MAX_FONT_BYTES};
 pub use outline::MAX_COMMANDS;
@@ -13,6 +14,7 @@ pub use shape::{
     shape_text, GlyphRun, PositionedGlyph, ShapingSpec, TextDirection, TextMetrics, TextSpec, MAX_GLYPHS,
     MAX_TEXT_BYTES,
 };
+pub use wrap::{wrap_text, ParagraphMetrics, ParagraphSpec, TextAlign, WrapAlgorithm, WrappedLine, WrappedText};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextError {

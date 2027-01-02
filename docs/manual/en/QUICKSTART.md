@@ -42,7 +42,7 @@ The worker receives binary rows in chunks and returns one completed PDF or SVG, 
 
 The Haskell route uses a **background geometry daemon and Haskell client**: the daemon executes geometry, hidden-line removal, and PDF/SVG/GLB export, while your Haskell program describes the scene over a Unix socket.
 
-This guide uses **Core RPC v14**. Importing `MathDraw.Plain` brings both the pen helpers and Core records into scope.
+This guide uses **Core RPC v15**. Importing `MathDraw.Plain` brings both the pen helpers and Core records into scope.
 
 ### Step 1: Verify your installation
 

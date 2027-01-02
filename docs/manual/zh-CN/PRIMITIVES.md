@@ -2,7 +2,7 @@
 
 > English version: [`PRIMITIVES.md`](../en/PRIMITIVES.md)
 
-`MathDraw.Core` 提供二维和三维数学绘图原语，使用 Unix 套接字与 `mathdraw-daemon` 进行 MessagePack RPC v14 通信。PDF 与 SVG 保留矢量几何，图内也可包含导入或采样生成的图像。
+`MathDraw.Core` 提供二维和三维数学绘图原语，使用 Unix 套接字与 `mathdraw-daemon` 进行 MessagePack RPC v15 通信。PDF 与 SVG 保留矢量几何，图内也可包含导入或采样生成的图像。
 
 ## 1. 架构与模块接口
 
@@ -96,6 +96,7 @@ regionResource   :: Region2 -> ResourceRef
 assetResource    :: Asset2D -> ResourceRef
 pdfDocResource   :: PdfDoc -> ResourceRef
 glyphRunResource :: GlyphRun -> ResourceRef
+wrappedTextResources :: WrappedText -> [ResourceRef]
 wrappedResource  :: Wrapped3D -> ResourceRef
 preparedResource :: PreparedScene -> ResourceRef
 ```
@@ -194,7 +195,7 @@ measureScene          :: CameraSpec -> Viewport -> Scene3D -> Draw (Maybe SceneM
 
 - `ssiGridRes` 取 `1..128`。`ssiTimeoutMs` 使用正整数毫秒，`Nothing` 采用守护进程的超时设置。符号结果的 `ssiCompleteness` 为 `Just SsiExact` 或 `Just SsiCandidatesOnly`，数值结果为 `Nothing`。完备性描述符号求解结果，不能据此推断追踪折线的精度。
 - `intersectSurfaces` 返回结构化 `SsiResult { ssiBranches, ssiSingularities, ssiBackend, ssiCompleteness }`，调用 CAS 后端锚定奇点。`ssiBackend` 明确报告 `SsiSymbolic <后端标识>` 或降级时的 `SsiNumericalFallback <原因>`；将 `SsiSpec.ssiRequireSymbolic` 设为 `True` 时，若符号求解不可用或超时会直接返回 `SSI_SYMBOLIC_UNAVAILABLE` 而非静默降级。
-- 数值分支覆盖与符号奇点完备性是两件事。`ssiBranches` 为空仅表示**本次采样未检出分支**，即便 `ssiCompleteness = Just SsiExact`，也不能据此判定两曲面不相交；已有分支时也可能漏掉其他分支。例如，单位立方体内以 (3/8,3/8,3/8) 为心、半径为 1/32 的球与平面 z=3/8 交于一个圆，分辨率 4 漏检，32 则能检出。加密网格能发现交线，不能证明没有交线。若需断言两面不相交，应给出独立证明，否则应记为未判定。原生 Rust 的 `sample_implicit_intersection` 可查询网格与追踪设置、保留的种子数及输出顶点的最大归一化残差；它不估计顶点之间的误差，Core RPC v14 也不传递这组诊断。
+- 数值分支覆盖与符号奇点完备性是两件事。`ssiBranches` 为空仅表示**本次采样未检出分支**，即便 `ssiCompleteness = Just SsiExact`，也不能据此判定两曲面不相交；已有分支时也可能漏掉其他分支。例如，单位立方体内以 (3/8,3/8,3/8) 为心、半径为 1/32 的球与平面 z=3/8 交于一个圆，分辨率 4 漏检，32 则能检出。加密网格能发现交线，不能证明没有交线。若需断言两面不相交，应给出独立证明，否则应记为未判定。原生 Rust 的 `sample_implicit_intersection` 可查询网格与追踪设置、保留的种子数及输出顶点的最大归一化残差；它不估计顶点之间的误差，Core RPC v15 也不传递这组诊断。
 - 数值后备追踪正则曲线，孤立相切时允许返回空结果。需要奇点时应要求符号支持，并核对返回的完备性。小于容差可分辨尺度的近切分支也可能遗漏。
 - `intersectCurveSurface` 求折线段与三角网格的交点，返回位置。`meshBounds` 给出网格坐标下包围盒的最小、最大角点。若要计入放置变换，先调用 `meshTransform`。
 - `projectPoint` 返回视口内坐标系的投影位置，单位 bp。点超出远近裁剪范围时返回 `Nothing`。投影成功的点仍可能超出视口侧边或被遮挡。
@@ -212,6 +213,8 @@ pdfDocOpen             :: FilePath -> Draw PdfDoc
 pdfDocPage             :: Int -> PdfDoc -> Draw Asset2D
 assetFormula           :: FormulaBackend -> String -> Draw Asset2D
 shapeText              :: TextSpec -> String -> Draw GlyphRun
+wrapText               :: TextSpec -> ParagraphSpec -> String -> Draw WrappedText
+wrappedTextResources   :: WrappedText -> [ResourceRef]
 glyphRunFromPositioned :: PositionedRunSpec -> [PositionedGlyph] -> Draw GlyphRun
 glyphRunMetrics        :: GlyphRun -> TextMetrics
 glyphRunResource       :: GlyphRun -> ResourceRef
@@ -364,6 +367,7 @@ shipoutSvg "ink.svg" defaultSvgSpec result
 公开入口在 `haskell/src/MathDraw/Core.hs`。字形操作、类型和写出分别见 `Core/Text.hs`、`Core/Types.hs`、`Core/Scene.hs`。完整程序见 [TextProof.hs](../../../scripts/text_audit/TextProof.hs)，[多行示例](../../../haskell/test/TextSpec.hs)保留空行与末尾换行。
 
 - `shapeText` 使用内置 Liberation Sans 或指定文件。TTC face 从 0 开始，轴采用字体设计坐标。单一方向，特性留空沿用标准字偶距和连字。可显式给出语言、四字母脚本和方向。缺字、控制字符、换行、非法 face 或未知轴报错，无自动字体回退。每段至多 65,536 个字符和 65,536 个字形、256 KiB UTF-8，字体文件上限 64 MiB。
+- `wrapText` 将纯文本段落按 UAX #14 规则和可选 TeX Liang 英文断词（`paraHyphenation`）自动换行，返回逐行 `WrappedLine`（复用 `GlyphRun` 句柄，附带相对基线原点和 UTF-8 字节范围）及整体 `ParagraphMetrics`。`WrapOptimalFit` 使用缩放归一化后的 SMAWK 全局最优断行；若可拆分行超出 `paraMaxWidthPt` 则自动回退到 `WrapFirstFit`，仅单个不可拆分片段允许超宽。`paraLineHeightFactor = 1.0` 对应字体原生 `ascent - descent + line_gap`；连续空行按类 TeX 规则折叠为单次换段，推进 `line_step + paraParagraphGapPt`。
 - 物理单位为 PostScript pt，右上为正。字号有限且大于零。基线原点为 (0,0)，下降量为非正数。`inkBounds` 是可选的 (左,下,右,上)。空白可有 advance，纯空白无墨迹，空资产尺寸为一 em 见方。常规资产按墨迹框定尺寸，按自然尺寸贴印时，将墨迹框左、下坐标加到基线。若贴印宽高与自然尺寸不同，先按各轴的缩放比例调整这两个偏移。`glyphRunMetrics` 与 `glyphRunResource` 为本地操作，退出作用域时按需逐层移交 run、资产或布局盒。
 - `glyphOutline` 给出单个 GID 的一 em 曲线。`glyphRunOutlines` 返回已定位的物理 pt 曲线，按字形分组，保留二次、三次曲线和空列表。进入布尔或挤出后得到几何，展平精度由消费者决定。
 - `glyphRunFromPositioned` 批量接收同一实例的最终原点和二维前进量，不再次塑形。对字号缩放后的局部点 (x,y) 应用 (a x+c y,b x+d y)，再加原点。矩阵有限可逆，offset 已计入原点，逻辑总 advance 单独给出。保留查询返回的实例指纹可检测字体变更。可选原文配合从 0 开始的 UTF-8 半开区间，重复区间表示同一 cluster，去重后必须完整覆盖原文。没有可靠映射时原文和所有区间都传 Nothing。`INVALID_CLUSTER`、`INVALID_GLYPH`、`FONT_MISMATCH`、`TEXT_LIMIT` 等通过 DrawError 返回。
@@ -428,7 +432,7 @@ regionSignedDistance :: Region2 -> [Pt2] -> Draw [Double]
 - **三维网格构造**：`RegisterPrimitive`（`Cylinder` / `Sphere` / `Cone`）、`RegisterParamSurface`、`RegisterPolyhedron`、`RegisterRevolve`、`RegisterLoft`、`RegisterRegion`、`RegisterExtrude`、`Sweep`、`ImportMesh3D`、`BuildInstancedMesh`、`MeshFromField3D`、`MeshFromImplicit`
 - **二维正则化区域**：`RegionFromPath`、`RegionFromAsset`、`RegionFromField`、`RegionBool`、`RegionComponents`、`RegionSign`、`RegionSignedDistance`
 - **三维网格算子与查询**：`TransformMesh`、`UpdateMeshVertices`、`MeshSignedDistance3D`（`query.kind = Points` 对应 `meshSignedDistance3D`，`Grid` 对应 `meshSignedField3D`）、`SetVertexColors`、`Split`、`BoolOp`、`ProjectMesh`、`IntersectSurfaces`、`IntersectCurveSurface`、`BoundingBox`、`ProjectPoint`、`MeasureScene`
-- **二维资源**：`ImportAsset`、`ImportPdfDoc`、`ExtractPdfPage`、`FormulaAsset`、`ShapeText`、`BuildPositionedGlyphRun`、`GetGlyphRunItems`、`BuildGlyphRunAsset`、`GetGlyphOutline`、`GetRunOutlines`、`BuildPath2D`、`ParseSvgPath`、`BuildPixelAsset`
+- **二维资源**：`ImportAsset`、`ImportPdfDoc`、`ExtractPdfPage`、`FormulaAsset`、`ShapeText`、`WrapText`、`BuildPositionedGlyphRun`、`GetGlyphRunItems`、`BuildGlyphRunAsset`、`GetGlyphOutline`、`GetRunOutlines`、`BuildPath2D`、`ParseSvgPath`、`BuildPixelAsset`
 - **UV 映射与渲染**：`WrapWith`、`UnwrapItems`、`Render2DOverlay`、`RenderWith`、`TransformBox`、`StackBoxes`
 - **准备场景**：`PrepareScene`、`MeasurePreparedFrame`、`RenderPreparedFrame`
 - **导出与动画**：`ExportPdf`、`ExportSvg`、`ExportGlb`、`BeginAnim`、`PushAnimFrame`、`FinishAnim`、`AbortAnim`
@@ -672,9 +676,9 @@ data TuningSpec = TuningSpec
 
 #### 描边几何
 
-[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v14 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
+[Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `HiddenStroke` 由 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encHiddenStroke` 编码。Core RPC v15 的 `hidden_stroke` 和 `hidden_silhouette_stroke` 使用相同的 MessagePack 结构。无笔时为 `nil`，有笔时为包含 `placement`（`InScene` 或 `AboveFills`）和 `stroke`（完整 `StrokeStyle`）的映射。
 
-声明见 [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v14 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
+声明见 [Core/Types.hs](../../../haskell/src/MathDraw/Core/Types.hs) 的 `StrokeStyle`、`LineJoin`、`LineCap`、`AssetFlattenSpec` 和 [Core/Encode.hs](../../../haskell/src/MathDraw/Core/Encode.hs) 的 `encStroke`。Core RPC v15 要求 `line_join`（Miter、Round、Bevel）、`line_cap`（Butt、Round、Square）和 `miter_limit`。CAS 使用 v2。
 
 - `StrokeStyle (Color 0 0 0 1) 1.35 [] JoinMiter CapButt 20` 选择尖角和平帽。Core 构造器要求写齐所有字段。
 - 线宽与虚线以 pt 计，须有限、非负且能用后端单精度表示。空列表为实线，非空周期必须为正且有限。奇数项按两遍循环。直接绘制时零宽为发丝线，路径资产的零宽描边不产生墨迹。
@@ -742,6 +746,39 @@ data TextMetrics = TextMetrics
 type GlyphId        = Int
 newtype TextMapping = TextMapping String
 -- GlyphRun is opaque
+
+data TextAlign = AlignLeft | AlignCenter | AlignRight
+
+data WrapAlgorithm = WrapOptimalFit | WrapFirstFit
+
+data ParagraphSpec = ParagraphSpec
+  { paraMaxWidthPt       :: Double
+  , paraAlign            :: TextAlign
+  , paraLineHeightFactor :: Double
+  , paraParagraphGapPt   :: Double
+  , paraAlgorithm        :: WrapAlgorithm
+  , paraHyphenation      :: Bool
+  }
+
+data ParagraphMetrics = ParagraphMetrics
+  { paraWidthPt        :: Double
+  , paraHeightPt       :: Double
+  , paraInk            :: Maybe (Double, Double, Double, Double)
+  , paraFirstBaselineY :: Double
+  , paraLastBaselineY  :: Double
+  , paraLineCount      :: Int
+  }
+
+data WrappedLine = WrappedLine
+  { wrappedLineRun       :: GlyphRun
+  , wrappedLineOrigin    :: Pt2
+  , wrappedLineByteRange :: (Int, Int)
+  }
+
+data WrappedText = WrappedText
+  { wrappedMetrics :: ParagraphMetrics
+  , wrappedLines   :: [WrappedLine]
+  }
 
 data GlyphTransform = GlyphTransform Double Double Double Double
 

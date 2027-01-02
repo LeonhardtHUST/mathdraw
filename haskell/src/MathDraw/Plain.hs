@@ -75,7 +75,11 @@ module MathDraw.Plain
   , defaultPdfSpec
   , pdf
   , defaultTextSpec
+  , defaultParagraph
   , assetText
+  , stampWrappedLine
+  , overlayWrappedText
+  , wrappedTextStamps
   , defaultWrap
   , defaultWrapStyle
   , defaultSsi
@@ -160,6 +164,7 @@ module MathDraw.Plain
   , runMathDrawDefault
   ) where
 
+import Data.Maybe (catMaybes)
 import qualified Data.ByteString.Builder as BSB
 import qualified Data.ByteString.Lazy as BL
 import Data.List (intersperse)
@@ -468,9 +473,36 @@ pdf path box = do
 defaultTextSpec :: TextSpec
 defaultTextSpec = TextSpec (FontSpec BundledFont 0 []) (ShapingSpec [] Nothing Nothing Nothing) 10
 
+defaultParagraph :: Double -> ParagraphSpec
+defaultParagraph maxW = ParagraphSpec maxW AlignLeft 1.0 6.0 WrapOptimalFit True
+
 assetText :: TextSpec -> Color -> String -> Draw Asset2D
 assetText spec col str = withScope (TransferToParent (\a -> [assetResource a])) $
   shapeText spec str >>= assetGlyphRun col
+
+-- | Convert one wrapped line into a baseline-aligned 2D stamp relative to block origin @(bx, by)@.
+stampWrappedLine :: Color -> Pt2 -> WrappedLine -> Draw (Maybe StampedAsset2D)
+stampWrappedLine col (bx, by) (WrappedLine run (ox, oy) _) =
+  case inkBounds (glyphRunMetrics run) of
+    Just (l, b, r, t) | r > l && t > b -> do
+      asset <- assetGlyphRun col run
+      pure (Just (StampedAsset2D (bx + ox + l) (by + oy + b) (r - l) (t - b) asset Nothing))
+    _ -> pure Nothing
+
+-- | Build an overlay layer containing all shaped lines of a wrapped paragraph at block origin @(bx, by)@.
+overlayWrappedText :: Color -> Pt2 -> WrappedText -> Draw Overlay2DLayer
+overlayWrappedText col origin (WrappedText _ ls) = do
+  stamps <- catMaybes <$> mapM (stampWrappedLine col origin) ls
+  pure (overlayFromStamps stamps)
+
+-- | Wrap text, rasterize each line as a vector text asset inside a lexical scope,
+-- and return the paragraph metrics together with baseline-aligned stamps at @(bx, by)@.
+wrappedTextStamps :: TextSpec -> ParagraphSpec -> Color -> Pt2 -> String -> Draw (ParagraphMetrics, [StampedAsset2D])
+wrappedTextStamps spec para col origin str =
+  withScope (TransferToParent (map (assetResource . stampAsset) . snd)) $ do
+    wt <- wrapText spec para str
+    stamps <- catMaybes <$> mapM (stampWrappedLine col origin) (wrappedLines wt)
+    pure (wrappedMetrics wt, stamps)
 
 defaultWrap :: WrapSpec
 defaultWrap = WrapSpec 0.015 0.04
