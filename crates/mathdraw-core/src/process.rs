@@ -1,6 +1,5 @@
-//! Unix subprocess management for external tools.
+//! Subprocess management for external tools.
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -9,13 +8,33 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use nix::sys::signal::{killpg, Signal};
+#[cfg(unix)]
 use nix::unistd::Pid;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
+/// Starts the child in its own process group on Unix; no-op elsewhere.
+#[cfg(unix)]
+pub fn detach_process_group(cmd: &mut Command) -> &mut Command {
+    cmd.process_group(0)
+}
+
+/// Starts the child with default process-group behavior on non-Unix platforms.
+#[cfg(not(unix))]
+pub fn detach_process_group(cmd: &mut Command) -> &mut Command {
+    cmd
+}
+
+/// Kills the child's process group on Unix, or only the direct child elsewhere.
 pub fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
     if killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL).is_err() {
         let _ = child.kill();
     }
+    #[cfg(not(unix))]
+    let _ = child.kill();
     let _ = child.wait();
 }
 
@@ -59,8 +78,7 @@ impl Diagnostics {
 
 pub fn run_tool(cmd: &mut Command, timeout: Duration) -> Result<String, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
-    let mut child = cmd
-        .process_group(0)
+    let mut child = detach_process_group(cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -86,7 +104,7 @@ pub fn run_tool(cmd: &mut Command, timeout: Duration) -> Result<String, String> 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]
@@ -96,5 +114,16 @@ mod tests {
         let out = run_tool(Command::new("sh").args(["-c", "printf %05000d 1"]), Duration::from_secs(1)).unwrap();
         assert_eq!(out.len(), 4096);
         assert!(out.ends_with('1'));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounds_external_tool_execution_on_windows() {
+        let err = run_tool(Command::new("cmd").args(["/C", "ping -n 6 127.0.0.1 >nul"]), Duration::from_millis(50))
+            .unwrap_err();
+        assert!(err.contains("timeout"));
     }
 }

@@ -8,6 +8,26 @@ network listener, file write, Haskell compilation or credentials are needed.
 It calls the project's actual Rust path, text and PDF/SVG exporters in process.
 This operation is visualization, not mathematical proof or product approval.
 
+## Windows x86_64 candidate build
+
+The standalone worker cross-builds for native Windows x86_64 with Rust/Cargo
+1.92.0 or later and the GNU MinGW toolchain (`x86_64-w64-mingw32-gcc`):
+
+```sh
+cargo build --locked --release --target x86_64-pc-windows-gnu --bin mathdraw
+```
+
+The resulting `target/x86_64-pc-windows-gnu/release/mathdraw.exe` exposes
+`figure-stream` and `wrap-html` over ordinary process pipes. Clients must use
+binary-mode pipes without LF or text translation; avoid `cmd.exe` or PowerShell
+text redirection for raw chunks and artifacts. On Windows, `mathdraw --help`
+lists only those two commands, while `mathdraw daemon` and `mathdraw --check`
+exit with status 2 and report that they require a Unix runtime. This candidate
+does not include the Unix-socket daemon, `--check`, the Haskell frontend, the
+`mathdraw-cas-worker` executable or symbolic CAS path, the POSIX Python MCP
+adapter, installer packaging or Linux release ABI checks. The Unix workspace
+and release builds remain unchanged.
+
 ## Framing and control
 
 Start one process per authority/owner. Use pipes in binary mode, never a PTY.
