@@ -42,7 +42,7 @@ python3 examples/figure-stream/render.py examples/figure-stream/window-field.csv
 
 以下 Haskell 示例需要**后台几何守护进程和绘图客户端**：守护进程负责几何计算、消隐与矢量导出，Haskell 程序负责描述场景并向守护进程发送指令。
 
-本手册使用 **Core RPC v14**。只导入 `MathDraw.Plain` 即可使用下文的画笔助手和 Core 记录。
+本手册使用 **Core RPC v15**。只导入 `MathDraw.Plain` 即可使用下文的画笔助手和 Core 记录。
 
 ### 第 1 步：检查安装环境
 

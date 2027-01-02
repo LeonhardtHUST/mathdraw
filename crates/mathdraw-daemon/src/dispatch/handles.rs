@@ -160,6 +160,7 @@ pub(crate) fn request(req: &mut RpcRequest, map: &mut Map<'_>) -> Result<(), Eng
         | RegisterParamSurface { .. }
         | FormulaAsset { .. }
         | ShapeText { .. }
+        | WrapText { .. }
         | BuildPositionedGlyphRun { .. }
         | GetGlyphOutline { .. }
         | ImportAsset { .. }
@@ -195,6 +196,12 @@ pub(crate) fn response(resp: &mut RpcResponse, map: &mut Map<'_>) -> Result<(), 
         SplitHandles { negative, positive } => {
             map(negative)?;
             map(positive)
+        }
+        WrappedTextInfo { lines, .. } => {
+            for line in lines {
+                map(&mut line.handle)?;
+            }
+            std::result::Result::Ok(())
         }
         Diagram { diagram: d } | Done { diagram: d } => diagram(d, map),
         Items { .. } => std::result::Result::Ok(()),

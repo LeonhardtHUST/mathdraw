@@ -1,4 +1,4 @@
--- TeX-style irreducible microkernel facade for MathDraw (Core / Protocol v14).
+-- TeX-style irreducible microkernel facade for MathDraw (Core / Protocol v15).
 -- Zero presets, zero defaults, zero syntax sugar, zero Std dependencies.
 module MathDraw.Core
   ( -- * Fundamental value types
@@ -123,6 +123,12 @@ module MathDraw.Core
   , ShapingSpec (..)
   , TextSpec (..)
   , TextMetrics (..)
+  , TextAlign (..)
+  , WrapAlgorithm (..)
+  , ParagraphSpec (..)
+  , ParagraphMetrics (..)
+  , WrappedLine (..)
+  , WrappedText (..)
   , GlyphId
   , GlyphRun
   , GlyphTransform (..)
@@ -138,6 +144,8 @@ module MathDraw.Core
   , pdfDocPage
   , assetFormula
   , shapeText
+  , wrapText
+  , wrappedTextResources
   , glyphRunFromPositioned
   , glyphRunMetrics
   , glyphRunItems

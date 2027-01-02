@@ -63,6 +63,7 @@ fn stage(req: &RpcRequest) -> &'static str {
         RequireProtocol { .. } | BeginScope | EndScope { .. } | EndSession => "session",
         FormulaAsset { .. }
         | ShapeText { .. }
+        | WrapText { .. }
         | BuildPositionedGlyphRun { .. }
         | GetGlyphOutline { .. }
         | GetGlyphRunItems { .. }

@@ -19,6 +19,10 @@
 | `defaultMaterial` | `MaterialSpec` | 默认网格材质。 |
 | `defaultTextSpec` | `TextSpec` | `assetText` 的默认文字排版选项。 |
 | `assetText` | `TextSpec -> Color -> String -> Draw Asset2D` | 塑形并构造单段文字资产。 |
+| `defaultParagraph` | `Double -> ParagraphSpec` | `wrapText` 默认段落配置（左对齐、1.0 倍行高、6 pt 段距、`WrapOptimalFit`、默认英文断词）。 |
+| `stampWrappedLine` | `Color -> Pt2 -> WrappedLine -> Draw (Maybe StampedAsset2D)` | 按段落原点与墨迹偏移贴印单行 `WrappedLine`。 |
+| `overlayWrappedText` | `Color -> Pt2 -> WrappedText -> Draw Overlay2DLayer` | 将 `WrappedText` 全部行合成为 `Overlay2DLayer`。 |
+| `wrappedTextStamps` | `TextSpec -> ParagraphSpec -> Color -> Pt2 -> String -> Draw (ParagraphMetrics, [StampedAsset2D])` | 在局部作用域内完成换行并返还段落度量与基线对齐贴图列表。 |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing`。 |
 | `pdf` | `FilePath -> Box2D -> Draw ()` | 导出 PDF 并丢弃 `PdfReport`。 |
 | `hcatSep` | `Double -> [Box2D] -> Box2D` | 以指定 `pt` 间距横向排布多个二维盒。 |

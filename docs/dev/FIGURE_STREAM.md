@@ -2,7 +2,7 @@
 
 `mathdraw figure-stream` is a foreground worker over its own stdin/stdout.
 It is deliberately **not** a new operation of the trusted, session-based Unix
-socket (Core RPC v14, four-byte frame length and serialized MessagePack).
+socket (Core RPC v15, four-byte frame length and serialized MessagePack).
 No daemon, live CAD connection, shell, user-supplied path, font, script, CAS,
 network listener, file write, Haskell compilation or credentials are needed.
 It calls the project's actual Rust path, text and PDF/SVG exporters in process.

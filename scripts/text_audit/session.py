@@ -10,7 +10,7 @@ import subprocess
 
 import msgpack
 
-CORE_RPC_VERSION = 14
+CORE_RPC_VERSION = 15
 CAS_PROTOCOL_VERSION = 2
 SVG_SPEC = {"mesh_error_pt": 0.0, "color_error": 0}
 

@@ -158,7 +158,7 @@ Rebuild the three SMIL SVG animations directly with `python3 -B scripts/render_s
 | Draw a labelled curve, diagram or surface | [Picture](lab/API_REFERENCE.md): use `picture2d`, `canvas2d` or `picture3d` and pass options to the marks you draw. |
 | Arrange several panels or build a domain-specific figure | [Lab](lab/README.md): a `Figure` is a drawing action that produces a 2D box. Compose figures with layout helpers such as `gridSepM`. |
 | Work directly with meshes, materials and exporters | [Plain](docs/manual/en/PLAIN.md): build a scene from primitives using the standard defaults and modifiers. |
-| Implement a new Haskell drawing library | [Core](docs/manual/en/PRIMITIVES.md): use the public primitives for geometry, layout and output. See the [developer guide](docs/dev/ARCHITECTURE.md) before changing the kernel. |
+| Implement a new Haskell drawing library | [Core](docs/manual/en/PRIMITIVES.md): use the public primitives for geometry, layout and output (Core RPC v15). See the [developer guide](docs/dev/ARCHITECTURE.md) before changing the kernel. |
 
 These are choices, not four compilation stages. Picture is part of Lab. Plain and Lab each use Core; Lab does not depend on Plain. The [cookbook](docs/manual/en/COOKBOOK.md) gives recipes, and the [symbol index](docs/manual/en/SYMBOLS.md) lists signatures. For engine changes, see the [roadmap](docs/dev/ROADMAP.md) and [CAS adapter contract](docs/dev/CAS_ADAPTER.md).
 

@@ -1,5 +1,5 @@
 use crate::cache::{hash_serde, DaemonCache, OpCacheKey};
-use crate::protocol::{EngineError, RpcRequest, RpcResponse};
+use crate::protocol::{EngineError, RpcRequest, RpcResponse, WrappedLineInfo};
 use mathdraw_core::text::{GlyphRun, TextError};
 use mathdraw_core::{ColorRgba, GeomHandle};
 use std::collections::HashSet;
@@ -56,6 +56,25 @@ pub(super) fn dispatch(req: RpcRequest, cache: &mut DaemonCache, pins: &mut Pins
             let font = cache.font(&s.font)?;
             let hash = hash_serde(&("shape", font.key(), s.size_pt, &s.shaping, &text));
             cached_run(cache, pins, hash, || font.shape(&s.shaping, s.size_pt, &text))
+        }
+        WrapText { text_spec: s, paragraph_spec: p, text } => {
+            let font = cache.font(&s.font)?;
+            let wrapped = font.wrap(&s.shaping, s.size_pt, &p, &text)?;
+            let mut lines = Vec::with_capacity(wrapped.lines.len());
+            for line in wrapped.lines {
+                let metrics = line.run.metrics;
+                let line_hash = hash_serde(&("shape", font.key(), s.size_pt, &s.shaping, line.run.text.as_deref()));
+                let key = OpCacheKey { op_name: "glyph_run", input_hashes: vec![], params_hash: line_hash };
+                let handle = if let Some(hit) = cache.lookup_op(&key, pins) {
+                    hit[0]
+                } else {
+                    let h = cache.insert_run(Arc::new(line.run), line_hash, pins)?;
+                    cache.insert_op_result(key, vec![h]);
+                    h
+                };
+                lines.push(WrappedLineInfo { handle, origin: line.origin, metrics, byte_range: line.byte_range });
+            }
+            Ok(RpcResponse::WrappedTextInfo { metrics: wrapped.metrics, lines })
         }
         BuildPositionedGlyphRun { spec: s, items } => {
             let font = cache.font(&s.font)?;

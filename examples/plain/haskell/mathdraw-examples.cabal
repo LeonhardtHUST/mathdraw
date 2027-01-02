@@ -313,3 +313,10 @@ executable turing-cone-demo
   default-language: Haskell2010
   ghc-options: -Wall -Werror
   build-depends: base >= 4.14 && < 5, array, containers, directory, mathdraw
+
+executable wrap-text-demo
+  hs-source-dirs: .
+  main-is: WrapTextDemo.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Werror
+  build-depends: base >= 4.14 && < 5, directory, mathdraw

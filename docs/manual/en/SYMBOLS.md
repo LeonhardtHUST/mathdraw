@@ -19,6 +19,10 @@ For everyday drawing, `import MathDraw.Plain`. It re-exports `MathDraw.Core`, `M
 | `defaultMaterial` | `MaterialSpec` | Default mesh material. |
 | `defaultTextSpec` | `TextSpec` | Default layout options for `assetText`. |
 | `assetText` | `TextSpec -> Color -> String -> Draw Asset2D` | Shape and build a single-run text asset. |
+| `defaultParagraph` | `Double -> ParagraphSpec` | Default `wrapText` paragraph options (`AlignLeft`, `1.0`, `6.0`, `WrapOptimalFit`, `True`). |
+| `stampWrappedLine` | `Color -> Pt2 -> WrappedLine -> Draw (Maybe StampedAsset2D)` | Rasterize one wrapped line at a block origin with ink-origin compensation. |
+| `overlayWrappedText` | `Color -> Pt2 -> WrappedText -> Draw Overlay2DLayer` | Build an overlay layer from all shaped lines of a `WrappedText`. |
+| `wrappedTextStamps` | `TextSpec -> ParagraphSpec -> Color -> Pt2 -> String -> Draw (ParagraphMetrics, [StampedAsset2D])` | Wrap text inside a lexical scope and return paragraph metrics with baseline-aligned stamps. |
 | `defaultPdfSpec` | `PdfSpec` | `PdfSpec PdfPreferEmbedded Nothing`. |
 | `pdf` | `FilePath -> Box2D -> Draw ()` | Export PDF and discard the `PdfReport`. |
 | `hcatSep` | `Double -> [Box2D] -> Box2D` | Lay out boxes horizontally with a gap in `pt`. |
